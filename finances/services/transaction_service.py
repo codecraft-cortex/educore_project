@@ -18,6 +18,18 @@ from cryptography.exceptions import InvalidSignature
 logger = logging.getLogger('gescole')
 
 
+class SignatureUnavailable(RuntimeError):
+    """Les clés RSA sont absentes ou inutilisables : la transaction ne peut pas être signée."""
+
+
+def _unsigned_allowed() -> bool:
+    """
+    Autorise les signatures provisoires (développement sans clés RSA).
+    Par défaut : uniquement quand DEBUG est actif.
+    """
+    return bool(getattr(settings, 'GESCOLE_ALLOW_UNSIGNED_TRANSACTIONS', settings.DEBUG))
+
+
 class TransactionService:
 
     # ─────────────────────────────────────────────
@@ -252,21 +264,32 @@ class TransactionService:
                 hashes.SHA256()
             )
             return signature.hex()
-        except FileNotFoundError:
+        except FileNotFoundError as e:
+            if not _unsigned_allowed():
+                raise SignatureUnavailable(
+                    "Clé privée RSA introuvable — impossible de signer la transaction."
+                ) from e
             # Clé privée absente → mode dégradé (dev sans clés)
             logger.warning("[Tracabilite] Clé privée introuvable — signature provisoire activée")
             return f"NO_KEY:{tx_hash[:32]}"
         except Exception as e:
-            logger.error(f"[Tracabilite] Erreur signature RSA : {e}")
+            logger.exception("[Tracabilite] Erreur signature RSA")
+            if not _unsigned_allowed():
+                raise SignatureUnavailable(
+                    f"Signature RSA impossible : {e}"
+                ) from e
             return f"ERROR:{tx_hash[:32]}"
 
     @staticmethod
     def _verify_signature(tx_hash: str, signature_hex: str) -> bool:
         """Vérifie la signature RSA d'un hash. Retourne True si valide."""
-        # Signature provisoire (sans clés)
-        if signature_hex.startswith('NO_KEY:') or signature_hex.startswith('ERROR:') or signature_hex.startswith('PROVISIONAL:'):
-            logger.warning("[Tracabilite] Signature provisoire détectée — vérification ignorée")
-            return True  # On accepte en dev, False en production
+        # Signature provisoire (sans clés) : acceptée en dev uniquement
+        if signature_hex.startswith(('NO_KEY:', 'ERROR:', 'PROVISIONAL:')):
+            if _unsigned_allowed():
+                logger.warning("[Tracabilite] Signature provisoire détectée — vérification ignorée (mode dégradé)")
+                return True
+            logger.error("[Tracabilite] Signature provisoire rejetée — clés RSA requises")
+            return False
 
         try:
             public_key = TransactionService._load_public_key()
@@ -280,8 +303,12 @@ class TransactionService:
                 hashes.SHA256()
             )
             return True
-        except (InvalidSignature, FileNotFoundError):
+        except InvalidSignature:
+            logger.warning("[Tracabilite] Signature RSA invalide")
             return False
-        except Exception as e:
-            logger.error(f"[Tracabilite] Erreur vérification RSA : {e}")
+        except FileNotFoundError:
+            logger.error("[Tracabilite] Clé publique RSA introuvable — vérification impossible")
+            return False
+        except Exception:
+            logger.exception("[Tracabilite] Erreur vérification RSA")
             return False

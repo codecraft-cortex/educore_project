@@ -2,12 +2,16 @@
 Gescole – Admin Django personnalisé pour le Super Admin
 Interface enrichie avec toutes les infos clés
 """
+import logging
+
 from django.contrib import admin
 from django.contrib.admin import AdminSite
 from django.utils.html import format_html
 from django.db.models import Sum, Count
 from django.utils import timezone
 from schools.models import School, Subscription, Referral
+
+logger = logging.getLogger('gescole')
 
 
 # ─────────────────────────────────────────────
@@ -35,7 +39,10 @@ class GescoleAdminSite(AdminSite):
                 'early_slots':    max(0, 20 - School.objects.filter(is_early_adopter=True).count()),
             })
         except Exception:
-            pass
+            logger.exception("[SuperAdmin] Calcul des statistiques d'accueil impossible")
+            extra_context['stats_error'] = (
+                "Les statistiques n'ont pas pu être calculées — consultez les logs."
+            )
         return super().index(request, extra_context)
 
 

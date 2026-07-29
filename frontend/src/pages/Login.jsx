@@ -26,10 +26,15 @@ const Login = () => {
     setError('');
     setIsLoading(true);
     try {
-      await login(username, password);
+      const result = await login(username, password);
+      if (!result?.success) {
+        setError(result?.message || 'Identifiants invalides. Vérifiez vos informations.');
+        return;
+      }
       navigate('/dashboard');
-    } catch {
-      setError('Identifiants invalides. Vérifiez vos informations.');
+    } catch (err) {
+      console.error('Erreur de connexion', err);
+      setError('Connexion impossible. Vérifiez votre réseau et réessayez.');
     } finally {
       setIsLoading(false);
     }

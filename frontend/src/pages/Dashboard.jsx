@@ -134,11 +134,15 @@ const Dashboard = () => {
     try {
       const [dashData, paymentsData] = await Promise.all([
         fetchDashboard(),
-        fetchRecentPayments(4).catch(() => ({ results: [] })),
+        fetchRecentPayments(4).catch((err) => {
+          console.error('Chargement des paiements récents impossible', err);
+          return { results: [] };
+        }),
       ]);
       setDash(dashData);
       setPayments(paymentsData?.results ?? []);
     } catch (e) {
+      console.error('Chargement du tableau de bord impossible', e);
       setError('Impossible de charger le tableau de bord. Vérifiez la connexion au serveur.');
     } finally {
       setLoadingDash(false);
@@ -154,7 +158,8 @@ const Dashboard = () => {
       const series = data?.series ?? [];
       const sliced = series.slice(-months);
       setCharts({ ...data, series: sliced });
-    } catch {
+    } catch (e) {
+      console.error('Chargement des graphiques financiers impossible', e);
       setCharts(null);
     } finally {
       setLoadingCharts(false);

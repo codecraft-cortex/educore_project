@@ -89,11 +89,10 @@ class Student(TenantModel):
     @property
     def solde(self):
         from django.db.models import Sum
-        try:
-            from finances.models import Transaction
-            total = Transaction.objects.for_school(self.school).filter(student=self, status='confirmed').aggregate(total=Sum('amount'))['total'] or 0
-            return total
-        except: return 0
+        from finances.models import Transaction
+        return Transaction.objects.for_school(self.school).filter(
+            student=self, status='confirmed'
+        ).aggregate(total=Sum('amount'))['total'] or 0
 
 
 class PeriodeEvaluation(TenantModel):

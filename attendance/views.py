@@ -74,8 +74,9 @@ class BulkAttendanceView(APIView):
             }
         )
 
-        saved   = []
-        skipped = []
+        saved     = []
+        skipped   = []
+        not_found = []
 
         for item in data['attendances']:
             student_id   = item['student_id']
@@ -95,6 +96,11 @@ class BulkAttendanceView(APIView):
             try:
                 student = Student.objects.for_school(request.school).get(pk=student_id)
             except Student.DoesNotExist:
+                logger.warning(
+                    f"[Attendance] Élève {student_id} introuvable — pointage ignoré | "
+                    f"{classe.nom} | {request.school.name}"
+                )
+                not_found.append({"student_id": student_id, "error": "Élève introuvable."})
                 continue
 
             attendance, _ = Attendance.objects.update_or_create(
@@ -127,6 +133,7 @@ class BulkAttendanceView(APIView):
             "message":  f"{len(saved)} présence(s) enregistrée(s).",
             "saved":    len(saved),
             "skipped":  len(skipped),
+            "errors":   not_found,
             "session":  AttendanceSessionSerializer(session).data,
         }, status=201)
 

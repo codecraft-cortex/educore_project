@@ -1,1 +1,1 @@
-from .transaction_service import TransactionService
+from .transaction_service import SignatureUnavailable, TransactionService

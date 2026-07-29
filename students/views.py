@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
 
+from core.params import parse_int_param
 from core.permissions import IsSchoolAdmin, IsTeacherOrAbove, IsAccountant
 from .models import Niveau, Serie, Classe, Matiere, Student, PeriodeEvaluation, Note, Bulletin
 from .serializers import (
@@ -209,8 +210,10 @@ class StudentListCreateView(APIView):
             s = request.query_params['search']
             qs = qs.filter(Q(nom__icontains=s)|Q(prenom__icontains=s)|Q(matricule__icontains=s))
 
-        page      = int(request.query_params.get('page', 1))
-        page_size = int(request.query_params.get('page_size', 25))
+        page      = parse_int_param(request.query_params.get('page'), 1, 'page')
+        page_size = parse_int_param(
+            request.query_params.get('page_size'), 25, 'page_size', maximum=200
+        )
         total     = qs.count()
         start     = (page - 1) * page_size
 

@@ -32,6 +32,12 @@ else:
 GESCOLE_PRIVATE_KEY_PATH = env('GESCOLE_PRIVATE_KEY_PATH', '/etc/gescole/private_key.pem')
 GESCOLE_PUBLIC_KEY_PATH  = env('GESCOLE_PUBLIC_KEY_PATH',  '/etc/gescole/public_key.pem')
 
+# Signatures provisoires (clés RSA absentes) : tolérées en développement uniquement.
+# En production, une transaction non signable est refusée au lieu d'être enregistrée sans signature.
+GESCOLE_ALLOW_UNSIGNED_TRANSACTIONS = env(
+    'GESCOLE_ALLOW_UNSIGNED_TRANSACTIONS', 'True' if DEBUG else 'False'
+) == 'True'
+
 # Abonnement
 SUBSCRIPTION_GRACE_PERIOD_DAYS = int(env('SUBSCRIPTION_GRACE_PERIOD_DAYS', '7'))
 

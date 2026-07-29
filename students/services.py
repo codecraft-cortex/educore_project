@@ -53,7 +53,11 @@ def import_students_from_file(fichier, school, classe=None,
             "colonnes_detectees": list(df.columns),
         }
 
-    results = {"success": True, "total": len(df), "created": 0, "updated": 0, "errors": [], "skipped": 0}
+    results = {
+        "success": True, "total": len(df),
+        "created": 0, "updated": 0, "skipped": 0,
+        "errors": [], "warnings": [],
+    }
 
     for index, row in df.iterrows():
         ligne = index + 2
@@ -74,10 +78,17 @@ def import_students_from_file(fichier, school, classe=None,
             # Classe depuis le fichier ou depuis le paramètre
             classe_obj = classe
             if 'classe' in df.columns and row.get('classe') and str(row['classe']).strip() not in ['', 'nan']:
+                nom_classe = str(row['classe']).strip()
                 try:
-                    classe_obj = Classe.objects.for_school(school).get(nom__iexact=str(row['classe']).strip())
+                    classe_obj = Classe.objects.for_school(school).get(nom__iexact=nom_classe)
                 except Classe.DoesNotExist:
-                    pass
+                    results['warnings'].append({
+                        "ligne":   ligne,
+                        "warning": f"Classe '{nom_classe}' introuvable — classe par défaut appliquée.",
+                    })
+                    logger.warning(
+                        f"[Import] Ligne {ligne} : classe '{nom_classe}' introuvable | {school.name}"
+                    )
 
             data = {
                 'nom':              nom,
@@ -109,6 +120,7 @@ def import_students_from_file(fichier, school, classe=None,
                 results['created'] += 1
 
         except Exception as e:
+            logger.exception(f"[Import] Ligne {ligne} en erreur | {school.name}")
             results['errors'].append({"ligne": ligne, "error": str(e)})
 
     logger.info(
@@ -231,7 +243,11 @@ def generate_bulletin_pdf(bulletin):
             content.append(logo_img)
             content.append(Spacer(1, 2*mm))
         except Exception:
-            pass
+            # Le bulletin reste généré sans logo, mais l'erreur doit être visible.
+            logger.warning(
+                f"[Bulletin] Logo illisible pour {school.name} ({school.logo}) — bulletin généré sans logo",
+                exc_info=True,
+            )
     content.append(Paragraph(school.name.upper(), title_s))
     if school.city:
         content.append(Paragraph(f"{school.city} • {school.phone or ''}", sub_s))

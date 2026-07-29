@@ -59,7 +59,7 @@ const ClassesList = () => {
           setIsBackendConnected(true);
         }
       } catch (err) {
-        console.log('Backend standard API fallback to mock data');
+        console.error('Chargement des classes impossible — données de démonstration affichées', err);
         setIsBackendConnected(false);
       } finally {
         setLoading(false);

@@ -64,8 +64,9 @@ export const AuthProvider = ({ children }) => {
       if (refresh) {
         await api.post('/auth/logout/', { refresh });
       }
-    } catch (_) {
-      // Ignorer les erreurs de logout côté serveur
+    } catch (error) {
+      // La session locale est purgée quoi qu'il arrive, mais l'échec serveur reste tracé.
+      console.error('Erreur lors de la déconnexion côté serveur', error);
     } finally {
       localStorage.removeItem('access_token');
       localStorage.removeItem('refresh_token');

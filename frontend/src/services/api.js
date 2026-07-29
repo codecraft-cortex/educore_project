@@ -34,13 +34,16 @@ api.interceptors.response.use(
           const res = await axios.post(`${API_URL}/auth/refresh/`, { refresh: refreshToken });
           localStorage.setItem('access_token', res.data.access);
           api.defaults.headers.common.Authorization = `Bearer ${res.data.access}`;
+          originalRequest.headers.Authorization = `Bearer ${res.data.access}`;
           return api(originalRequest);
         }
       } catch (refreshError) {
         // En cas d'échec du refresh, déconnecter l'utilisateur
+        console.error('Échec du renouvellement du token', refreshError);
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
         window.location.href = '/login';
+        return Promise.reject(refreshError);
       }
     }
     return Promise.reject(error);
