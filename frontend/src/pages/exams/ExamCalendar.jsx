@@ -36,7 +36,7 @@ const ExamCalendar = () => {
           </div>
         </div>
         
-        <div className="flex items-center space-x-4 bg-white p-2 rounded-lg shadow-sm border border-gray-100">
+        <div className="flex items-center space-x-4 glass-light p-2 rounded-lg">
           <button className="p-1 hover:bg-gray-100 rounded text-gray-600"><ChevronLeft className="w-5 h-5" /></button>
           <span className="font-medium text-sm text-gray-900">12 Nov - 17 Nov 2023</span>
           <button className="p-1 hover:bg-gray-100 rounded text-gray-600"><ChevronRight className="w-5 h-5" /></button>
@@ -44,7 +44,7 @@ const ExamCalendar = () => {
       </div>
 
       {/* Filters */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex items-center justify-between">
+      <div className="glass-light p-4 rounded-xl flex items-center justify-between">
         <div className="flex items-center space-x-3">
           <Filter className="w-5 h-5 text-gray-400" />
           <select
@@ -61,7 +61,7 @@ const ExamCalendar = () => {
       </div>
 
       {/* Calendar Grid */}
-      <div className="bg-white shadow-sm rounded-xl border border-gray-100 overflow-hidden">
+      <div className="glass-light rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200 table-fixed">
             <thead className="bg-gray-50">

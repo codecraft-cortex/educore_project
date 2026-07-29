@@ -52,7 +52,7 @@ const StockDashboard = () => {
             </button>
           </div>
 
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+          <div className="glass-light rounded-xl p-6">
             <h3 className="font-bold text-gray-900 mb-4">Mouvements Récents</h3>
             <div className="space-y-4">
               <div className="flex items-start">
@@ -78,7 +78,7 @@ const StockDashboard = () => {
         </div>
 
         {/* Inventory Table */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 lg:col-span-2 overflow-hidden">
+        <div className="glass-light rounded-xl lg:col-span-2 overflow-hidden">
           <div className="p-4 border-b border-gray-200 flex justify-between items-center bg-gray-50">
             <h2 className="text-lg font-bold text-gray-900 flex items-center">
               <Package className="w-5 h-5 mr-2 text-primary" />
