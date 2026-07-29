@@ -48,7 +48,7 @@ const ExamsDashboard = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Sessions List */}
         <div className="lg:col-span-2 space-y-6">
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="glass-light rounded-xl overflow-hidden">
             <div className="p-4 border-b border-gray-200 flex justify-between items-center bg-gray-50">
               <h2 className="text-lg font-bold text-gray-900 flex items-center">
                 <CalendarIcon className="w-5 h-5 mr-2 text-primary" />
@@ -102,7 +102,7 @@ const ExamsDashboard = () => {
 
         {/* Right Column: Conflicts & Actions */}
         <div className="space-y-6">
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="glass-light rounded-xl overflow-hidden">
             <div className="p-4 border-b border-gray-200 bg-red-50 flex items-center">
               <AlertTriangle className="w-5 h-5 mr-2 text-red-500" />
               <h2 className="text-lg font-bold text-red-700">Conflits détectés</h2>

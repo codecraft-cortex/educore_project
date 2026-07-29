@@ -55,7 +55,7 @@ const Settings = () => {
         </div>
 
         {/* Content Area */}
-        <div className="flex-1 bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+        <div className="flex-1 glass-light rounded-2xl overflow-hidden">
           
           {/* Tab: Profile */}
           {activeTab === 'profile' && (

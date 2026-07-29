@@ -65,7 +65,7 @@ const GradesEntry = () => {
       </div>
 
       {/* Filters Configuration */}
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-wrap gap-6 items-end">
+      <div className="glass-light p-6 rounded-xl flex flex-wrap gap-6 items-end">
         <div className="flex-1 min-w-[200px]">
           <label className="block text-sm font-medium text-gray-700 mb-1">Classe</label>
           <select
@@ -121,7 +121,7 @@ const GradesEntry = () => {
       </div>
 
       {/* Grades Grid */}
-      <div className="bg-white shadow-sm rounded-xl border border-gray-100 overflow-hidden">
+      <div className="glass-light rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
