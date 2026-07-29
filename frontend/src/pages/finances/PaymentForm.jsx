@@ -65,7 +65,7 @@ const PaymentForm = () => {
   if (isSuccess) {
     return (
       <div className="max-w-2xl mx-auto mt-10">
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center space-y-6">
+        <div className="glass-light rounded-2xl p-8 text-center space-y-6">
           <div className="w-20 h-20 bg-green-100 text-green-500 rounded-full flex items-center justify-center mx-auto mb-6">
             <CheckCircle className="w-10 h-10" />
           </div>
@@ -116,7 +116,7 @@ const PaymentForm = () => {
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+      <div className="glass-light rounded-2xl overflow-hidden">
         {/* Progress Bar */}
         <div className="flex items-center border-b border-gray-100">
           <div className={`flex-1 py-4 text-center font-medium text-sm ${step === 1 ? 'text-primary border-b-2 border-primary bg-primary/5' : 'text-gray-500 bg-gray-50 cursor-pointer hover:bg-gray-100'}`} onClick={() => setStep(1)}>

@@ -26,7 +26,7 @@ class ReceiptPDFTests(TestCase):
             name="Lycée Bilingue de Yaoundé", subdomain="lbye", city="Yaoundé", phone="699000000"
         )
         Subscription.objects.create(
-            school=self.school, plan='standard', period='monthly',
+            school=self.school, plan='monthly_classic',
             end_date=timezone.now() + timedelta(days=30),
         )
         self.user = User.objects.create_user(

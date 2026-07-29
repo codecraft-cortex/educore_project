@@ -201,14 +201,16 @@
 
 /* KPI Card — light mode glass */
 .kpi-card {
-  background: #FFFFFF;
-  border: 1px solid #E2E8F0;
+  background: var(--glass-light-bg);
+  backdrop-filter: var(--glass-light-blur);
+  -webkit-backdrop-filter: var(--glass-light-blur);
+  border: 1px solid var(--glass-light-border);
   border-radius: var(--r-xl);
   padding: 20px 22px;
   display: flex;
   align-items: center;
   gap: 16px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.02);
+  box-shadow: var(--glass-light-shadow);
   transition:
     transform var(--dur-md) var(--ease-out),
     box-shadow var(--dur-md) var(--ease-out),
@@ -218,8 +220,8 @@
 
 .kpi-card:hover {
   transform: translateY(-3px);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.06);
-  border-color: #CBD5E1;
+  box-shadow: var(--glass-light-shadow-lg);
+  border-color: #FFFFFF;
 }
 
 /* Shadow pseudo-element trick for 60fps hover shadow */
@@ -228,13 +230,15 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: 0 16px 40px rgba(0,0,0,0.45);
-  opacity: 0;
+  background: var(--glass-light-sheen);
+  opacity: 0.6;
   transition: opacity var(--dur-md) var(--ease-out);
   pointer-events: none;
 }
 
-.kpi-card:hover::after { opacity: 1; }
+.kpi-card:hover::after { opacity: 0.85; }
+
+.kpi-icon, .kpi-body { position: relative; z-index: 1; }
 
 .kpi-card {
   position: relative;
@@ -328,21 +332,39 @@
   gap: 20px;
 }
 
-/* ── Cards (Fond Blanc Lumineux) ── */
+/* ── Cards (Glassmorphism clair) ── */
 .db-card {
-  background: #FFFFFF;
-  border: 1px solid #E2E8F0;
+  position: relative;
+  background: var(--glass-light-bg);
+  backdrop-filter: var(--glass-light-blur);
+  -webkit-backdrop-filter: var(--glass-light-blur);
+  border: 1px solid var(--glass-light-border);
   border-radius: var(--r-xl);
   padding: 22px 24px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02);
+  box-shadow: var(--glass-light-shadow);
   transition:
     border-color var(--dur-sm),
+    transform var(--dur-md) var(--ease-out),
     box-shadow var(--dur-md) var(--ease-out);
 }
 
+.db-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-light-sheen);
+  opacity: 0.55;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.db-card > * { position: relative; z-index: 1; }
+
 .db-card:hover {
-  border-color: #CBD5E1;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.05);
+  border-color: #FFFFFF;
+  transform: translateY(-2px);
+  box-shadow: var(--glass-light-shadow-lg);
 }
 
 .db-card-sm { flex: 1; }

@@ -8,7 +8,10 @@
   height: 100vh;
   overflow: hidden;
   position: relative;
-  background: #F8FAFC;
+  background:
+    radial-gradient(ellipse 70% 55% at 12% -5%, rgba(37, 99, 235, 0.12) 0%, transparent 58%),
+    radial-gradient(ellipse 60% 50% at 100% 105%, rgba(16, 185, 129, 0.10) 0%, transparent 55%),
+    linear-gradient(180deg, #F3F6FD 0%, #EDF1F9 100%);
   color: #0F172A;
 }
 
@@ -22,18 +25,18 @@
 }
 
 .ml-bg-orb-1 {
-  width: 600px;
-  height: 600px;
-  background: radial-gradient(circle, rgba(99,102,241,0.15) 0%, transparent 70%);
+  width: 620px;
+  height: 620px;
+  background: radial-gradient(circle, rgba(99,102,241,0.22) 0%, transparent 70%);
   top: -200px;
   left: -100px;
   animation: orbFloat 12s ease-in-out infinite;
 }
 
 .ml-bg-orb-2 {
-  width: 500px;
-  height: 500px;
-  background: radial-gradient(circle, rgba(16,185,129,0.10) 0%, transparent 70%);
+  width: 520px;
+  height: 520px;
+  background: radial-gradient(circle, rgba(16,185,129,0.16) 0%, transparent 70%);
   bottom: -150px;
   right: -100px;
   animation: orbFloat 16s ease-in-out infinite reverse;
@@ -276,7 +279,7 @@
   position: relative;
   z-index: 1;
   min-width: 0;
-  background: #F8FAFC;
+  background: transparent;
 }
 
 /* ── Header ── */

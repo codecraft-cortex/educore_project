@@ -148,7 +148,7 @@ const SuperAdminHome = () => {
           <p className="text-gray-400 text-sm mt-1">Plateforme de gestion des établissements scolaires EduCore</p>
         </div>
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-[#16191F] border border-white/5 rounded-lg px-3 py-2 text-sm text-gray-300">
+          <div className="flex items-center gap-2 bg-white/5 border border-white/10 backdrop-blur-xl rounded-lg px-3 py-2 text-sm text-gray-300 shadow-lg shadow-black/20">
             <Clock className="w-4 h-4 text-gray-500" />
             07 Juillet 2024
           </div>
@@ -172,7 +172,7 @@ const SuperAdminHome = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
         {/* Revenue Area Chart */}
-        <div className="lg:col-span-1 bg-[#16191F] border border-white/5 rounded-2xl p-6">
+        <div className="lg:col-span-1 glass-panel p-6">
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-white font-bold">Évolution des revenus</h2>
             <select
@@ -202,7 +202,7 @@ const SuperAdminHome = () => {
         </div>
 
         {/* Subscription Donut */}
-        <div className="bg-[#16191F] border border-white/5 rounded-2xl p-6">
+        <div className="glass-panel p-6">
           <h2 className="text-white font-bold mb-6">Répartition des abonnements</h2>
           <div className="flex items-center justify-center">
             <ResponsiveContainer width="100%" height={160}>
@@ -233,7 +233,7 @@ const SuperAdminHome = () => {
         </div>
 
         {/* Revenue by Plan Bar Chart */}
-        <div className="bg-[#16191F] border border-white/5 rounded-2xl p-6">
+        <div className="glass-panel p-6">
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-white font-bold">Revenus par plan</h2>
             <select className="bg-white/5 border border-white/10 text-gray-300 text-xs rounded-lg px-3 py-1.5 focus:outline-none">
@@ -260,7 +260,7 @@ const SuperAdminHome = () => {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         
         {/* Schools Table */}
-        <div className="xl:col-span-2 bg-[#16191F] border border-white/5 rounded-2xl overflow-hidden">
+        <div className="xl:col-span-2 glass-panel overflow-hidden">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center p-5 border-b border-white/5 gap-4">
             <h2 className="text-white font-bold">Établissements récents</h2>
             <div className="flex items-center gap-3">
@@ -328,7 +328,7 @@ const SuperAdminHome = () => {
         <div className="space-y-6">
           
           {/* Quick Actions */}
-          <div className="bg-[#16191F] border border-white/5 rounded-2xl p-5">
+          <div className="glass-panel p-5">
             <h2 className="text-white font-bold mb-4">Actions rapides</h2>
             <div className="space-y-2">
               {[
@@ -346,7 +346,7 @@ const SuperAdminHome = () => {
           </div>
 
           {/* Live Activity */}
-          <div className="bg-[#16191F] border border-white/5 rounded-2xl p-5">
+          <div className="glass-panel p-5">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-white font-bold">Activité en temps réel</h2>
               <span className="flex items-center gap-1 text-green-400 text-xs font-bold">
@@ -374,7 +374,7 @@ const SuperAdminHome = () => {
           </div>
 
           {/* System Info */}
-          <div className="bg-[#16191F] border border-white/5 rounded-2xl p-5">
+          <div className="glass-panel p-5">
             <h2 className="text-white font-bold mb-4">Informations système</h2>
             <div className="space-y-3 text-sm">
               {[
@@ -406,7 +406,7 @@ const SuperAdminHome = () => {
       {/* Top Schools + Totals */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Top Schools by Revenue */}
-        <div className="bg-[#16191F] border border-white/5 rounded-2xl p-5">
+        <div className="glass-panel p-5">
           <h2 className="text-white font-bold mb-4">Top établissements (par revenus)</h2>
           <div className="space-y-3">
             {topSchools.map((school) => (
@@ -431,7 +431,7 @@ const SuperAdminHome = () => {
             { label: 'Nouveaux établissements (mois)', value: '12 écoles', icon: Building2, color: 'bg-green-600' },
             { label: 'Tickets en attente', value: '8 tickets', icon: Activity, color: 'bg-red-600' },
           ].map((stat) => (
-            <div key={stat.label} className="bg-[#16191F] border border-white/5 rounded-2xl p-5 flex flex-col justify-between">
+            <div key={stat.label} className="glass-panel p-5 flex flex-col justify-between">
               <div className={`w-10 h-10 rounded-xl ${stat.color} flex items-center justify-center mb-4`}>
                 <stat.icon className="w-5 h-5 text-white" />
               </div>

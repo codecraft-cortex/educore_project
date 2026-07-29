@@ -47,7 +47,7 @@ const ReportCards = () => {
       </div>
 
       {/* Control Panel */}
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-wrap gap-6 items-center justify-between">
+      <div className="glass-light p-6 rounded-xl flex flex-wrap gap-6 items-center justify-between">
         <div className="flex items-center space-x-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Période d'évaluation</label>
@@ -79,7 +79,7 @@ const ReportCards = () => {
       {/* Classes List */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {mockClasses.map((cls) => (
-          <div key={cls.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden hover:shadow-md transition-shadow">
+          <div key={cls.id} className="glass-light rounded-2xl overflow-hidden hover:shadow-md transition-shadow">
             <div className="p-6 border-b border-gray-100">
               <div className="flex justify-between items-start mb-4">
                 <h3 className="text-lg font-bold text-gray-900">{cls.name}</h3>
