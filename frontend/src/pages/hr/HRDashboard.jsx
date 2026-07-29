@@ -34,7 +34,7 @@ const HRDashboard = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* KPI Cards */}
-        <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-100 flex items-center">
+        <div className="glass-light rounded-xl p-6 flex items-center">
           <div className="w-12 h-12 bg-blue-50 text-blue-500 rounded-lg flex items-center justify-center mr-4">
             <Users className="w-6 h-6" />
           </div>
@@ -43,7 +43,7 @@ const HRDashboard = () => {
             <h3 className="text-2xl font-bold text-gray-900">45</h3>
           </div>
         </div>
-        <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-100 flex items-center">
+        <div className="glass-light rounded-xl p-6 flex items-center">
           <div className="w-12 h-12 bg-green-50 text-green-500 rounded-lg flex items-center justify-center mr-4">
             <FileText className="w-6 h-6" />
           </div>
@@ -52,7 +52,7 @@ const HRDashboard = () => {
             <h3 className="text-2xl font-bold text-gray-900">42</h3>
           </div>
         </div>
-        <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-100 flex items-center">
+        <div className="glass-light rounded-xl p-6 flex items-center">
           <div className="w-12 h-12 bg-yellow-50 text-yellow-600 rounded-lg flex items-center justify-center mr-4">
             <Calendar className="w-6 h-6" />
           </div>
@@ -61,7 +61,7 @@ const HRDashboard = () => {
             <h3 className="text-2xl font-bold text-gray-900">3</h3>
           </div>
         </div>
-        <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-100 flex items-center">
+        <div className="glass-light rounded-xl p-6 flex items-center">
           <div className="w-12 h-12 bg-red-50 text-red-500 rounded-lg flex items-center justify-center mr-4">
             <ShieldAlert className="w-6 h-6" />
           </div>
@@ -73,7 +73,7 @@ const HRDashboard = () => {
       </div>
 
       {/* Staff Table */}
-      <div className="bg-white shadow-sm rounded-xl border border-gray-100 overflow-hidden">
+      <div className="glass-light rounded-xl overflow-hidden">
         <div className="p-4 border-b border-gray-200 flex justify-between items-center bg-gray-50">
           <h2 className="text-lg font-bold text-gray-900">Annuaire du Personnel</h2>
           <div className="relative w-64">

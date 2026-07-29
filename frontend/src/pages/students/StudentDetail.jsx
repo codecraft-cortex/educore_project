@@ -67,7 +67,7 @@ const StudentDetail = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Profile Card */}
         <div className="space-y-6">
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="glass-light rounded-2xl overflow-hidden">
             <div className="h-24 bg-gradient-to-r from-primary/80 to-secondary/80"></div>
             <div className="px-6 pb-6 relative">
               <div className="flex justify-center -mt-12 mb-4">
@@ -102,7 +102,7 @@ const StudentDetail = () => {
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+          <div className="glass-light rounded-2xl p-6">
             <h3 className="font-bold text-gray-900 mb-4 flex items-center">
               <Phone className="w-4 h-4 mr-2 text-gray-400" />
               Contact Parent/Tuteur
@@ -124,7 +124,7 @@ const StudentDetail = () => {
         <div className="lg:col-span-2 space-y-6">
           {/* Quick Stats */}
           <div className="grid grid-cols-2 gap-4">
-            <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 flex items-center">
+            <div className="glass-light rounded-xl p-4 flex items-center">
               <div className="w-12 h-12 bg-blue-50 text-blue-500 rounded-lg flex items-center justify-center mr-4">
                 <BookOpen className="w-6 h-6" />
               </div>
@@ -133,7 +133,7 @@ const StudentDetail = () => {
                 <p className="text-xl font-bold text-gray-900">14.5 / 20</p>
               </div>
             </div>
-            <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 flex items-center">
+            <div className="glass-light rounded-xl p-4 flex items-center">
               <div className="w-12 h-12 bg-green-50 text-green-500 rounded-lg flex items-center justify-center mr-4">
                 <CreditCard className="w-6 h-6" />
               </div>
@@ -145,7 +145,7 @@ const StudentDetail = () => {
           </div>
 
           {/* Payment History */}
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="glass-light rounded-2xl overflow-hidden">
             <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
               <h3 className="font-bold text-gray-900">Historique des paiements</h3>
               <Link to="/finances" className="text-sm text-primary font-medium hover:underline">

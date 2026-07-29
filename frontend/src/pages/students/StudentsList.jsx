@@ -154,7 +154,7 @@ const StudentsList = () => {
   return (
     <div className="space-y-6">
       {/* Top Bar Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 glass-light p-6 rounded-2xl">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold text-gray-900">Dashboard Classes &amp; Élèves</h1>
@@ -203,7 +203,7 @@ const StudentsList = () => {
 
       {/* KPIs Overview Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition-shadow">
+        <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
           <div>
             <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Effectif Total</p>
             {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{totalCount.toLocaleString('fr-FR')}</h3>}
@@ -217,7 +217,7 @@ const StudentsList = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition-shadow">
+        <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
           <div>
             <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Élèves Actifs</p>
             {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{activeCount.toLocaleString('fr-FR')}</h3>}
@@ -228,7 +228,7 @@ const StudentsList = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition-shadow">
+        <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
           <div>
             <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">En attente de paiement</p>
             {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{pendingCount}</h3>}
@@ -242,7 +242,7 @@ const StudentsList = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 flex items-center justify-between hover:shadow-md transition-shadow">
+        <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
           <div>
             <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Nombre de Classes</p>
             {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{totalClassesCount}</h3>}
@@ -257,7 +257,7 @@ const StudentsList = () => {
       {/* Visual Charts Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Classes Bar Chart */}
-        <div className="lg:col-span-2 bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex flex-col justify-between">
+        <div className="lg:col-span-2 glass-light rounded-2xl p-6 flex flex-col justify-between">
           <div className="flex justify-between items-center mb-4">
             <div>
               <h3 className="text-lg font-bold text-gray-900">Répartition par Niveau d'Étude</h3>
@@ -285,7 +285,7 @@ const StudentsList = () => {
         </div>
 
         {/* Gender Pie Chart */}
-        <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex flex-col justify-between">
+        <div className="glass-light rounded-2xl p-6 flex flex-col justify-between">
           <div>
             <h3 className="text-lg font-bold text-gray-900">Ratio par Genre</h3>
             <p className="text-xs text-gray-500 mb-4">Répartition Filles / Garçons</p>
@@ -330,7 +330,7 @@ const StudentsList = () => {
       </div>
 
       {/* Main Table View */}
-      <div className="bg-white shadow-sm rounded-2xl border border-gray-100 overflow-hidden">
+      <div className="glass-light rounded-2xl overflow-hidden">
         {/* Table Filters Header */}
         <div className="p-5 border-b border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gray-50/50">
           <div className="relative flex-1 max-w-md">

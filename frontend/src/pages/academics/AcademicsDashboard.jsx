@@ -12,7 +12,7 @@ const AcademicsDashboard = () => {
 
       {/* KPI Row */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex items-center justify-between">
+        <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
           <div>
             <p className="text-sm font-medium text-gray-500">Taux d'absentéisme global</p>
             <h3 className="text-2xl font-bold text-gray-900 mt-1">4.2%</h3>
@@ -29,7 +29,7 @@ const AcademicsDashboard = () => {
           </div>
         </div>
         
-        <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex items-center justify-between">
+        <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
           <div>
             <p className="text-sm font-medium text-gray-500">Notes saisies (T1)</p>
             <h3 className="text-2xl font-bold text-gray-900 mt-1">68%</h3>
@@ -40,7 +40,7 @@ const AcademicsDashboard = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex items-center justify-between">
+        <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
           <div>
             <p className="text-sm font-medium text-gray-500">Bulletins générés</p>
             <h3 className="text-2xl font-bold text-gray-900 mt-1">12 / 18</h3>

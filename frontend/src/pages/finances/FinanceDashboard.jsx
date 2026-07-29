@@ -69,7 +69,7 @@ const FinanceDashboard = () => {
       {/* KPI & Chart Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-1 space-y-6">
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+          <div className="glass-light rounded-2xl p-6">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-medium text-gray-500">Recettes du mois</p>
@@ -88,7 +88,7 @@ const FinanceDashboard = () => {
             </div>
           </div>
           
-          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+          <div className="glass-light rounded-2xl p-6">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm font-medium text-gray-500">Impayés estimés</p>
@@ -108,7 +108,7 @@ const FinanceDashboard = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 lg:col-span-2">
+        <div className="glass-light rounded-2xl p-6 lg:col-span-2">
           <h3 className="text-lg font-bold text-gray-900 mb-4">Évolution des recettes (7 derniers jours)</h3>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -131,7 +131,7 @@ const FinanceDashboard = () => {
       </div>
 
       {/* Transactions List */}
-      <div className="bg-white shadow-sm rounded-xl border border-gray-100 overflow-hidden">
+      <div className="glass-light rounded-xl overflow-hidden">
         <div className="p-4 border-b border-gray-200 flex flex-col sm:flex-row justify-between items-center gap-4">
           <h3 className="text-lg font-bold text-gray-900">Transactions Récentes</h3>
           <div className="flex space-x-3 w-full sm:w-auto">

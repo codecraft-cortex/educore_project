@@ -144,7 +144,7 @@ const ClassesList = () => {
       {/* ── KPI Cards Header ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Total classes */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-4">
+        <div className="glass-light p-5 rounded-2xl flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-indigo-500 text-white flex items-center justify-center flex-shrink-0 shadow-md shadow-indigo-500/20">
             <Building2 className="w-6 h-6" />
           </div>
@@ -156,7 +156,7 @@ const ClassesList = () => {
         </div>
 
         {/* Élèves inscrits */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-4">
+        <div className="glass-light p-5 rounded-2xl flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-emerald-500 text-white flex items-center justify-center flex-shrink-0 shadow-md shadow-emerald-500/20">
             <Users className="w-6 h-6" />
           </div>
@@ -168,7 +168,7 @@ const ClassesList = () => {
         </div>
 
         {/* Classes actives */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-4">
+        <div className="glass-light p-5 rounded-2xl flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-blue-500 text-white flex items-center justify-center flex-shrink-0 shadow-md shadow-blue-500/20">
             <CheckCircle className="w-6 h-6" />
           </div>
@@ -180,7 +180,7 @@ const ClassesList = () => {
         </div>
 
         {/* Capacité totale */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-4">
+        <div className="glass-light p-5 rounded-2xl flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-amber-500 text-white flex items-center justify-center flex-shrink-0 shadow-md shadow-amber-500/20">
             <Users className="w-6 h-6" />
           </div>
@@ -192,7 +192,7 @@ const ClassesList = () => {
         </div>
 
         {/* Taux d'occupation */}
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-4">
+        <div className="glass-light p-5 rounded-2xl flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-rose-500 text-white flex items-center justify-center flex-shrink-0 shadow-md shadow-rose-500/20">
             <PieChartIcon className="w-6 h-6" />
           </div>
@@ -205,7 +205,7 @@ const ClassesList = () => {
       </div>
 
       {/* ── Table Card ── */}
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+      <div className="glass-light rounded-2xl overflow-hidden">
         {/* Table Header Controls */}
         <div className="p-5 flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-gray-100">
           <h2 className="text-base font-bold text-gray-900 self-start sm:self-center">
