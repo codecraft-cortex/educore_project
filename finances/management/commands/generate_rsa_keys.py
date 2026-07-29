@@ -34,6 +34,12 @@ class Command(BaseCommand):
         os.makedirs(os.path.dirname(private_path), exist_ok=True)
         os.makedirs(os.path.dirname(public_path), exist_ok=True)
 
+        # Les clés déjà présentes sont en lecture seule (400/444) :
+        # les rendre inscriptibles avant réécriture (cas --force).
+        for path in (private_path, public_path):
+            if os.path.exists(path):
+                os.chmod(path, 0o600)
+
         self.stdout.write("Génération de la paire de clés RSA-2048...")
 
         private_key = rsa.generate_private_key(

@@ -8,6 +8,7 @@ from schools.models import School, Subscription
 from students.models import Student, Classe, Niveau
 from finances.models import FeeType, Transaction
 from finances.services.transaction_service import TransactionService
+from finances.tests.keys import ensure_test_rsa_keys
 from django.utils import timezone
 from datetime import timedelta
 
@@ -23,9 +24,10 @@ TEST_KEYS_DIR = '/tmp/gescole_keys'
 class TraceabilityServiceTests(TestCase):
 
     def setUp(self):
+        ensure_test_rsa_keys(TEST_KEYS_DIR)
         self.school = School.objects.create(name="Lycée Test", subdomain="lycee-test")
         Subscription.objects.create(
-            school=self.school, plan='standard', period='monthly',
+            school=self.school, plan='monthly_classic',
             end_date=timezone.now() + timedelta(days=30),
         )
         self.user = User.objects.create_user(
