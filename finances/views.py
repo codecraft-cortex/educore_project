@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework import status
 from django.db.models import Sum, Count, Q
 
+from core.params import parse_int_param
 from core.permissions import IsAccountant, IsSchoolAdmin
 from .models import FeeType, Transaction
 from .serializers import (
@@ -122,8 +123,10 @@ class TransactionListCreateView(APIView):
         )
 
         # Pagination
-        page      = int(request.query_params.get('page', 1))
-        page_size = int(request.query_params.get('page_size', 25))
+        page      = parse_int_param(request.query_params.get('page'), 1, 'page')
+        page_size = parse_int_param(
+            request.query_params.get('page_size'), 25, 'page_size', maximum=200
+        )
         total     = qs.count()
         start     = (page - 1) * page_size
 
@@ -156,22 +159,29 @@ class TransactionListCreateView(APIView):
                 )
 
         # Importer le service de traçabilité (étape 5)
-        from finances.services import TransactionService
+        from finances.services import SignatureUnavailable, TransactionService
         from students.models import Student
 
         student  = Student.objects.for_school(request.school).get(pk=data['student_id'])
         fee_type = FeeType.objects.for_school(request.school).get(pk=data['fee_type_id'])
 
-        tx = TransactionService.create(
-            school          = request.school,
-            student         = student,
-            fee_type        = fee_type,
-            amount          = data['amount'],
-            payment_method  = data['payment_method'],
-            recorded_by     = request.user,
-            notes           = data.get('notes', ''),
-            offline_uuid    = offline_uuid,
-        )
+        try:
+            tx = TransactionService.create(
+                school          = request.school,
+                student         = student,
+                fee_type        = fee_type,
+                amount          = data['amount'],
+                payment_method  = data['payment_method'],
+                recorded_by     = request.user,
+                notes           = data.get('notes', ''),
+                offline_uuid    = offline_uuid,
+            )
+        except SignatureUnavailable as e:
+            logger.error(f"[Finance] Transaction refusée (signature indisponible) : {e}")
+            return Response(
+                {"error": "Signature des transactions indisponible — contactez l'administrateur."},
+                status=503,
+            )
 
         logger.info(f"[Finance] Transaction créée : {tx.receipt_number} | {request.school.name}")
         return Response(TransactionDetailSerializer(tx).data, status=201)

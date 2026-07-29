@@ -81,8 +81,9 @@ class LogoutView(APIView):
         try:
             token = RefreshToken(refresh_token)
             token.blacklist()
-        except TokenError:
-            pass  # Token déjà invalide → on considère la déconnexion réussie
+        except TokenError as e:
+            # Token déjà invalide → la déconnexion reste réussie, mais on trace la cause.
+            logger.warning(f"[Auth] Refresh token non blacklisté pour {request.user.username} : {e}")
 
         logger.info(f"[Auth] Déconnexion : {request.user.username}")
         return Response({"message": "Déconnexion réussie."}, status=status.HTTP_200_OK)

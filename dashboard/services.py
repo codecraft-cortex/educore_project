@@ -61,14 +61,11 @@ def get_admin_dashboard(school):
     )
 
     # ── Présences du jour ─────────────────────
-    try:
-        presences_today = Attendance.objects.for_school(school).filter(date=today)
-        present_today   = presences_today.filter(status='present').count()
-        absent_today    = presences_today.filter(status='absent').count()
-        retard_today    = presences_today.filter(status='late').count()
-        taux_presence   = round(present_today / max(total_students, 1) * 100, 1)
-    except Exception:
-        present_today = absent_today = retard_today = taux_presence = 0
+    presences_today = Attendance.objects.for_school(school).filter(date=today)
+    present_today   = presences_today.filter(status='present').count()
+    absent_today    = presences_today.filter(status='absent').count()
+    retard_today    = presences_today.filter(status='late').count()
+    taux_presence   = round(present_today / max(total_students, 1) * 100, 1)
 
     # ── Créances (élèves avec solde négatif) ──
     # Calcul simplifié : total attendu - total encaissé

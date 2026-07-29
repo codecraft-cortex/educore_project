@@ -50,10 +50,23 @@ const StudentsList = () => {
     try {
       // 1. Appel API backend Django réel
       const [studentsData, classesData, dashData] = await Promise.all([
-        fetchStudents({ page_size: 50 }).catch(() => null),
-        fetchClasses().catch(() => []),
-        fetchDashboard().catch(() => null),
+        fetchStudents({ page_size: 50 }).catch((err) => {
+          console.error('Chargement des élèves impossible', err);
+          return null;
+        }),
+        fetchClasses().catch((err) => {
+          console.error('Chargement des classes impossible', err);
+          return [];
+        }),
+        fetchDashboard().catch((err) => {
+          console.error('Chargement du tableau de bord impossible', err);
+          return null;
+        }),
       ]);
+
+      if (!studentsData) {
+        setError("La liste des élèves n'a pas pu être chargée. Affichage en mode hors-ligne.");
+      }
 
       if (classesData && Array.isArray(classesData)) {
         setClassesList(classesData);
@@ -85,6 +98,7 @@ const StudentsList = () => {
         });
       }
     } catch (err) {
+      console.error('Chargement de la page élèves impossible', err);
       setError('Connexion au serveur Django impossible. Affichage en mode hors-ligne.');
     } finally {
       setLoading(false);
@@ -107,7 +121,8 @@ const StudentsList = () => {
       link.click();
       link.remove();
     } catch (e) {
-      alert('Erreur lors de l\'exportation Excel.');
+      console.error("Erreur lors de l'exportation Excel", e);
+      alert("Erreur lors de l'exportation Excel.");
     }
   };
 

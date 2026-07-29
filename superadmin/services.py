@@ -316,16 +316,27 @@ def trigger_backup(backup_type='full'):
         for table in ['schools_school', 'schools_subscription', 'schools_referral', 'accounts_customuser']:
             cmd += ['-t', table]
 
+    error     = None
+    simulated = False
     try:
         result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
         success = result.returncode == 0
+        if not success:
+            error = (result.stderr or result.stdout or '').strip() or f"pg_dump code {result.returncode}"
+            logger.error(f"[SuperAdmin] Backup {backup_type} échoué : {error}")
     except subprocess.TimeoutExpired:
+        logger.error(f"[SuperAdmin] Backup {backup_type} : timeout après 120s")
         return {"success": False, "error": "Timeout — backup trop long"}
     except FileNotFoundError:
-        # pg_dump non disponible → backup simulé
+        # pg_dump non disponible → backup simulé (le fichier ne contient aucune donnée)
+        logger.warning(
+            "[SuperAdmin] pg_dump introuvable — backup simulé, aucune donnée sauvegardée"
+        )
         with open(filepath, 'w') as f:
             f.write(f"-- Backup simulé {timestamp}\n-- pg_dump non disponible\n")
-        success = True
+        success   = False
+        simulated = True
+        error     = "pg_dump introuvable — backup simulé, aucune donnée sauvegardée."
 
     size = os.path.getsize(filepath) if os.path.exists(filepath) else 0
 
@@ -333,6 +344,8 @@ def trigger_backup(backup_type='full'):
 
     return {
         "success":    success,
+        "simulated":  simulated,
+        "error":      error,
         "filename":   filename,
         "filepath":   filepath,
         "size_bytes": size,

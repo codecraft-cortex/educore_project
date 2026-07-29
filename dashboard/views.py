@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
+from core.params import parse_date_param, parse_int_param
 from core.permissions import IsSchoolAdmin, IsAccountant, IsTeacherOrAbove
 from .services import (
     get_admin_dashboard,
@@ -83,12 +84,12 @@ class FinanceChartView(APIView):
 
     def get(self, request):
         periode = request.query_params.get('periode', 'month')
-        annees  = int(request.query_params.get('annees', 1))
+        annees  = parse_int_param(
+            request.query_params.get('annees'), 1, 'annees', minimum=1, maximum=3
+        )
 
         if periode not in ('month', 'week'):
             return Response({"error": "periode doit être 'month' ou 'week'."}, status=400)
-        if annees not in (1, 2, 3):
-            annees = 1
 
         data = get_finance_chart_data(request.school, periode=periode, annees=annees)
         return Response(data)
@@ -102,26 +103,13 @@ class AttendanceStatsView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
-        from datetime import date
-
-        classe_id  = request.query_params.get('classe_id')
-        date_from  = request.query_params.get('date_from')
-        date_to    = request.query_params.get('date_to')
-
-        # Parser les dates
-        def parse_date(val):
-            if not val:
-                return None
-            try:
-                return date.fromisoformat(val)
-            except ValueError:
-                return None
+        classe_id = request.query_params.get('classe_id')
 
         data = get_attendance_stats(
             school     = request.school,
             classe_id  = classe_id,
-            date_from  = parse_date(date_from),
-            date_to    = parse_date(date_to),
+            date_from  = parse_date_param(request.query_params.get('date_from'), 'date_from'),
+            date_to    = parse_date_param(request.query_params.get('date_to'), 'date_to'),
         )
         return Response(data)
 

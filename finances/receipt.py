@@ -2,6 +2,8 @@
 Gescole – Génération de reçus PDF avec QR code
 """
 import io
+import logging
+
 import qrcode
 from reportlab.lib.pagesizes import A5
 from reportlab.lib.units import mm
@@ -10,6 +12,8 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT, TA_LEFT
 from django.conf import settings
+
+logger = logging.getLogger('gescole')
 
 
 def generate_receipt_pdf(transaction) -> bytes:
@@ -105,7 +109,11 @@ def generate_receipt_pdf(transaction) -> bytes:
             content.append(logo_img)
             content.append(Spacer(1, 2*mm))
         except Exception:
-            pass
+            # Le reçu reste généré sans logo, mais l'erreur doit être visible.
+            logger.warning(
+                f"[Recu] Logo illisible pour {school.name} ({school.logo}) — reçu généré sans logo",
+                exc_info=True,
+            )
     content.append(Paragraph(school.name.upper(), title_style))
     if school.city:
         content.append(Paragraph(f"{school.city} • {school.phone or ''}", subtitle_style))
