@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
 
+from core.api import error_response
 from core.permissions import IsSchoolAdmin
 from .models import School, Subscription, Referral
 from .serializers import (
@@ -44,7 +45,7 @@ class SubscriptionStatusView(APIView):
     def get(self, request):
         sub = getattr(request.school, 'subscription', None)
         if not sub:
-            return Response({"error": "Aucun abonnement trouvé."}, status=404)
+            return error_response("Aucun abonnement trouvé.", 404)
         return Response({
             "subscription":    SubscriptionSerializer(sub).data,
             "school":          SchoolSerializer(request.school).data,
@@ -58,7 +59,7 @@ class RenewSubscriptionView(APIView):
         """Prévisualiser les plans disponibles et leurs prix."""
         sub = getattr(request.school, 'subscription', None)
         if not sub:
-            return Response({"error": "Aucun abonnement trouvé."}, status=404)
+            return error_response("Aucun abonnement trouvé.", 404)
         return Response({
             "school":         request.school.name,
             "renewal_info":   sub.get_renewal_info(),
@@ -68,7 +69,7 @@ class RenewSubscriptionView(APIView):
         """Effectuer le renouvellement."""
         sub = getattr(request.school, 'subscription', None)
         if not sub:
-            return Response({"error": "Aucun abonnement trouvé."}, status=404)
+            return error_response("Aucun abonnement trouvé.", 404)
 
         s = RenewSubscriptionSerializer(
             data=request.data, context={'request': request}
@@ -83,7 +84,7 @@ class RenewSubscriptionView(APIView):
                 payment_amount=data['payment_amount'],
             )
         except ValueError as e:
-            return Response({"error": str(e)}, status=400)
+            return error_response(str(e), 400)
 
         logger.info(
             f"[Subscription] Renouvellement #{sub.renewal_count} | "
@@ -146,7 +147,7 @@ class ApplyReferralView(APIView):
         )
 
         if not success:
-            return Response({"error": message}, status=400)
+            return error_response(message, 400)
 
         logger.info(f"[Referral] Parrainage appliqué : {request.school.name} | code: {s.validated_data['referral_code']}")
         return Response({

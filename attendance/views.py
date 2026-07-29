@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.db import transaction as db_transaction
 
+from core.api import error_response, get_tenant_object
 from core.permissions import IsTeacherOrAbove
 from students.models import Classe, Student
 from .models import Attendance, AttendanceSession
@@ -59,10 +60,9 @@ class BulkAttendanceView(APIView):
         date      = data['date']
 
         # Vérifier que la classe appartient à l'école
-        try:
-            classe = Classe.objects.for_school(request.school).get(pk=classe_id)
-        except Classe.DoesNotExist:
-            return Response({"error": "Classe introuvable."}, status=404)
+        classe = get_tenant_object(Classe, request.school, pk=classe_id)
+        if not classe:
+            return error_response("Classe introuvable.", 404)
 
         # Créer ou récupérer la session
         session, created = AttendanceSession.objects.for_school(request.school).get_or_create(
@@ -140,17 +140,16 @@ class AttendanceDetailView(APIView):
         date      = request.query_params.get('date')
 
         if not classe_id or not date:
-            return Response({"error": "Les paramètres 'classe' et 'date' sont requis."}, status=400)
+            return error_response("Les paramètres 'classe' et 'date' sont requis.", 400)
 
         qs = Attendance.objects.for_school(request.school).filter(
             classe_id=classe_id, date=date
         ).select_related('student')
 
         # Récupérer aussi les élèves non pointés
-        try:
-            classe = Classe.objects.for_school(request.school).get(pk=classe_id)
-        except Classe.DoesNotExist:
-            return Response({"error": "Classe introuvable."}, status=404)
+        classe = get_tenant_object(Classe, request.school, pk=classe_id)
+        if not classe:
+            return error_response("Classe introuvable.", 404)
 
         pointed_ids = set(qs.values_list('student_id', flat=True))
         all_students = Student.objects.for_school(request.school).filter(
