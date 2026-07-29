@@ -62,14 +62,15 @@ class SubscriptionMiddleware:
         # ── Période de grâce ──────────────────────
         if sub.is_in_grace_period:
             info = sub.get_renewal_info()
+            renewal_price = info['available_plans']['monthly_loyalty']['price']
             request.subscription_warning = {
                 "code":             "GRACE_PERIOD",
                 "grace_days_left":  sub.grace_days_remaining,
-                "renewal_price":    info['price'],
+                "renewal_price":    renewal_price,
                 "message": (
                     f"Votre abonnement a expiré. "
                     f"Renouvelez dans les {sub.grace_days_remaining} jour(s) "
-                    f"pour bénéficier du tarif réduit de {info['price']:,} FCFA.".replace(',', ' ')
+                    f"pour bénéficier du tarif réduit de {renewal_price:,} FCFA.".replace(',', ' ')
                 ),
             }
 
