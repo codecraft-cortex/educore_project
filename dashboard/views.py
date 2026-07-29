@@ -1,0 +1,154 @@
+"""
+Gescole – Vues Dashboard & Statistiques
+"""
+import logging
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
+
+from core.permissions import IsSchoolAdmin, IsAccountant, IsTeacherOrAbove
+from .services import (
+    get_admin_dashboard,
+    get_accountant_dashboard,
+    get_teacher_dashboard,
+    get_finance_chart_data,
+    get_attendance_stats,
+)
+
+logger = logging.getLogger('gescole')
+
+
+class DashboardView(APIView):
+    """
+    Dashboard principal — retourne les indicateurs selon le rôle de l'utilisateur.
+    Un seul endpoint, réponse différente selon le rôle.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        school = request.school
+        user   = request.user
+
+        if not school:
+            return Response({"error": "Aucune école détectée."}, status=400)
+
+        role = user.role
+
+        if role in ('super_admin', 'admin'):
+            data = get_admin_dashboard(school)
+        elif role == 'accountant':
+            data = get_accountant_dashboard(school)
+        elif role == 'teacher':
+            data = get_teacher_dashboard(school, user)
+        else:
+            # Lecture seule → version légère
+            data = get_admin_dashboard(school)
+            # Retirer les données sensibles
+            data.pop('creances', None)
+            data.pop('alertes', None)
+
+        return Response(data)
+
+
+class AdminDashboardView(APIView):
+    """Dashboard admin forcé (même pour un super_admin)."""
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def get(self, request):
+        return Response(get_admin_dashboard(request.school))
+
+
+class AccountantDashboardView(APIView):
+    """Dashboard comptable."""
+    permission_classes = [IsAuthenticated, IsAccountant]
+
+    def get(self, request):
+        return Response(get_accountant_dashboard(request.school))
+
+
+class TeacherDashboardView(APIView):
+    """Dashboard enseignant."""
+    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+
+    def get(self, request):
+        return Response(get_teacher_dashboard(request.school, request.user))
+
+
+class FinanceChartView(APIView):
+    """
+    Données pour les graphiques d'encaissements.
+    Query params : periode=month|week, annees=1|2|3
+    """
+    permission_classes = [IsAuthenticated, IsAccountant]
+
+    def get(self, request):
+        periode = request.query_params.get('periode', 'month')
+        annees  = int(request.query_params.get('annees', 1))
+
+        if periode not in ('month', 'week'):
+            return Response({"error": "periode doit être 'month' ou 'week'."}, status=400)
+        if annees not in (1, 2, 3):
+            annees = 1
+
+        data = get_finance_chart_data(request.school, periode=periode, annees=annees)
+        return Response(data)
+
+
+class AttendanceStatsView(APIView):
+    """
+    Statistiques de présence.
+    Query params : classe_id, date_from (YYYY-MM-DD), date_to (YYYY-MM-DD)
+    """
+    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+
+    def get(self, request):
+        from datetime import date
+
+        classe_id  = request.query_params.get('classe_id')
+        date_from  = request.query_params.get('date_from')
+        date_to    = request.query_params.get('date_to')
+
+        # Parser les dates
+        def parse_date(val):
+            if not val:
+                return None
+            try:
+                return date.fromisoformat(val)
+            except ValueError:
+                return None
+
+        data = get_attendance_stats(
+            school     = request.school,
+            classe_id  = classe_id,
+            date_from  = parse_date(date_from),
+            date_to    = parse_date(date_to),
+        )
+        return Response(data)
+
+
+class AlertesView(APIView):
+    """
+    Liste des alertes actives pour l'école.
+    Abonnement, créances, présences anormalement basses.
+    """
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def get(self, request):
+        from .services import _get_subscription_alert, _get_alertes, _get_creances
+        from finances.models import Transaction
+        from students.models import Student
+        from django.db.models import Sum
+
+        school    = request.school
+        tx_qs     = Transaction.objects.for_school(school).filter(status='confirmed')
+        nb_eleves = Student.objects.for_school(school).filter(is_active=True).count()
+
+        sub_info     = _get_subscription_alert(school)
+        creances     = _get_creances(school, tx_qs, nb_eleves)
+        alertes      = _get_alertes(school, sub_info, creances)
+
+        return Response({
+            "alertes":    alertes,
+            "abonnement": sub_info,
+            "creances":   creances,
+        })

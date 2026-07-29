@@ -1,0 +1,26 @@
+from django.urls import path
+from .views import (
+    FeeTypeListCreateView, FeeTypeDetailView,
+    TransactionListCreateView, TransactionDetailView,
+    CancelTransactionView, VerifyChainView,
+    FinanceDashboardView,
+)
+from .views_receipt import DownloadReceiptView
+
+urlpatterns = [
+    # Types de frais
+    path('fees/',           FeeTypeListCreateView.as_view(), name='fee-list'),
+    path('fees/<int:pk>/',  FeeTypeDetailView.as_view(),     name='fee-detail'),
+
+    # Transactions
+    path('transactions/',              TransactionListCreateView.as_view(), name='transaction-list'),
+    path('transactions/<int:pk>/',     TransactionDetailView.as_view(),     name='transaction-detail'),
+    path('transactions/<int:pk>/cancel/', CancelTransactionView.as_view(), name='transaction-cancel'),
+    path('transactions/<int:pk>/recu/',   DownloadReceiptView.as_view(),   name='transaction-receipt'),
+
+    # Vérification chaîne complète
+    path('chain/verify/', VerifyChainView.as_view(), name='chain-verify'),
+
+    # Tableau de bord
+    path('dashboard/',    FinanceDashboardView.as_view(), name='finance-dashboard'),
+]

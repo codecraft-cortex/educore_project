@@ -1,0 +1,6 @@
+/* App.css — minimal overrides on top of index.css glass design system */
+
+#root {
+  width: 100%;
+  min-height: 100vh;
+}
