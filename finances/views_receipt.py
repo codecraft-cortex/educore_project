@@ -2,10 +2,11 @@
 Gescole – Vues de génération de reçus PDF
 """
 import logging
-from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated, AllowAny
 
+from core.api import error_response, get_tenant_object
+from core.http import pdf_response
 from core.permissions import IsAccountant
 from .models import Transaction
 from .receipt import generate_receipt_pdf
@@ -18,23 +19,17 @@ class DownloadReceiptView(APIView):
     permission_classes = [IsAuthenticated, IsAccountant]
 
     def get(self, request, pk):
-        try:
-            tx = Transaction.objects.for_school(request.school).select_related(
-                'student', 'student__classe',
-                'fee_type', 'school', 'recorded_by'
-            ).get(pk=pk)
-        except Transaction.DoesNotExist:
-            from rest_framework.response import Response
-            return Response({"error": "Transaction introuvable."}, status=404)
+        tx = get_tenant_object(
+            Transaction, request.school, pk=pk,
+            select_related=('student', 'student__classe',
+                            'fee_type', 'school', 'recorded_by'),
+        )
+        if not tx:
+            return error_response("Transaction introuvable.", 404)
 
         pdf_bytes = generate_receipt_pdf(tx)
-
-        response = HttpResponse(pdf_bytes, content_type='application/pdf')
-        response['Content-Disposition'] = (
-            f'attachment; filename="recu_{tx.receipt_number}.pdf"'
-        )
         logger.info(f"[Receipt] PDF téléchargé : {tx.receipt_number}")
-        return response
+        return pdf_response(pdf_bytes, f"recu_{tx.receipt_number}.pdf")
 
 
 class PublicDownloadReceiptView(APIView):
@@ -48,13 +43,7 @@ class PublicDownloadReceiptView(APIView):
                 'fee_type', 'school', 'recorded_by'
             ).get(uuid=uuid)
         except Transaction.DoesNotExist:
-            from rest_framework.response import Response
-            return Response({"error": "Reçu introuvable."}, status=404)
+            return error_response("Reçu introuvable.", 404)
 
         pdf_bytes = generate_receipt_pdf(tx)
-
-        response = HttpResponse(pdf_bytes, content_type='application/pdf')
-        response['Content-Disposition'] = (
-            f'inline; filename="recu_{tx.receipt_number}.pdf"'
-        )
-        return response
+        return pdf_response(pdf_bytes, f"recu_{tx.receipt_number}.pdf", inline=True)

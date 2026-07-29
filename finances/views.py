@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework import status
 from django.db.models import Sum, Count, Q
 
+from core.api import error_response, get_tenant_object
 from core.permissions import IsAccountant, IsSchoolAdmin
 from .models import FeeType, Transaction
 from .serializers import (
@@ -45,22 +46,16 @@ class FeeTypeListCreateView(APIView):
 class FeeTypeDetailView(APIView):
     permission_classes = [IsAuthenticated, IsAccountant]
 
-    def _get(self, pk, school):
-        try:
-            return FeeType.objects.for_school(school).get(pk=pk)
-        except FeeType.DoesNotExist:
-            return None
-
     def get(self, request, pk):
-        obj = self._get(pk, request.school)
+        obj = get_tenant_object(FeeType, request.school, pk=pk)
         if not obj:
-            return Response({"error": "Type de frais introuvable."}, status=404)
+            return error_response("Type de frais introuvable.", 404)
         return Response(FeeTypeSerializer(obj).data)
 
     def patch(self, request, pk):
-        obj = self._get(pk, request.school)
+        obj = get_tenant_object(FeeType, request.school, pk=pk)
         if not obj:
-            return Response({"error": "Type de frais introuvable."}, status=404)
+            return error_response("Type de frais introuvable.", 404)
         serializer = FeeTypeSerializer(obj, data=request.data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=400)
@@ -68,9 +63,9 @@ class FeeTypeDetailView(APIView):
         return Response(serializer.data)
 
     def delete(self, request, pk):
-        obj = self._get(pk, request.school)
+        obj = get_tenant_object(FeeType, request.school, pk=pk)
         if not obj:
-            return Response({"error": "Type de frais introuvable."}, status=404)
+            return error_response("Type de frais introuvable.", 404)
         if obj.transactions.exists():
             # Ne pas supprimer, juste désactiver
             obj.is_active = False
@@ -180,18 +175,13 @@ class TransactionListCreateView(APIView):
 class TransactionDetailView(APIView):
     permission_classes = [IsAuthenticated, IsAccountant]
 
-    def _get(self, pk, school):
-        try:
-            return Transaction.objects.for_school(school).select_related(
-                'student', 'fee_type', 'recorded_by'
-            ).get(pk=pk)
-        except Transaction.DoesNotExist:
-            return None
-
     def get(self, request, pk):
-        tx = self._get(pk, request.school)
+        tx = get_tenant_object(
+            Transaction, request.school, pk=pk,
+            select_related=('student', 'fee_type', 'recorded_by'),
+        )
         if not tx:
-            return Response({"error": "Transaction introuvable."}, status=404)
+            return error_response("Transaction introuvable.", 404)
         return Response(TransactionDetailSerializer(tx).data)
 
 
@@ -200,13 +190,12 @@ class CancelTransactionView(APIView):
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
 
     def post(self, request, pk):
-        try:
-            tx = Transaction.objects.for_school(request.school).get(pk=pk)
-        except Transaction.DoesNotExist:
-            return Response({"error": "Transaction introuvable."}, status=404)
+        tx = get_tenant_object(Transaction, request.school, pk=pk)
+        if not tx:
+            return error_response("Transaction introuvable.", 404)
 
         if tx.status == 'cancelled':
-            return Response({"error": "Cette transaction est déjà annulée."}, status=400)
+            return error_response("Cette transaction est déjà annulée.", 400)
 
         serializer = CancelTransactionSerializer(data=request.data)
         if not serializer.is_valid():
@@ -220,7 +209,7 @@ class CancelTransactionView(APIView):
                 reason       = serializer.validated_data.get('reason', ''),
             )
         except ValueError as e:
-            return Response({"error": str(e)}, status=400)
+            return error_response(str(e), 400)
 
         logger.info(f"[Finance] Transaction annulée : {tx.receipt_number} | {request.school.name}")
         return Response({

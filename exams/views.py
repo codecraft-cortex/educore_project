@@ -2,10 +2,11 @@
 Gescole – Vues Examens & Emploi du temps
 """
 import logging
-from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
+from core.api import error_response, get_tenant_object
+from core.http import excel_response, pdf_response
 from core.permissions import IsSchoolAdmin, IsTeacherOrAbove
 from .models import Salle, ExamSession, Epreuve, EmploiDuTemps
 from .serializers import SalleSerializer, ExamSessionSerializer, EpreuveSerializer, EmploiDuTempsSerializer
@@ -32,26 +33,22 @@ class SalleListCreateView(APIView):
 class SalleDetailView(APIView):
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
 
-    def _get(self, pk, school):
-        try: return Salle.objects.for_school(school).get(pk=pk)
-        except Salle.DoesNotExist: return None
-
     def get(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Salle introuvable."}, status=404)
+        obj = get_tenant_object(Salle, request.school, pk=pk)
+        if not obj: return error_response("Salle introuvable.", 404)
         return Response(SalleSerializer(obj).data)
 
     def patch(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Salle introuvable."}, status=404)
+        obj = get_tenant_object(Salle, request.school, pk=pk)
+        if not obj: return error_response("Salle introuvable.", 404)
         s = SalleSerializer(obj, data=request.data, partial=True)
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
 
     def delete(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Salle introuvable."}, status=404)
+        obj = get_tenant_object(Salle, request.school, pk=pk)
+        if not obj: return error_response("Salle introuvable.", 404)
         obj.is_active = False
         obj.save()
         return Response(status=204)
@@ -77,13 +74,9 @@ class ExamSessionListCreateView(APIView):
 class ExamSessionDetailView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
-    def _get(self, pk, school):
-        try: return ExamSession.objects.for_school(school).get(pk=pk)
-        except ExamSession.DoesNotExist: return None
-
     def get(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Session introuvable."}, status=404)
+        obj = get_tenant_object(ExamSession, request.school, pk=pk)
+        if not obj: return error_response("Session introuvable.", 404)
         data = ExamSessionSerializer(obj).data
         data['epreuves'] = EpreuveSerializer(
             obj.epreuves.select_related('matiere', 'classe', 'salle', 'surveillant'), many=True
@@ -91,18 +84,18 @@ class ExamSessionDetailView(APIView):
         return Response(data)
 
     def patch(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Session introuvable."}, status=404)
-        if obj.is_closed: return Response({"error": "Session clôturée."}, status=400)
+        obj = get_tenant_object(ExamSession, request.school, pk=pk)
+        if not obj: return error_response("Session introuvable.", 404)
+        if obj.is_closed: return error_response("Session clôturée.", 400)
         s = ExamSessionSerializer(obj, data=request.data, partial=True)
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
 
     def delete(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Session introuvable."}, status=404)
-        if obj.is_closed: return Response({"error": "Session clôturée, impossible de supprimer."}, status=400)
+        obj = get_tenant_object(ExamSession, request.school, pk=pk)
+        if not obj: return error_response("Session introuvable.", 404)
+        if obj.is_closed: return error_response("Session clôturée, impossible de supprimer.", 400)
         obj.delete()
         return Response(status=204)
 
@@ -133,26 +126,22 @@ class EpreuveListCreateView(APIView):
 class EpreuveDetailView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
-    def _get(self, pk, school):
-        try: return Epreuve.objects.for_school(school).get(pk=pk)
-        except Epreuve.DoesNotExist: return None
-
     def get(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Épreuve introuvable."}, status=404)
+        obj = get_tenant_object(Epreuve, request.school, pk=pk)
+        if not obj: return error_response("Épreuve introuvable.", 404)
         return Response(EpreuveSerializer(obj).data)
 
     def patch(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Épreuve introuvable."}, status=404)
+        obj = get_tenant_object(Epreuve, request.school, pk=pk)
+        if not obj: return error_response("Épreuve introuvable.", 404)
         s = EpreuveSerializer(obj, data=request.data, partial=True)
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
 
     def delete(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Épreuve introuvable."}, status=404)
+        obj = get_tenant_object(Epreuve, request.school, pk=pk)
+        if not obj: return error_response("Épreuve introuvable.", 404)
         obj.delete()
         return Response(status=204)
 
@@ -163,16 +152,15 @@ class ConvocationView(APIView):
 
     def get(self, request, epreuve_id, student_id):
         from students.models import Student
-        try:
-            epreuve = Epreuve.objects.for_school(request.school).get(pk=epreuve_id)
-            student = Student.objects.for_school(request.school).get(pk=student_id)
-        except (Epreuve.DoesNotExist, Student.DoesNotExist):
-            return Response({"error": "Épreuve ou élève introuvable."}, status=404)
+        epreuve = get_tenant_object(Epreuve, request.school, pk=epreuve_id)
+        student = get_tenant_object(Student, request.school, pk=student_id)
+        if not epreuve or not student:
+            return error_response("Épreuve ou élève introuvable.", 404)
 
         pdf = generate_convocation_pdf(epreuve, student)
-        resp = HttpResponse(pdf, content_type='application/pdf')
-        resp['Content-Disposition'] = f'attachment; filename="convocation_{student.matricule}_{epreuve.matiere.nom}.pdf"'
-        return resp
+        return pdf_response(
+            pdf, f"convocation_{student.matricule}_{epreuve.matiere.nom}.pdf"
+        )
 
 
 # ── Conflits ──────────────────────────────────
@@ -208,26 +196,22 @@ class EmploiDuTempsListCreateView(APIView):
 class EmploiDuTempsDetailView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
-    def _get(self, pk, school):
-        try: return EmploiDuTemps.objects.for_school(school).get(pk=pk)
-        except EmploiDuTemps.DoesNotExist: return None
-
     def get(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Créneau introuvable."}, status=404)
+        obj = get_tenant_object(EmploiDuTemps, request.school, pk=pk)
+        if not obj: return error_response("Créneau introuvable.", 404)
         return Response(EmploiDuTempsSerializer(obj).data)
 
     def patch(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Créneau introuvable."}, status=404)
+        obj = get_tenant_object(EmploiDuTemps, request.school, pk=pk)
+        if not obj: return error_response("Créneau introuvable.", 404)
         s = EmploiDuTempsSerializer(obj, data=request.data, partial=True)
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
 
     def delete(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Créneau introuvable."}, status=404)
+        obj = get_tenant_object(EmploiDuTemps, request.school, pk=pk)
+        if not obj: return error_response("Créneau introuvable.", 404)
         obj.delete()
         return Response(status=204)
 
@@ -239,9 +223,4 @@ class ExportEmploiDuTempsView(APIView):
         annee     = request.query_params.get('annee', request.school.current_year)
         classe_id = request.query_params.get('classe')
         excel     = export_emploi_du_temps_excel(request.school, annee, classe_id)
-        resp = HttpResponse(
-            excel,
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        )
-        resp['Content-Disposition'] = f'attachment; filename="emploi_du_temps_{annee}.xlsx"'
-        return resp
+        return excel_response(excel, f"emploi_du_temps_{annee}.xlsx")

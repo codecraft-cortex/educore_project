@@ -2,13 +2,14 @@
 Gescole – Vues Students complètes
 """
 import logging
-from django.http import HttpResponse
 from django.db.models import Q
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
 
+from core.api import error_response, get_tenant_object
+from core.http import csv_response, excel_response, pdf_response
 from core.permissions import IsSchoolAdmin, IsTeacherOrAbove, IsAccountant
 from .models import Niveau, Serie, Classe, Matiere, Student, PeriodeEvaluation, Note, Bulletin
 from .serializers import (
@@ -45,28 +46,24 @@ class NiveauListCreateView(APIView):
 class NiveauDetailView(APIView):
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
 
-    def _get(self, pk, school):
-        try: return Niveau.objects.for_school(school).get(pk=pk)
-        except Niveau.DoesNotExist: return None
-
     def get(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Niveau introuvable."}, status=404)
+        obj = get_tenant_object(Niveau, request.school, pk=pk)
+        if not obj: return error_response("Niveau introuvable.", 404)
         return Response(NiveauSerializer(obj).data)
 
     def patch(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Niveau introuvable."}, status=404)
+        obj = get_tenant_object(Niveau, request.school, pk=pk)
+        if not obj: return error_response("Niveau introuvable.", 404)
         s = NiveauSerializer(obj, data=request.data, partial=True)
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
 
     def delete(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Niveau introuvable."}, status=404)
+        obj = get_tenant_object(Niveau, request.school, pk=pk)
+        if not obj: return error_response("Niveau introuvable.", 404)
         if obj.classes.exists():
-            return Response({"error": "Ce niveau contient des classes."}, status=400)
+            return error_response("Ce niveau contient des classes.", 400)
         obj.delete()
         return Response(status=204)
 
@@ -114,28 +111,24 @@ class ClasseListCreateView(APIView):
 class ClasseDetailView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
-    def _get(self, pk, school):
-        try: return Classe.objects.for_school(school).get(pk=pk)
-        except Classe.DoesNotExist: return None
-
     def get(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Classe introuvable."}, status=404)
+        obj = get_tenant_object(Classe, request.school, pk=pk)
+        if not obj: return error_response("Classe introuvable.", 404)
         return Response(ClasseSerializer(obj).data)
 
     def patch(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Classe introuvable."}, status=404)
+        obj = get_tenant_object(Classe, request.school, pk=pk)
+        if not obj: return error_response("Classe introuvable.", 404)
         s = ClasseSerializer(obj, data=request.data, partial=True, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
 
     def delete(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Classe introuvable."}, status=404)
+        obj = get_tenant_object(Classe, request.school, pk=pk)
+        if not obj: return error_response("Classe introuvable.", 404)
         if obj.students.filter(is_active=True).exists():
-            return Response({"error": "Cette classe contient des élèves actifs."}, status=400)
+            return error_response("Cette classe contient des élèves actifs.", 400)
         obj.delete()
         return Response(status=204)
 
@@ -162,26 +155,22 @@ class MatiereListCreateView(APIView):
 class MatiereDetailView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
-    def _get(self, pk, school):
-        try: return Matiere.objects.for_school(school).get(pk=pk)
-        except Matiere.DoesNotExist: return None
-
     def get(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Matière introuvable."}, status=404)
+        obj = get_tenant_object(Matiere, request.school, pk=pk)
+        if not obj: return error_response("Matière introuvable.", 404)
         return Response(MatiereSerializer(obj).data)
 
     def patch(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Matière introuvable."}, status=404)
+        obj = get_tenant_object(Matiere, request.school, pk=pk)
+        if not obj: return error_response("Matière introuvable.", 404)
         s = MatiereSerializer(obj, data=request.data, partial=True)
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
 
     def delete(self, request, pk):
-        obj = self._get(pk, request.school)
-        if not obj: return Response({"error": "Matière introuvable."}, status=404)
+        obj = get_tenant_object(Matiere, request.school, pk=pk)
+        if not obj: return error_response("Matière introuvable.", 404)
         if obj.notes.exists():
             obj.is_active = False; obj.save()
             return Response({"message": "Matière désactivée (des notes existent)."})
@@ -230,26 +219,25 @@ class StudentListCreateView(APIView):
 class StudentDetailView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
-    def _get(self, pk, school):
-        try: return Student.objects.for_school(school).select_related('classe', 'classe__niveau').get(pk=pk)
-        except Student.DoesNotExist: return None
-
     def get(self, request, pk):
-        s = self._get(pk, request.school)
-        if not s: return Response({"error": "Élève introuvable."}, status=404)
+        s = get_tenant_object(Student, request.school, pk=pk,
+                              select_related=('classe', 'classe__niveau'))
+        if not s: return error_response("Élève introuvable.", 404)
         return Response(StudentDetailSerializer(s, context={'request': request}).data)
 
     def patch(self, request, pk):
-        s = self._get(pk, request.school)
-        if not s: return Response({"error": "Élève introuvable."}, status=404)
+        s = get_tenant_object(Student, request.school, pk=pk,
+                              select_related=('classe', 'classe__niveau'))
+        if not s: return error_response("Élève introuvable.", 404)
         ser = StudentDetailSerializer(s, data=request.data, partial=True, context={'request': request})
         if not ser.is_valid(): return Response(ser.errors, status=400)
         ser.save()
         return Response(ser.data)
 
     def delete(self, request, pk):
-        s = self._get(pk, request.school)
-        if not s: return Response({"error": "Élève introuvable."}, status=404)
+        s = get_tenant_object(Student, request.school, pk=pk,
+                              select_related=('classe', 'classe__niveau'))
+        if not s: return error_response("Élève introuvable.", 404)
         s.is_active = False; s.status = 'inactive'; s.save()
         return Response({"message": f"Élève {s.matricule} désactivé."})
 
@@ -258,10 +246,9 @@ class StudentTransactionsView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request, pk):
-        try:
-            student = Student.objects.for_school(request.school).get(pk=pk)
-        except Student.DoesNotExist:
-            return Response({"error": "Élève introuvable."}, status=404)
+        student = get_tenant_object(Student, request.school, pk=pk)
+        if not student:
+            return error_response("Élève introuvable.", 404)
         from finances.models import Transaction
         from finances.serializers import TransactionListSerializer
         txs = Transaction.objects.for_school(request.school).filter(
@@ -285,10 +272,9 @@ class ImportStudentsView(APIView):
 
         classe = None
         if s.validated_data.get('classe_id'):
-            try:
-                classe = Classe.objects.for_school(request.school).get(pk=s.validated_data['classe_id'])
-            except Classe.DoesNotExist:
-                return Response({"error": "Classe introuvable."}, status=404)
+            classe = get_tenant_object(Classe, request.school, pk=s.validated_data['classe_id'])
+            if not classe:
+                return error_response("Classe introuvable.", 404)
 
         result = import_students_from_file(
             fichier=s.validated_data['fichier'],
@@ -311,9 +297,7 @@ class ImportStudentsView(APIView):
         writer.writerow(['2026-001', 'DUPONT', 'Jean', 'M', '15/03/2008',
                          'Yaoundé', 'Camerounaise', 'Tle A',
                          'DUPONT Pierre', '699000001', 'parent@email.cm'])
-        response = HttpResponse(output.getvalue(), content_type='text/csv')
-        response['Content-Disposition'] = 'attachment; filename="template_import_eleves.csv"'
-        return response
+        return csv_response(output.getvalue(), "template_import_eleves.csv")
 
 
 class ExportStudentsView(APIView):
@@ -326,12 +310,7 @@ class ExportStudentsView(APIView):
         qs = qs.filter(is_active=True)
 
         excel_bytes = export_students_to_excel(qs)
-        response = HttpResponse(
-            excel_bytes,
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        )
-        response['Content-Disposition'] = 'attachment; filename="liste_eleves.xlsx"'
-        return response
+        return excel_response(excel_bytes, "liste_eleves.xlsx")
 
 
 # ─────────────────────────────────────────────
@@ -384,14 +363,13 @@ class BulkNoteView(APIView):
         s = BulkNoteSerializer(data=request.data)
         if not s.is_valid(): return Response(s.errors, status=400)
 
-        try:
-            matiere = Matiere.objects.for_school(request.school).get(pk=s.validated_data['matiere_id'])
-            periode = PeriodeEvaluation.objects.for_school(request.school).get(pk=s.validated_data['periode_id'])
-        except (Matiere.DoesNotExist, PeriodeEvaluation.DoesNotExist):
-            return Response({"error": "Matière ou période introuvable."}, status=404)
+        matiere = get_tenant_object(Matiere, request.school, pk=s.validated_data['matiere_id'])
+        periode = get_tenant_object(PeriodeEvaluation, request.school, pk=s.validated_data['periode_id'])
+        if not matiere or not periode:
+            return error_response("Matière ou période introuvable.", 404)
 
         if periode.is_closed:
-            return Response({"error": "Cette période est clôturée."}, status=400)
+            return error_response("Cette période est clôturée.", 400)
 
         saved, errors = [], []
         for item in s.validated_data['notes']:
@@ -444,13 +422,12 @@ class GenerateBulletinView(APIView):
         periode_id = request.data.get('periode_id')
 
         if not classe_id or not periode_id:
-            return Response({"error": "classe_id et periode_id sont requis."}, status=400)
+            return error_response("classe_id et periode_id sont requis.", 400)
 
-        try:
-            classe  = Classe.objects.for_school(request.school).get(pk=classe_id)
-            periode = PeriodeEvaluation.objects.for_school(request.school).get(pk=periode_id)
-        except (Classe.DoesNotExist, PeriodeEvaluation.DoesNotExist):
-            return Response({"error": "Classe ou période introuvable."}, status=404)
+        classe  = get_tenant_object(Classe, request.school, pk=classe_id)
+        periode = get_tenant_object(PeriodeEvaluation, request.school, pk=periode_id)
+        if not classe or not periode:
+            return error_response("Classe ou période introuvable.", 404)
 
         students  = Student.objects.for_school(request.school).filter(classe=classe, is_active=True)
         generated = []
@@ -486,19 +463,18 @@ class DownloadBulletinView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request, pk):
-        try:
-            bulletin = Bulletin.objects.for_school(request.school).select_related(
-                'student', 'periode', 'classe', 'school', 'signe_par'
-            ).get(pk=pk)
-        except Bulletin.DoesNotExist:
-            return Response({"error": "Bulletin introuvable."}, status=404)
+        bulletin = get_tenant_object(
+            Bulletin, request.school, pk=pk,
+            select_related=('student', 'periode', 'classe', 'school', 'signe_par'),
+        )
+        if not bulletin:
+            return error_response("Bulletin introuvable.", 404)
 
         pdf_bytes = generate_bulletin_pdf(bulletin)
-        response = HttpResponse(pdf_bytes, content_type='application/pdf')
-        response['Content-Disposition'] = (
-            f'attachment; filename="bulletin_{bulletin.student.matricule}_{bulletin.periode.nom}.pdf"'
+        return pdf_response(
+            pdf_bytes,
+            f"bulletin_{bulletin.student.matricule}_{bulletin.periode.nom}.pdf",
         )
-        return response
 
 
 class SignBulletinView(APIView):
@@ -506,13 +482,12 @@ class SignBulletinView(APIView):
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
 
     def post(self, request, pk):
-        try:
-            bulletin = Bulletin.objects.for_school(request.school).get(pk=pk)
-        except Bulletin.DoesNotExist:
-            return Response({"error": "Bulletin introuvable."}, status=404)
+        bulletin = get_tenant_object(Bulletin, request.school, pk=pk)
+        if not bulletin:
+            return error_response("Bulletin introuvable.", 404)
 
         if bulletin.signe_par:
-            return Response({"error": "Ce bulletin est déjà signé."}, status=400)
+            return error_response("Ce bulletin est déjà signé.", 400)
 
         sig_hash = signer_bulletin(bulletin, request.user)
         return Response({
