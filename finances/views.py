@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework import status
 from django.db.models import Sum, Count, Q
 
+from core.pagination import parse_positive_int
 from core.permissions import IsAccountant, IsSchoolAdmin
 from .models import FeeType, Transaction
 from .serializers import (
@@ -122,8 +123,8 @@ class TransactionListCreateView(APIView):
         )
 
         # Pagination
-        page      = int(request.query_params.get('page', 1))
-        page_size = int(request.query_params.get('page_size', 25))
+        page      = parse_positive_int(request.query_params.get('page'), default=1)
+        page_size = parse_positive_int(request.query_params.get('page_size'), default=25, maximum=200)
         total     = qs.count()
         start     = (page - 1) * page_size
 
@@ -234,6 +235,7 @@ class CancelTransactionView(APIView):
 # ─────────────────────────────────────────────
 class PublicVerifyReceiptView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope    = 'public'
 
     def get(self, request, uuid):
         from finances.services import TransactionService

@@ -65,6 +65,18 @@ class UserCreateSerializer(serializers.ModelSerializer):
             'role', 'phone', 'password', 'password2',
         ]
 
+    def validate_role(self, value):
+        """Le rôle super_admin (plateforme Gescole) n'est pas attribuable par une école."""
+        request = self.context.get('request')
+        requester = getattr(request, 'user', None)
+        if value == 'super_admin' and not (
+            requester and requester.is_authenticated and requester.is_superuser
+        ):
+            raise serializers.ValidationError(
+                "Ce rôle est réservé à l'équipe Gescole."
+            )
+        return value
+
     def validate(self, data):
         if data['password'] != data['password2']:
             raise serializers.ValidationError({"password2": "Les mots de passe ne correspondent pas."})

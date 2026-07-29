@@ -5,6 +5,8 @@ Django 5.x | Multi-tenant SaaS | Cameroun
 
 import os
 from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # ─────────────────────────────────────────────
@@ -20,13 +22,28 @@ def env(key, default=None):
 # ─────────────────────────────────────────────
 # Sécurité
 # ─────────────────────────────────────────────
-SECRET_KEY = env('SECRET_KEY', 'changeme-in-production')
 DEBUG      = env('DEBUG', 'False') == 'True'
+SECRET_KEY = env('SECRET_KEY', 'django-insecure-dev-only-key' if DEBUG else '')
+
+if not DEBUG and (not SECRET_KEY or SECRET_KEY.startswith('django-insecure')):
+    raise ImproperlyConfigured(
+        "SECRET_KEY doit être défini dans l'environnement lorsque DEBUG=False."
+    )
 
 if DEBUG:
     ALLOWED_HOSTS = ['*']
 else:
     ALLOWED_HOSTS = env('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+
+# Durcissement HTTPS en production (derrière le reverse proxy)
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER   = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT       = env('SECURE_SSL_REDIRECT', 'True') == 'True'
+    SECURE_HSTS_SECONDS       = int(env('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD       = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY    = 'same-origin'
 
 # Clés RSA pour la traçabilité financière
 GESCOLE_PRIVATE_KEY_PATH = env('GESCOLE_PRIVATE_KEY_PATH', '/etc/gescole/private_key.pem')
@@ -150,7 +167,7 @@ SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME':  timedelta(hours=8),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
     'ROTATE_REFRESH_TOKENS':  True,
-    'BLACKLIST_AFTER_ROTATION': False,
+    'BLACKLIST_AFTER_ROTATION': True,
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
@@ -180,6 +197,13 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 25,
+    'DEFAULT_THROTTLE_CLASSES': (
+        'rest_framework.throttling.ScopedRateThrottle',
+    ),
+    'DEFAULT_THROTTLE_RATES': {
+        'login':    env('THROTTLE_LOGIN', '10/min'),
+        'public':   env('THROTTLE_PUBLIC', '60/min'),
+    },
     'DEFAULT_RENDERER_CLASSES': (
         'rest_framework.renderers.JSONRenderer',
     ),

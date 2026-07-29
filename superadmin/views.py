@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
+from core.pagination import parse_positive_int
 from .permissions import IsSuperAdmin
 from .serializers import ManualActivationSerializer, BackupSerializer
 from .services import (
@@ -36,8 +37,8 @@ class SchoolsListView(APIView):
             search    = request.query_params.get('search'),
             status    = request.query_params.get('status'),
             plan      = request.query_params.get('plan'),
-            page      = int(request.query_params.get('page', 1)),
-            page_size = int(request.query_params.get('page_size', 20)),
+            page      = parse_positive_int(request.query_params.get('page'), default=1),
+            page_size = parse_positive_int(request.query_params.get('page_size'), default=20, maximum=200),
         )
         return Response(data)
 

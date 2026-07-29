@@ -263,10 +263,13 @@ class TransactionService:
     @staticmethod
     def _verify_signature(tx_hash: str, signature_hex: str) -> bool:
         """Vérifie la signature RSA d'un hash. Retourne True si valide."""
-        # Signature provisoire (sans clés)
-        if signature_hex.startswith('NO_KEY:') or signature_hex.startswith('ERROR:') or signature_hex.startswith('PROVISIONAL:'):
-            logger.warning("[Tracabilite] Signature provisoire détectée — vérification ignorée")
-            return True  # On accepte en dev, False en production
+        # Signature provisoire (sans clés) : tolérée uniquement en développement
+        if signature_hex.startswith(('NO_KEY:', 'ERROR:', 'PROVISIONAL:')):
+            if settings.DEBUG:
+                logger.warning("[Tracabilite] Signature provisoire acceptée (DEBUG)")
+                return True
+            logger.error("[Tracabilite] Signature provisoire refusée en production")
+            return False
 
         try:
             public_key = TransactionService._load_public_key()
