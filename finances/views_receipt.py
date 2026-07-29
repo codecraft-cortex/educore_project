@@ -40,6 +40,7 @@ class DownloadReceiptView(APIView):
 class PublicDownloadReceiptView(APIView):
     """Télécharger un reçu PDF publiquement via UUID (depuis QR code)."""
     permission_classes = [AllowAny]
+    throttle_scope     = 'public'
 
     def get(self, request, uuid):
         try:

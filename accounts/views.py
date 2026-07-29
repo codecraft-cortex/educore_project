@@ -35,6 +35,7 @@ def get_tokens_for_user(user):
 # ─────────────────────────────────────────────
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope    = 'login'
 
     def post(self, request):
         serializer = LoginSerializer(

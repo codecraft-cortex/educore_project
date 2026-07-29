@@ -288,7 +288,8 @@ def trigger_backup(backup_type='full'):
     now        = timezone.now()
     timestamp  = now.strftime('%Y%m%d_%H%M%S')
     backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/gescole_backups')
-    os.makedirs(backup_dir, exist_ok=True)
+    os.makedirs(backup_dir, mode=0o700, exist_ok=True)
+    os.chmod(backup_dir, 0o700)
 
     filename = f"gescole_backup_{backup_type}_{timestamp}.sql"
     filepath = os.path.join(backup_dir, filename)
@@ -326,6 +327,9 @@ def trigger_backup(backup_type='full'):
         with open(filepath, 'w') as f:
             f.write(f"-- Backup simulé {timestamp}\n-- pg_dump non disponible\n")
         success = True
+
+    if os.path.exists(filepath):
+        os.chmod(filepath, 0o600)
 
     size = os.path.getsize(filepath) if os.path.exists(filepath) else 0
 

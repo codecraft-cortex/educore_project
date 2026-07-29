@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
-from core.permissions import IsSchoolAdmin, IsAccountant, IsTeacherOrAbove
+from core.permissions import IsSchoolAdmin, IsAccountant, IsTeacherOrAbove, IsSameSchool
 from .services import (
     get_admin_dashboard,
     get_accountant_dashboard,
@@ -23,7 +23,7 @@ class DashboardView(APIView):
     Dashboard principal — retourne les indicateurs selon le rôle de l'utilisateur.
     Un seul endpoint, réponse différente selon le rôle.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         school = request.school

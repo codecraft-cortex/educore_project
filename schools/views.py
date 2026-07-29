@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
 
-from core.permissions import IsSchoolAdmin
+from core.permissions import IsSchoolAdmin, IsSameSchool
 from .models import School, Subscription, Referral
 from .serializers import (
     SchoolSerializer, SubscriptionSerializer,
@@ -21,7 +21,7 @@ logger = logging.getLogger('gescole')
 # Profil école
 # ─────────────────────────────────────────────
 class SchoolProfileView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         return Response(SchoolSerializer(request.school).data)
@@ -39,7 +39,7 @@ class SchoolProfileView(APIView):
 # Abonnement
 # ─────────────────────────────────────────────
 class SubscriptionStatusView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         sub = getattr(request.school, 'subscription', None)
@@ -108,7 +108,7 @@ class RenewSubscriptionView(APIView):
 # ─────────────────────────────────────────────
 class ReferralStatusView(APIView):
     """Statut et progression du parrainage de l'école."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         school   = request.school
@@ -162,6 +162,7 @@ class ApplyReferralView(APIView):
 # ─────────────────────────────────────────────
 class PublicPricingView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope     = 'public'
 
     def get(self, request):
         # Compter les early adopters restants
