@@ -196,6 +196,14 @@
   font-weight: 600;
 }
 
+.login-quote-note {
+  margin-top: 1.5rem;
+  max-width: 28rem;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: #64748B;
+}
+
 /* ── Right panel (50% parts égales & formulaire agrandi) ── */
 .login-right {
   position: relative;
@@ -455,9 +463,27 @@
   to { transform: rotate(360deg); }
 }
 
+.login-register {
+  margin-top: 24px;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: #64748B;
+  font-weight: 500;
+}
+
+.login-register a {
+  color: #2563EB;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.login-register a:hover {
+  text-decoration: underline;
+}
+
 /* Footer */
 .login-footer-text {
-  margin-top: 32px;
+  margin-top: 16px;
   text-align: center;
   font-size: var(--text-xs);
   color: #94A3B8;

@@ -1,5 +1,5 @@
 """
-Gescole – Vues de génération de reçus PDF
+EduCore – Vues de génération de reçus PDF
 """
 import logging
 from django.http import HttpResponse
@@ -10,7 +10,7 @@ from core.permissions import IsAccountant
 from .models import Transaction
 from .receipt import generate_receipt_pdf
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 class DownloadReceiptView(APIView):

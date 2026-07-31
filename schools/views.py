@@ -1,27 +1,35 @@
 """
-Gescole – Vues Schools, Subscription, Parrainage
+EduCore – Vues Schools, Subscription, Parrainage
 """
 import logging
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
 
-from core.permissions import IsSchoolAdmin
+from core.permissions import IsSchoolAdmin, IsSameSchool
 from .models import School, Subscription, Referral
 from .serializers import (
     SchoolSerializer, SubscriptionSerializer,
     RenewSubscriptionSerializer, ApplyReferralSerializer,
-    ReferralSerializer,
+    ReferralSerializer, SchoolRegisterSerializer,
 )
+from .services import provision_school_with_admin
+from accounts.serializers import UserSerializer
+from accounts.tokens import get_tokens_for_user, school_payload, serialize_affiliations
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ─────────────────────────────────────────────
 # Profil école
 # ─────────────────────────────────────────────
 class SchoolProfileView(APIView):
-    permission_classes = [IsAuthenticated]
+    """GET : tout utilisateur de l'école. PATCH : admin uniquement."""
+
+    def get_permissions(self):
+        if self.request.method == 'PATCH':
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsSameSchool()]
 
     def get(self, request):
         return Response(SchoolSerializer(request.school).data)
@@ -39,7 +47,7 @@ class SchoolProfileView(APIView):
 # Abonnement
 # ─────────────────────────────────────────────
 class SubscriptionStatusView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         sub = getattr(request.school, 'subscription', None)
@@ -108,7 +116,7 @@ class RenewSubscriptionView(APIView):
 # ─────────────────────────────────────────────
 class ReferralStatusView(APIView):
     """Statut et progression du parrainage de l'école."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         school   = request.school
@@ -157,23 +165,91 @@ class ApplyReferralView(APIView):
         })
 
 
+class ValidateReferralView(APIView):
+    """Vérifie un code de parrainage (inscription publique, AllowAny)."""
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        code = (request.query_params.get('code') or '').strip().upper()
+        if len(code) < 6:
+            return Response({"valid": False, "error": "Code trop court"})
+
+        school = School.objects.filter(referral_code__iexact=code).first()
+        if not school:
+            return Response({"valid": False, "error": "Code inconnu"})
+
+        return Response({
+            "valid": True,
+            "referrer_name": school.name,
+            "referral_code": school.referral_code,
+        })
+
+
 # ─────────────────────────────────────────────
 # Grille tarifaire publique (page vitrine)
 # ─────────────────────────────────────────────
 class PublicPricingView(APIView):
     permission_classes = [AllowAny]
 
+    # Display prices by market (billing remains XAF/FCFA).
+    CURRENCY_PRICES = {
+        "XAF": {
+            "monthly_classic": 20_000,
+            "monthly_loyalty": 15_000,
+            "annual_standard": 120_000,
+            "annual_promo": 100_000,
+        },
+        "XOF": {
+            "monthly_classic": 20_000,
+            "monthly_loyalty": 15_000,
+            "annual_standard": 120_000,
+            "annual_promo": 100_000,
+        },
+        "NGN": {
+            "monthly_classic": 48_000,
+            "monthly_loyalty": 36_000,
+            "annual_standard": 290_000,
+            "annual_promo": 242_000,
+        },
+        "GHS": {
+            "monthly_classic": 410,
+            "monthly_loyalty": 305,
+            "annual_standard": 2_450,
+            "annual_promo": 2_040,
+        },
+        "USD": {
+            "monthly_classic": 30,
+            "monthly_loyalty": 25,
+            "annual_standard": 200,
+            "annual_promo": 165,
+        },
+    }
+
     def get(self, request):
         # Compter les early adopters restants
         early_adopters_left = max(0, 20 - School.objects.filter(is_early_adopter=True).count())
+        currency = (request.query_params.get("currency") or "XAF").upper()
+        prices = self.CURRENCY_PRICES.get(currency) or self.CURRENCY_PRICES["XAF"]
+        unit = "FCFA" if currency in ("XAF", "XOF") else currency
 
         return Response({
+            "currency": currency,
+            "currencies": [
+                {"code": "XAF", "label": "CFA Afrique centrale"},
+                {"code": "XOF", "label": "CFA Afrique de l'Ouest"},
+                {"code": "NGN", "label": "Naira (Nigeria)"},
+                {"code": "GHS", "label": "Cedi (Ghana)"},
+                {"code": "USD", "label": "US Dollar"},
+            ],
+            "prices_by_currency": self.CURRENCY_PRICES,
+            "early_adopter_slots_left": early_adopters_left,
+            "early_adopter_slots_total": 20,
             "plans": [
                 {
                     "id":          "monthly_classic",
                     "label":       "Mensuel Classique",
-                    "price":       20_000,
-                    "currency":    "FCFA",
+                    "price":       prices["monthly_classic"],
+                    "currency":    unit,
                     "duration":    "30 jours",
                     "description": "Accès complet, sans engagement",
                     "highlight":   False,
@@ -181,8 +257,8 @@ class PublicPricingView(APIView):
                 {
                     "id":          "monthly_loyalty",
                     "label":       "Mensuel Fidélité",
-                    "price":       15_000,
-                    "currency":    "FCFA",
+                    "price":       prices["monthly_loyalty"],
+                    "currency":    unit,
                     "duration":    "30 jours",
                     "description": "Prix réduit pour les écoles qui renouvellent dans les délais",
                     "highlight":   True,
@@ -191,8 +267,8 @@ class PublicPricingView(APIView):
                 {
                     "id":          "annual_standard",
                     "label":       "Annuel Standard",
-                    "price":       120_000,
-                    "currency":    "FCFA",
+                    "price":       prices["annual_standard"],
+                    "currency":    unit,
                     "duration":    "365 jours",
                     "description": "12 mois d'accès — économisez 2 mois",
                     "highlight":   False,
@@ -200,8 +276,8 @@ class PublicPricingView(APIView):
                 {
                     "id":          "annual_promo",
                     "label":       "Annuel Promotionnel",
-                    "price":       100_000,
-                    "currency":    "FCFA",
+                    "price":       prices["annual_promo"],
+                    "currency":    unit,
                     "duration":    "365 jours",
                     "description": "Pour les 20 premières écoles ou les parrains actifs",
                     "highlight":   True,
@@ -226,8 +302,67 @@ class PublicPricingView(APIView):
                 "Reçus PDF signés avec QR code",
                 "Bulletins de notes PDF",
                 "Pointage des présences",
-                "Import CSV/Excel des élèves",
+                "Import Excel des élèves",
                 "Mode hors-ligne (PWA)",
                 "Support WhatsApp",
             ],
         })
+
+
+# ─────────────────────────────────────────────
+# Inscription publique (créateur = admin école)
+# ─────────────────────────────────────────────
+class SchoolRegisterView(APIView):
+    """
+    Crée l'école et le compte du responsable en tant qu'admin (UserSchool.role=admin).
+    L'abonnement reste inactif jusqu'à activation manuelle (paiement WhatsApp).
+    """
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = SchoolRegisterSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=400)
+
+        data = serializer.validated_data
+        try:
+            result = provision_school_with_admin(
+                school_name=data['school_name'],
+                contact_name=data.get('contact_name', ''),
+                email=data.get('email', ''),
+                phone=data.get('phone', ''),
+                city=data.get('city', ''),
+                country=data.get('country', ''),
+                plan=data.get('plan', 'monthly_classic'),
+                referral_code=data.get('referral_code', ''),
+                username=data.get('username') or None,
+                password=data['password'],
+                activate_subscription=False,
+            )
+        except ValueError as e:
+            return Response({"error": str(e)}, status=400)
+
+        school = result['school']
+        user = result['user']
+        membership = result['membership']
+        tokens = get_tokens_for_user(user, school=school, role=membership.role)
+
+        logger.info(
+            "[Register] Inscription publique : %s → admin %s",
+            school.name, user.username,
+        )
+
+        return Response({
+            "success": True,
+            "message": (
+                "École créée. Vous êtes administrateur. "
+                "Finalisez le paiement pour activer l'abonnement."
+            ),
+            "tokens": tokens,
+            "user": UserSerializer(user).data,
+            "affiliations": serialize_affiliations(user),
+            "active_school": school_payload(school),
+            "active_role": membership.role,
+            "school": school_payload(school),
+            "subscription_active": False,
+        }, status=201)

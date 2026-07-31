@@ -1,5 +1,5 @@
 """
-Gescole – URLs RH
+EduCore – URLs RH
 """
 from django.urls import path, include
 from rest_framework.routers import SimpleRouter

@@ -1,40 +1,86 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Edit, Mail, Phone, MapPin, Calendar, Clock, CreditCard, BookOpen, AlertCircle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { ArrowLeft, Edit, Phone, Calendar, CreditCard, AlertCircle } from 'lucide-react';
+import { fetchStudentDetail } from '../../services/studentService';
+import api from '../../services/api';
+import { dateLocaleFromI18n } from '../../utils/format';
 
 const StudentDetail = () => {
+  const { t, i18n } = useTranslation();
+  const dateLocale = dateLocaleFromI18n(i18n.language);
   const { id } = useParams();
   const navigate = useNavigate();
+  const [student, setStudent] = useState(null);
+  const [payments, setPayments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  // Données fictives pour l'élève
-  const student = {
-    id: 1,
-    matricule: 'MAT-2023-001',
-    firstName: 'Jean',
-    lastName: 'Dupont',
-    dateOfBirth: '15 Mai 2005',
-    gender: 'Masculin',
-    address: 'Quartier Administratif',
-    parentName: 'Marc Dupont',
-    parentPhone: '+237 600 00 00 00',
-    class: 'Terminale C',
-    status: 'Inscrit',
-    paymentStatus: 'À jour',
-    enrollmentDate: '02 Sept 2023'
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const [s, tx] = await Promise.all([
+          fetchStudentDetail(id),
+          api.get('/finances/transactions/', {
+            params: { student_id: id, page_size: 10, ordering: '-created_at' },
+          }).then((r) => r.data).catch(() => ({ results: [] })),
+        ]);
+        if (cancelled) return;
+        setStudent(s);
+        setPayments(tx?.results ?? (Array.isArray(tx) ? tx : []));
+      } catch {
+        if (!cancelled) setError(t('errors.studentNotFound'));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [id, t]);
+
+  const getStatusLabel = (status) => {
+    const key = {
+      active: 'common.active',
+      inactive: 'common.inactive',
+      transferred: 'students.statusTransferred',
+      graduated: 'students.statusGraduated',
+      pending: 'students.statusPending',
+      expelled: 'students.statusExpelled',
+      suspended: 'students.statusSuspended',
+    }[status];
+    return key ? t(key) : status;
   };
 
-  const paymentHistory = [
-    { id: 1, date: '10 Sept 2023', amount: '50 000 FCFA', type: 'Inscription', status: 'Payé', receipt: 'REC-001' },
-    { id: 2, date: '05 Oct 2023', amount: '25 000 FCFA', type: 'Scolarité (Tranche 1)', status: 'Payé', receipt: 'REC-045' },
-    { id: 3, date: '05 Nov 2023', amount: '25 000 FCFA', type: 'Scolarité (Tranche 2)', status: 'En attente', receipt: '-' },
-  ];
+  const formatAmount = (value) =>
+    `${new Intl.NumberFormat(dateLocale).format(value || 0)} FCFA`;
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-24 text-gray-500">
+        {t('common.loading')}
+      </div>
+    );
+  }
+
+  if (error || !student) {
+    return (
+      <div className="max-w-lg mx-auto py-16 text-center space-y-4">
+        <AlertCircle className="w-10 h-10 text-rose-400 mx-auto" />
+        <p className="text-gray-700">{error || t('errors.studentNotFound')}</p>
+        <Link to="/students" className="text-primary font-medium hover:underline">
+          {t('common.backToList')}
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center space-y-4 sm:space-y-0">
         <div className="flex items-center space-x-4">
-          <button 
+          <button
+            type="button"
             onClick={() => navigate('/students')}
             className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-50 transition-colors text-gray-500"
           >
@@ -42,7 +88,7 @@ const StudentDetail = () => {
           </button>
           <div>
             <h1 className="text-2xl font-bold text-gray-900 flex items-center">
-              Fiche de l'élève
+              {t('students.detailTitle')}
               <span className="ml-3 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-bold uppercase tracking-wider">
                 {student.matricule}
               </span>
@@ -50,141 +96,109 @@ const StudentDetail = () => {
           </div>
         </div>
         <div className="flex space-x-3">
-          <Link 
+          <Link
             to={`/students/${id}/edit`}
             className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center"
           >
             <Edit className="w-4 h-4 mr-2" />
-            Modifier
+            {t('common.edit')}
           </Link>
-          <button className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center">
+          <Link
+            to={`/finances/new?student=${id}`}
+            className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center"
+          >
             <CreditCard className="w-4 h-4 mr-2" />
-            Saisir un paiement
-          </button>
+            {t('students.recordPayment')}
+          </Link>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Profile Card */}
         <div className="space-y-6">
           <div className="glass-light rounded-2xl overflow-hidden">
-            <div className="h-24 bg-gradient-to-r from-primary/80 to-secondary/80"></div>
+            <div className="h-24 bg-gradient-to-r from-primary/80 to-secondary/80" />
             <div className="px-6 pb-6 relative">
               <div className="flex justify-center -mt-12 mb-4">
                 <div className="w-24 h-24 rounded-full bg-white p-1 shadow-md">
                   <div className="w-full h-full rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-3xl">
-                    {student.firstName.charAt(0)}{student.lastName.charAt(0)}
+                    {(student.prenom || '?')[0]}{(student.nom || '?')[0]}
                   </div>
                 </div>
               </div>
               <div className="text-center">
-                <h2 className="text-xl font-bold text-gray-900">{student.firstName} {student.lastName}</h2>
-                <p className="text-gray-500 font-medium">{student.class}</p>
-                <div className="mt-3 inline-flex px-3 py-1 rounded-full bg-green-100 text-green-800 text-xs font-bold">
-                  {student.status}
-                </div>
-              </div>
-
-              <div className="mt-6 border-t border-gray-100 pt-6 space-y-4">
-                <div className="flex items-center text-sm text-gray-600">
-                  <Calendar className="w-4 h-4 mr-3 text-gray-400" />
-                  Né(e) le {student.dateOfBirth}
-                </div>
-                <div className="flex items-center text-sm text-gray-600">
-                  <MapPin className="w-4 h-4 mr-3 text-gray-400" />
-                  {student.address}
-                </div>
-                <div className="flex items-center text-sm text-gray-600">
-                  <Clock className="w-4 h-4 mr-3 text-gray-400" />
-                  Inscrit(e) le {student.enrollmentDate}
-                </div>
+                <h2 className="text-xl font-bold text-gray-900">
+                  {student.prenom} {student.nom}
+                </h2>
+                <p className="text-sm text-gray-500 mt-1">
+                  {student.classe_nom || t('common.withoutClass')}
+                  {student.niveau_nom ? ` · ${student.niveau_nom}` : ''}
+                </p>
+                <span className="inline-block mt-3 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">
+                  {getStatusLabel(student.status)}
+                </span>
               </div>
             </div>
           </div>
 
-          <div className="glass-light rounded-2xl p-6">
-            <h3 className="font-bold text-gray-900 mb-4 flex items-center">
-              <Phone className="w-4 h-4 mr-2 text-gray-400" />
-              Contact Parent/Tuteur
-            </h3>
-            <div className="space-y-3">
-              <div>
-                <p className="text-xs text-gray-500 uppercase font-semibold">Nom</p>
-                <p className="font-medium text-gray-900">{student.parentName}</p>
-              </div>
-              <div>
-                <p className="text-xs text-gray-500 uppercase font-semibold">Téléphone</p>
-                <p className="font-medium text-primary">{student.parentPhone}</p>
-              </div>
+          <div className="glass-light rounded-2xl p-6 space-y-3 text-sm">
+            <div className="flex items-center text-gray-600">
+              <Calendar className="w-4 h-4 mr-2 text-gray-400" />
+              {student.date_naissance
+                ? new Date(student.date_naissance).toLocaleDateString(dateLocale)
+                : t('common.birthDateMissing')}
             </div>
+            <div className="flex items-center text-gray-600">
+              <Phone className="w-4 h-4 mr-2 text-gray-400" />
+              {student.phone_parent || t('common.parentPhoneMissing')}
+            </div>
+            <p className="text-gray-600">
+              {t('common.parent')} : {student.nom_parent || '—'}
+            </p>
+            <p className="text-gray-600">
+              {t('students.balanceCollected')} :{' '}
+              <strong>{formatAmount(student.solde)}</strong>
+            </p>
           </div>
         </div>
 
-        {/* Right Column: Tabs and Content */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Quick Stats */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="glass-light rounded-xl p-4 flex items-center">
-              <div className="w-12 h-12 bg-blue-50 text-blue-500 rounded-lg flex items-center justify-center mr-4">
-                <BookOpen className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500 font-medium">Moyenne Générale</p>
-                <p className="text-xl font-bold text-gray-900">14.5 / 20</p>
-              </div>
-            </div>
-            <div className="glass-light rounded-xl p-4 flex items-center">
-              <div className="w-12 h-12 bg-green-50 text-green-500 rounded-lg flex items-center justify-center mr-4">
-                <CreditCard className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-500 font-medium">Statut Financier</p>
-                <p className="text-xl font-bold text-green-600">{student.paymentStatus}</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Payment History */}
-          <div className="glass-light rounded-2xl overflow-hidden">
-            <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
-              <h3 className="font-bold text-gray-900">Historique des paiements</h3>
-              <Link to="/finances" className="text-sm text-primary font-medium hover:underline">
-                Voir tout
-              </Link>
-            </div>
+        <div className="lg:col-span-2 glass-light rounded-2xl p-6">
+          <h3 className="text-lg font-bold text-gray-900 mb-4">{t('students.paymentHistory')}</h3>
+          {payments.length === 0 ? (
+            <p className="text-sm text-gray-500">{t('students.noPayments')}</p>
+          ) : (
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200">
-                <thead className="bg-white">
-                  <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Date</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Motif</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Montant</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Statut</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Reçu</th>
+              <table className="min-w-full text-sm">
+                <thead>
+                  <tr className="text-left text-gray-500 border-b">
+                    <th className="py-2 pr-4">{t('common.date')}</th>
+                    <th className="py-2 pr-4">{t('common.amount')}</th>
+                    <th className="py-2 pr-4">{t('common.feeType')}</th>
+                    <th className="py-2 pr-4">{t('common.status')}</th>
+                    <th className="py-2">{t('common.receipt')}</th>
                   </tr>
                 </thead>
-                <tbody className="bg-white divide-y divide-gray-100">
-                  {paymentHistory.map((payment) => (
-                    <tr key={payment.id}>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600">{payment.date}</td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{payment.type}</td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{payment.amount}</td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        {payment.status === 'Payé' ? (
-                          <span className="px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">Payé</span>
-                        ) : (
-                          <span className="px-2 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-800">En attente</span>
-                        )}
+                <tbody>
+                  {payments.map((p) => (
+                    <tr key={p.id} className="border-b border-gray-50">
+                      <td className="py-3 pr-4">
+                        {p.created_at
+                          ? new Date(p.created_at).toLocaleDateString(dateLocale)
+                          : '—'}
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-primary font-medium cursor-pointer hover:underline">
-                        {payment.receipt}
+                      <td className="py-3 pr-4 font-medium">
+                        {formatAmount(p.amount)}
                       </td>
+                      <td className="py-3 pr-4">{p.fee_type_name || p.fee_type__name || '—'}</td>
+                      <td className="py-3 pr-4">
+                        {p.status === 'confirmed' ? t('common.paid') : p.status}
+                      </td>
+                      <td className="py-3">{p.receipt_number || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

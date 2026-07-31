@@ -1,5 +1,5 @@
 """
-Gescole – URLs Stocks
+EduCore – URLs Stocks
 """
 from django.urls import path, include
 from rest_framework.routers import SimpleRouter

@@ -29,8 +29,43 @@
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   text-wrap: balance;
+}
+
+.db-greeting-icon {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  color: #2563eb;
+  transform-origin: 75% 85%;
+  animation: db-wave 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .db-greeting-icon {
+    animation: none;
+  }
+}
+
+@keyframes db-wave {
+  0%,
+  55%,
+  100% {
+    transform: rotate(0deg);
+  }
+  12% {
+    transform: rotate(16deg);
+  }
+  24% {
+    transform: rotate(-10deg);
+  }
+  36% {
+    transform: rotate(12deg);
+  }
+  48% {
+    transform: rotate(-4deg);
+  }
 }
 
 .db-greeting h1 strong {
@@ -63,16 +98,16 @@
   position: absolute;
   left: 12px;
   pointer-events: none;
-  color: var(--text-muted);
+  color: #94A3B8;
 }
 
 .db-search {
   padding: 9px 16px 9px 36px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid var(--glass-border-light);
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
   border-radius: var(--r-full);
   font-size: var(--text-sm);
-  color: var(--text-primary);
+  color: #0F172A;
   outline: none;
   width: 200px;
   transition:
@@ -82,12 +117,12 @@
     box-shadow var(--dur-sm);
 }
 
-.db-search::placeholder { color: var(--text-muted); }
+.db-search::placeholder { color: #94A3B8; }
 
 .db-search:focus {
-  border-color: rgba(99,102,241,0.5);
-  background: rgba(99,102,241,0.07);
-  box-shadow: 0 0 0 3px rgba(99,102,241,0.15);
+  border-color: var(--c-primary);
+  background: #FFFFFF;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
   width: 240px;
 }
 
@@ -96,12 +131,12 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid var(--glass-border-light);
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-secondary);
+  color: #64748B;
   cursor: pointer;
   transition:
     background var(--dur-sm),
@@ -111,9 +146,9 @@
 }
 
 .db-icon-btn:hover {
-  background: rgba(255,255,255,0.10);
-  color: var(--text-primary);
-  border-color: var(--glass-border-light);
+  background: #E2E8F0;
+  color: #0F172A;
+  border-color: #CBD5E1;
 }
 
 .db-icon-btn:active { transform: scale(0.95); }
@@ -132,7 +167,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid var(--bg-scene);
+  border: 2px solid #FFFFFF;
 }
 
 .db-btn-primary {
@@ -387,7 +422,7 @@
 .db-link-more {
   font-size: var(--text-xs);
   font-weight: 600;
-  color: var(--c-brand-light);
+  color: var(--c-primary);
   text-decoration: none;
   display: flex;
   align-items: center;
@@ -395,27 +430,28 @@
   transition: color var(--dur-sm);
 }
 
-.db-link-more:hover { color: var(--text-primary); }
+.db-link-more:hover { color: var(--c-primary-dark); }
 
 /* ── Period Selector ── */
 .db-period-btn {
   display: flex;
   align-items: center;
   gap: 6px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid var(--glass-border-light);
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
   border-radius: var(--r-sm);
   padding: 7px 12px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-secondary);
+  color: #64748B;
   cursor: pointer;
-  transition: background var(--dur-sm), color var(--dur-sm);
+  transition: background var(--dur-sm), color var(--dur-sm), border-color var(--dur-sm);
 }
 
 .db-period-btn:hover {
-  background: rgba(255,255,255,0.10);
-  color: var(--text-primary);
+  background: #E2E8F0;
+  color: #0F172A;
+  border-color: #CBD5E1;
 }
 
 .db-period-menu {
@@ -497,14 +533,14 @@
 .db-pie-total {
   font-size: 18px;
   font-weight: 800;
-  color: var(--text-primary);
+  color: #0F172A;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
 .db-pie-label {
   font-size: 11px;
-  color: var(--text-secondary);
+  color: #64748B;
   font-weight: 500;
 }
 
@@ -530,13 +566,13 @@
 }
 
 .db-legend-name {
-  color: var(--text-secondary);
+  color: #64748B;
   font-weight: 500;
   flex: 1;
 }
 
 .db-legend-pct {
-  color: var(--text-primary);
+  color: #0F172A;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -730,9 +766,9 @@
 }
 
 .db-alert-row:hover {
-  background: rgba(255,255,255,0.07);
+  background: #F8FAFC;
   transform: translateX(2px);
-  border-color: var(--glass-border-light);
+  border-color: #E2E8F0;
 }
 
 .db-alert-row:active { transform: scale(0.99); }
@@ -757,12 +793,12 @@
 .db-alert-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: #0F172A;
 }
 
 .db-alert-sub {
   font-size: 11px;
-  color: var(--text-secondary);
+  color: #64748B;
 }
 
 /* ── Footer ── */
@@ -771,9 +807,9 @@
   align-items: center;
   justify-content: space-between;
   padding-top: 16px;
-  border-top: 1px solid rgba(255,255,255,0.06);
+  border-top: 1px solid #E2E8F0;
   font-size: 12px;
-  color: var(--text-muted);
+  color: #64748B;
 }
 
 /* ── Recharts custom ── */

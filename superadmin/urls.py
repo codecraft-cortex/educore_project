@@ -6,6 +6,7 @@ from .views import (
     ManualActivationView,
     BackupView,
     EarlyAdopterView,
+    GlobalUsersView,
 )
 
 urlpatterns = [
@@ -16,6 +17,9 @@ urlpatterns = [
     path('schools/',                        SchoolsListView.as_view(),      name='superadmin-schools'),
     path('schools/<int:pk>/',               SchoolDetailView.as_view(),     name='superadmin-school-detail'),
     path('schools/<int:pk>/activate/',      ManualActivationView.as_view(), name='superadmin-activate'),
+
+    # Utilisateurs
+    path('users/',                          GlobalUsersView.as_view(),      name='superadmin-users'),
 
     # Early adopters
     path('early-adopters/',                 EarlyAdopterView.as_view(),     name='superadmin-early-adopters'),

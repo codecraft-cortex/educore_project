@@ -1,5 +1,5 @@
 """
-Gescole – Tests étape 5c : Dashboard & Statistiques
+EduCore – Tests étape 5c : Dashboard & Statistiques
 """
 import uuid
 from django.test import TestCase
@@ -33,9 +33,13 @@ def make_school(name="École Dashboard", subdomain="dashboard"):
 
 
 def make_users(school):
-    admin = User.objects.create_user(username='admin_d', password='test', school=school, role='admin')
-    comptable = User.objects.create_user(username='compta_d', password='test', school=school, role='accountant')
-    prof = User.objects.create_user(username='prof_d', password='test', school=school, role='teacher')
+    from accounts.models import UserSchool
+    admin = User.objects.create_user(username='admin_d', password='test', role='readonly')
+    comptable = User.objects.create_user(username='compta_d', password='test', role='readonly')
+    prof = User.objects.create_user(username='prof_d', password='test', role='readonly')
+    UserSchool.objects.create(user=admin, school=school, role='admin')
+    UserSchool.objects.create(user=comptable, school=school, role='accountant')
+    UserSchool.objects.create(user=prof, school=school, role='teacher')
     return admin, comptable, prof
 
 

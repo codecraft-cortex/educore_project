@@ -1,5 +1,5 @@
 """
-Gescole – Modèles School, Subscription, Parrainage
+EduCore – Modèles School, Subscription, Parrainage
 Politique tarifaire complète et définitive
 """
 import random
@@ -21,11 +21,37 @@ class School(models.Model):
     is_active    = models.BooleanField(default=True, verbose_name="Active")
     address      = models.TextField(blank=True)
     city         = models.CharField(max_length=100, blank=True)
+    country      = models.CharField(max_length=100, blank=True, verbose_name="Pays")
     phone        = models.CharField(max_length=20, blank=True)
     email        = models.EmailField(blank=True)
     logo         = models.ImageField(upload_to='logos/', blank=True, null=True)
     theme_color  = models.CharField(max_length=7, default='#1B4FD8', verbose_name="Couleur principale (Hex)")
     current_year = models.CharField(max_length=9, default='2025-2026')
+
+    EDUCATION_SYSTEM_CHOICES = [
+        ('fr', 'Francophone'),
+        ('en', 'Anglophone'),
+        ('bilingual', 'Bilingue'),
+    ]
+    FORM4_MODE_CHOICES = [
+        ('', 'Non configuré'),
+        ('groups', 'Form 4 par groupes A/B/C'),
+        ('stream', 'Form 4 Arts / Science'),
+    ]
+    education_system = models.CharField(
+        max_length=20,
+        choices=EDUCATION_SYSTEM_CHOICES,
+        blank=True,
+        default='',
+        verbose_name="Système éducatif",
+    )
+    form4_mode = models.CharField(
+        max_length=10,
+        choices=FORM4_MODE_CHOICES,
+        blank=True,
+        default='',
+        verbose_name="Mode Form 4",
+    )
 
     # Parrainage
     referral_code    = models.CharField(
@@ -193,20 +219,30 @@ class Subscription(models.Model):
 
     @property
     def grace_limit(self):
+        if not self.end_date:
+            return None
         return self.end_date + timedelta(days=self.GRACE_DAYS)
 
     @property
     def is_currently_active(self):
-        return self.is_active and timezone.now() <= self.end_date
+        if not self.end_date:
+            return False
+        return bool(self.is_active) and timezone.now() <= self.end_date
 
     @property
     def is_in_grace_period(self):
+        if not self.end_date:
+            return False
         now = timezone.now()
-        return self.end_date < now <= self.grace_limit
+        limit = self.grace_limit
+        return self.end_date < now <= limit
 
     @property
     def is_expired(self):
-        return timezone.now() > self.grace_limit
+        limit = self.grace_limit
+        if not limit:
+            return True
+        return timezone.now() > limit
 
     @property
     def is_monthly(self):
@@ -216,13 +252,32 @@ class Subscription(models.Model):
     def is_annual(self):
         return self.plan in ('annual_standard', 'annual_promo')
 
+    # Limites / modules optionnels (None = illimité).
+    # Propriétés stables pour les serializers — pas encore différenciées par plan.
+    @property
+    def max_users(self):
+        return None
+
+    @property
+    def max_students(self):
+        return None
+
+    @property
+    def has_finance_module(self):
+        return True
+
     @property
     def days_remaining(self):
+        if not self.end_date:
+            return 0
         return max(0, (self.end_date - timezone.now()).days)
 
     @property
     def grace_days_remaining(self):
-        return max(0, (self.grace_limit - timezone.now()).days)
+        limit = self.grace_limit
+        if not limit:
+            return 0
+        return max(0, (limit - timezone.now()).days)
 
     # ─────────────────────────────────────────────
     # Calcul des prix disponibles au renouvellement

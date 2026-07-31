@@ -1,12 +1,16 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import MainLayout from './layouts/MainLayout';
 import SuperAdminLayout from './layouts/SuperAdminLayout';
 import Login from './pages/Login';
+import SelectSchool from './pages/SelectSchool';
+import Landing from './pages/Landing';
+import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import NotFound from './pages/NotFound';
+import Unauthorized from './pages/Unauthorized';
 import StudentsList from './pages/students/StudentsList';
 import StudentForm from './pages/students/StudentForm';
 import StudentDetail from './pages/students/StudentDetail';
@@ -25,9 +29,27 @@ import StockDashboard from './pages/stock/StockDashboard';
 import Settings from './pages/settings/Settings';
 import SettingsAdvanced from './pages/settings/SettingsAdvanced';
 import NetworkBanner from './components/NetworkBanner';
-
-// Super Admin pages
 import SuperAdminHome from './pages/superadmin/SuperAdminHome';
+import SuperAdminSchools from './pages/superadmin/SuperAdminSchools';
+import SuperAdminSubscriptions from './pages/superadmin/SuperAdminSubscriptions';
+import SuperAdminUsers from './pages/superadmin/SuperAdminUsers';
+import SuperAdminTransactions from './pages/superadmin/SuperAdminTransactions';
+import SuperAdminRevenues from './pages/superadmin/SuperAdminRevenues';
+import SuperAdminReports from './pages/superadmin/SuperAdminReports';
+import SuperAdminBackups from './pages/superadmin/SuperAdminBackups';
+import SuperAdminTickets from './pages/superadmin/SuperAdminTickets';
+import SuperAdminSettings from './pages/superadmin/SuperAdminSettings';
+
+/** Aligné sur les permissions backend (rôle école JWT) */
+const ROLES = {
+  /** Élèves — enseignant, comptable (paiements), admin */
+  students: ['admin', 'accountant', 'teacher', 'super_admin'],
+  /** Classes / pédagogie / examens — enseignant + admin */
+  academic: ['admin', 'teacher', 'super_admin'],
+  accountantPlus: ['admin', 'accountant', 'super_admin'],
+  adminPlus: ['admin', 'super_admin'],
+  superAdmin: ['super_admin'],
+};
 
 function App() {
   return (
@@ -35,63 +57,76 @@ function App() {
       <NetworkBanner />
       <Router>
         <Routes>
-          {/* Public routes */}
+          <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
           <Route path="/verify/:id" element={<ReceiptVerification />} />
-          
-          {/* ── School Admin Routes (MainLayout blanc) ── */}
+          <Route path="/unauthorized" element={<Unauthorized />} />
+
+          <Route element={<ProtectedRoute requireSchool={false} />}>
+            <Route path="/select-school" element={<SelectSchool />} />
+          </Route>
+
+          {/* École — tout utilisateur authentifié */}
           <Route element={<ProtectedRoute />}>
             <Route element={<MainLayout />}>
-              <Route path="/" element={<Navigate to="/dashboard" replace />} />
               <Route path="/dashboard" element={<Dashboard />} />
-              
-              {/* Classes */}
-              <Route path="/classes" element={<ClassesList />} />
-              
-              {/* Élèves */}
-              <Route path="/students" element={<StudentsList />} />
-              <Route path="/students/new" element={<StudentForm />} />
-              <Route path="/students/:id" element={<StudentDetail />} />
-              <Route path="/students/:id/edit" element={<StudentForm />} />
-              
-              {/* Finances */}
-              <Route path="/finances" element={<FinanceDashboard />} />
-              <Route path="/finances/new" element={<PaymentForm />} />
-              
-              {/* Pédagogie */}
-              <Route path="/academics" element={<AcademicsDashboard />} />
-              <Route path="/academics/attendance" element={<AttendanceTracking />} />
-              <Route path="/academics/grades" element={<GradesEntry />} />
-              <Route path="/academics/reports" element={<ReportCards />} />
-              
-              {/* Examens */}
-              <Route path="/exams" element={<ExamsDashboard />} />
-              <Route path="/exams/timetable" element={<ExamCalendar />} />
-              
-              {/* RH & Stocks */}
-              <Route path="/hr" element={<HRDashboard />} />
-              <Route path="/stock" element={<StockDashboard />} />
-              
-              {/* Paramètres */}
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/settings/advanced" element={<SettingsAdvanced />} />
-            </Route>
 
-            {/* ── Super Admin Routes (SuperAdminLayout sombre) ── */}
-            <Route element={<SuperAdminLayout />}>
-              <Route path="/superadmin" element={<SuperAdminHome />} />
-              <Route path="/superadmin/schools" element={<SuperAdminHome />} />
-              <Route path="/superadmin/subscriptions" element={<SuperAdminHome />} />
-              <Route path="/superadmin/users" element={<SuperAdminHome />} />
-              <Route path="/superadmin/transactions" element={<SuperAdminHome />} />
-              <Route path="/superadmin/revenues" element={<SuperAdminHome />} />
-              <Route path="/superadmin/reports" element={<SuperAdminHome />} />
-              <Route path="/superadmin/backups" element={<SuperAdminHome />} />
-              <Route path="/superadmin/tickets" element={<SuperAdminHome />} />
-              <Route path="/superadmin/settings" element={<SuperAdminHome />} />
+              {/* Élèves — enseignant, comptable, admin */}
+              <Route element={<ProtectedRoute allowedRoles={ROLES.students} />}>
+                <Route path="/students" element={<StudentsList />} />
+                <Route path="/students/new" element={<StudentForm />} />
+                <Route path="/students/:id" element={<StudentDetail />} />
+                <Route path="/students/:id/edit" element={<StudentForm />} />
+              </Route>
+
+              {/* Académique — enseignant et admin */}
+              <Route element={<ProtectedRoute allowedRoles={ROLES.academic} />}>
+                <Route path="/classes" element={<ClassesList />} />
+                <Route path="/academics" element={<AcademicsDashboard />} />
+                <Route path="/academics/attendance" element={<AttendanceTracking />} />
+                <Route path="/academics/grades" element={<GradesEntry />} />
+                <Route path="/academics/reports" element={<ReportCards />} />
+                <Route path="/exams" element={<ExamsDashboard />} />
+                <Route path="/exams/timetable" element={<ExamCalendar />} />
+              </Route>
+
+              {/* Finances & stocks — comptable et au-dessus */}
+              <Route element={<ProtectedRoute allowedRoles={ROLES.accountantPlus} />}>
+                <Route path="/finances" element={<FinanceDashboard />} />
+                <Route path="/finances/new" element={<PaymentForm />} />
+                <Route path="/stock" element={<StockDashboard />} />
+              </Route>
+
+              {/* RH & paramètres — admin école */}
+              <Route element={<ProtectedRoute allowedRoles={ROLES.adminPlus} />}>
+                <Route path="/hr" element={<HRDashboard />} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/settings/advanced" element={<SettingsAdvanced />} />
+              </Route>
             </Route>
           </Route>
-          
+
+          {/* Super admin plateforme — pas d'école requise */}
+          <Route
+            element={
+              <ProtectedRoute allowedRoles={ROLES.superAdmin} requireSchool={false} />
+            }
+          >
+            <Route element={<SuperAdminLayout />}>
+              <Route path="/superadmin" element={<SuperAdminHome />} />
+              <Route path="/superadmin/schools" element={<SuperAdminSchools />} />
+              <Route path="/superadmin/subscriptions" element={<SuperAdminSubscriptions />} />
+              <Route path="/superadmin/users" element={<SuperAdminUsers />} />
+              <Route path="/superadmin/transactions" element={<SuperAdminTransactions />} />
+              <Route path="/superadmin/revenues" element={<SuperAdminRevenues />} />
+              <Route path="/superadmin/reports" element={<SuperAdminReports />} />
+              <Route path="/superadmin/backups" element={<SuperAdminBackups />} />
+              <Route path="/superadmin/tickets" element={<SuperAdminTickets />} />
+              <Route path="/superadmin/settings" element={<SuperAdminSettings />} />
+            </Route>
+          </Route>
+
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Router>

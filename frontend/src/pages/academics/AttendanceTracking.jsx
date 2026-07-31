@@ -1,157 +1,222 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Search, Save, Calendar as CalendarIcon, Filter } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, Save, Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-
-const mockStudents = [
-  { id: 1, name: 'Jean Dupont', status: 'Présent' },
-  { id: 2, name: 'Marie Curie', status: 'Présent' },
-  { id: 3, name: 'Albert Einstein', status: 'Présent' },
-  { id: 4, name: 'Isaac Newton', status: 'Présent' },
-  { id: 5, name: 'Ada Lovelace', status: 'Présent' },
-];
+import { useTranslation } from 'react-i18next';
+import { fetchClassesList, fetchStudentsList } from '../../services/classesService';
+import { fetchAttendanceDetail, saveBulkAttendance } from '../../services/academicService';
 
 const AttendanceTracking = () => {
-  const [selectedClass, setSelectedClass] = useState('Terminale C');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
-  const [students, setStudents] = useState(mockStudents);
+  const { t } = useTranslation();
 
-  const handleStatusChange = (id, newStatus) => {
-    setStudents(students.map(s => s.id === id ? { ...s, status: newStatus } : s));
+  const STATUS_OPTIONS = [
+    { value: 'present', label: t('academics.attendancePresent'), className: 'bg-green-100 text-green-800 border-green-200' },
+    { value: 'absent', label: t('academics.attendanceAbsent'), className: 'bg-red-100 text-red-800 border-red-200' },
+    { value: 'late', label: t('academics.attendanceLate'), className: 'bg-yellow-100 text-yellow-800 border-yellow-200' },
+    { value: 'excused', label: t('academics.attendanceExcused'), className: 'bg-blue-100 text-blue-800 border-blue-200' },
+  ];
+
+  const [classes, setClasses] = useState([]);
+  const [classeId, setClasseId] = useState('');
+  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    fetchClassesList({ active: true })
+      .then((data) => {
+        const list = Array.isArray(data) ? data : data.results || [];
+        setClasses(list);
+        if (list[0]) setClasseId(String(list[0].id));
+      })
+      .catch(() => setError(t('errors.loadClasses')));
+  }, [t]);
+
+  const loadGrid = async () => {
+    if (!classeId || !date) return;
+    setLoading(true);
+    setError('');
+    setMessage('');
+    try {
+      const detail = await fetchAttendanceDetail({ classe: classeId, date });
+      const byStudent = new Map();
+      (detail.attendances || []).forEach((a) => {
+        byStudent.set(a.student, a.status);
+      });
+
+      let students = [];
+      if ((detail.attendances || []).length || (detail.not_pointed || []).length) {
+        const pointed = (detail.attendances || []).map((a) => ({
+          id: a.student,
+          name: a.student_nom,
+          matricule: a.student_matricule,
+          status: a.status,
+        }));
+        const notPointed = (detail.not_pointed || []).map((s) => ({
+          id: s.id,
+          name: s.nom_complet,
+          matricule: s.matricule,
+          status: 'present',
+        }));
+        students = [...pointed, ...notPointed];
+      } else {
+        const data = await fetchStudentsList({ classe: classeId, page_size: 200, active: true });
+        students = (data.results || []).map((s) => ({
+          id: s.id,
+          name: s.nom_complet,
+          matricule: s.matricule,
+          status: byStudent.get(s.id) || 'present',
+        }));
+      }
+      setRows(students);
+    } catch (err) {
+      setError(err.response?.data?.error || t('academics.loadAttendanceFailed'));
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (classeId && date) loadGrid();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classeId, date]);
+
+  const handleStatusChange = (id, status) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
   };
 
   const markAll = (status) => {
-    setStudents(students.map(s => ({ ...s, status })));
+    setRows((prev) => prev.map((r) => ({ ...r, status })));
   };
 
-  const getStatusColor = (status) => {
-    switch(status) {
-      case 'Présent': return 'bg-green-100 text-green-800 border-green-200';
-      case 'Absent': return 'bg-red-100 text-red-800 border-red-200';
-      case 'Retard': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-      default: return 'bg-gray-100 text-gray-800';
+  const handleSave = async () => {
+    if (!classeId || rows.length === 0) return;
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const result = await saveBulkAttendance({
+        classe_id: Number(classeId),
+        date,
+        attendances: rows.map((r) => ({
+          student_id: r.id,
+          status: r.status,
+        })),
+      });
+      setMessage(result.message || t('academics.attendanceSaved', { count: result.saved }));
+      await loadGrid();
+    } catch (err) {
+      setError(err.response?.data?.error || t('academics.saveAttendanceFailed'));
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-4">
-          <Link 
-            to="/academics"
-            className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-50 transition-colors text-gray-500"
-          >
+          <Link to="/academics" className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-50 text-gray-500">
             <ArrowLeft className="w-5 h-5" />
           </Link>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Pointage des Présences</h1>
-          </div>
+          <h1 className="text-2xl font-bold text-gray-900">{t('academics.attendancePageTitle')}</h1>
         </div>
-        <button className="bg-primary text-white px-5 py-2.5 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center">
-          <Save className="w-4 h-4 mr-2" />
-          Enregistrer l'appel
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={saving || rows.length === 0}
+          className="bg-primary text-white px-5 py-2.5 rounded-lg font-medium hover:bg-primary-hover shadow-sm text-sm flex items-center disabled:opacity-60"
+        >
+          {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+          {t('academics.saveAttendance')}
         </button>
       </div>
 
-      {/* Filters */}
+      {(error || message) && (
+        <div className={`rounded-lg px-4 py-3 text-sm ${error ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-green-50 text-green-700 border border-green-200'}`}>
+          {error || message}
+        </div>
+      )}
+
       <div className="glass-light p-4 rounded-xl flex flex-wrap gap-4 items-end">
         <div className="flex-1 min-w-[200px]">
-          <label className="block text-sm font-medium text-gray-700 mb-1">Classe</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.class')}</label>
           <select
-            value={selectedClass}
-            onChange={(e) => setSelectedClass(e.target.value)}
-            className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
+            value={classeId}
+            onChange={(e) => setClasseId(e.target.value)}
+            className="block w-full px-3 py-2 border border-gray-300 rounded-lg sm:text-sm"
           >
-            <option value="Terminale C">Terminale C</option>
-            <option value="Terminale D">Terminale D</option>
-            <option value="Première C">Première C</option>
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>{c.nom}</option>
+            ))}
           </select>
         </div>
-        
         <div className="flex-1 min-w-[200px]">
-          <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.date')}</label>
           <input
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
+            className="block w-full px-3 py-2 border border-gray-300 rounded-lg sm:text-sm"
           />
         </div>
-
-        <button className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center h-[38px]">
-          <Filter className="w-4 h-4 mr-2" />
-          Charger la liste
-        </button>
-      </div>
-
-      {/* Action Bar */}
-      <div className="flex justify-between items-center bg-gray-50 p-4 rounded-lg border border-gray-200">
-        <div className="text-sm text-gray-600 font-medium">
-          Effectif: {students.length} élèves
-        </div>
-        <div className="space-x-2">
-          <button onClick={() => markAll('Présent')} className="text-xs px-3 py-1.5 bg-white border border-green-200 text-green-700 rounded-md hover:bg-green-50 font-medium transition-colors">Tous Présents</button>
-          <button onClick={() => markAll('Absent')} className="text-xs px-3 py-1.5 bg-white border border-red-200 text-red-700 rounded-md hover:bg-red-50 font-medium transition-colors">Tous Absents</button>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => markAll('present')} className="px-3 py-2 text-sm rounded-lg border bg-white">{t('academics.allPresent')}</button>
+          <button type="button" onClick={() => markAll('absent')} className="px-3 py-2 text-sm rounded-lg border bg-white">{t('academics.allAbsent')}</button>
         </div>
       </div>
 
-      {/* Students List */}
       <div className="glass-light rounded-xl overflow-hidden">
-        <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50">
-            <tr>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-16">N°</th>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nom de l'élève</th>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider text-center">Statut Actuel</th>
-              <th scope="col" className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
-            </tr>
-          </thead>
-          <tbody className="bg-white divide-y divide-gray-200">
-            {students.map((student, index) => (
-              <tr key={student.id} className="hover:bg-gray-50">
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{index + 1}</td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <div className="flex items-center">
-                    <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-xs mr-3">
-                      {student.name.substring(0, 2).toUpperCase()}
-                    </div>
-                    <span className="text-sm font-medium text-gray-900">{student.name}</span>
-                  </div>
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap text-center">
-                  <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full border ${getStatusColor(student.status)}`}>
-                    {student.status}
-                  </span>
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap text-center">
-                  <div className="inline-flex rounded-md shadow-sm" role="group">
-                    <button
-                      type="button"
-                      onClick={() => handleStatusChange(student.id, 'Présent')}
-                      className={`px-3 py-1.5 text-xs font-medium border rounded-l-lg ${student.status === 'Présent' ? 'bg-green-500 text-white border-green-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
-                    >
-                      Présent
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStatusChange(student.id, 'Retard')}
-                      className={`px-3 py-1.5 text-xs font-medium border-t border-b ${student.status === 'Retard' ? 'bg-yellow-500 text-white border-yellow-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
-                    >
-                      Retard
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStatusChange(student.id, 'Absent')}
-                      className={`px-3 py-1.5 text-xs font-medium border rounded-r-lg ${student.status === 'Absent' ? 'bg-red-500 text-white border-red-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
-                    >
-                      Absent
-                    </button>
-                  </div>
-                </td>
+        {loading ? (
+          <div className="p-10 text-center text-gray-500 flex items-center justify-center">
+            <Loader2 className="w-5 h-5 mr-2 animate-spin" /> {t('common.loading')}
+          </div>
+        ) : (
+          <table className="min-w-full divide-y divide-gray-200">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.student')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('academics.colStatus')}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="bg-white divide-y divide-gray-200">
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td className="px-6 py-4 text-sm font-medium text-gray-900">
+                    {row.name}
+                    <span className="block text-xs text-gray-400">{row.matricule}</span>
+                  </td>
+                  <td className="px-6 py-4">
+                    <div className="flex flex-wrap gap-2">
+                      {STATUS_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => handleStatusChange(row.id, opt.value)}
+                          className={`px-3 py-1 rounded-full text-xs font-semibold border ${
+                            row.status === opt.value ? opt.className : 'bg-white text-gray-500 border-gray-200'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={2} className="px-6 py-10 text-center text-sm text-gray-400">
+                    {t('academics.noStudentsInClass')}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

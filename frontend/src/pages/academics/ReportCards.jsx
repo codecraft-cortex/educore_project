@@ -1,138 +1,194 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Settings, Filter, FileText, CheckCircle, Download, FileSignature } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, FileText, Loader2, PenLine, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
-
-const mockClasses = [
-  { id: 1, name: 'Terminale C', students: 35, generated: 35, status: 'Prêt' },
-  { id: 2, name: 'Terminale D', students: 42, generated: 42, status: 'Signé' },
-  { id: 3, name: 'Première C', students: 38, generated: 0, status: 'En attente' },
-  { id: 4, name: 'Seconde A', students: 45, generated: 20, status: 'En cours' },
-];
+import { useTranslation } from 'react-i18next';
+import { fetchClassesList } from '../../services/classesService';
+import {
+  downloadBulletinPdf,
+  fetchBulletins,
+  fetchPeriodes,
+  generateBulletins,
+  signBulletin,
+} from '../../services/academicService';
+import { downloadBlob, formatDate, dateLocaleFromI18n } from '../../utils/format';
 
 const ReportCards = () => {
-  const [term, setTerm] = useState('Trimestre 1');
+  const { t, i18n } = useTranslation();
+  const dateLocale = dateLocaleFromI18n(i18n.language);
 
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'Signé': return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800 flex items-center"><CheckCircle className="w-3 h-3 mr-1" /> Signé</span>;
-      case 'Prêt': return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">Prêt pour signature</span>;
-      case 'En cours': return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-yellow-100 text-yellow-800">Génération...</span>;
-      case 'En attente': return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-800">Notes incomplètes</span>;
-      default: return null;
+  const [classes, setClasses] = useState([]);
+  const [periodes, setPeriodes] = useState([]);
+  const [classeId, setClasseId] = useState('');
+  const [periodeId, setPeriodeId] = useState('');
+  const [bulletins, setBulletins] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    Promise.all([fetchClassesList({ active: true }), fetchPeriodes()])
+      .then(([cls, per]) => {
+        const classList = Array.isArray(cls) ? cls : cls.results || [];
+        const periodeList = Array.isArray(per) ? per : per.results || [];
+        setClasses(classList);
+        setPeriodes(periodeList);
+        if (classList[0]) setClasseId(String(classList[0].id));
+        if (periodeList[0]) setPeriodeId(String(periodeList[0].id));
+      })
+      .catch(() => setError(t('academics.loadClassesPeriodsFailed')));
+  }, [t]);
+
+  const loadBulletins = async () => {
+    if (!classeId || !periodeId) return;
+    setLoading(true);
+    setError('');
+    try {
+      const data = await fetchBulletins({ classe: classeId, periode: periodeId });
+      setBulletins(Array.isArray(data) ? data : data.results || []);
+    } catch {
+      setError(t('errors.loadFailed'));
+      setBulletins([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (classeId && periodeId) loadBulletins();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classeId, periodeId]);
+
+  const handleGenerate = async () => {
+    setBusy(true);
+    setMessage('');
+    setError('');
+    try {
+      const result = await generateBulletins({
+        classe_id: Number(classeId),
+        periode_id: Number(periodeId),
+      });
+      setMessage(result.message || t('academics.bulletinsGenerated', { count: result.generated }));
+      await loadBulletins();
+    } catch (err) {
+      setError(err.response?.data?.error || t('academics.generateFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSign = async (id) => {
+    setBusy(true);
+    try {
+      await signBulletin(id);
+      await loadBulletins();
+    } catch (err) {
+      setError(err.response?.data?.error || t('academics.signFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownload = async (b) => {
+    try {
+      const blob = await downloadBulletinPdf(b.id);
+      downloadBlob(blob, `bulletin-${b.student_matricule || b.id}.pdf`);
+    } catch {
+      setError(t('errors.downloadFailed'));
     }
   };
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center space-y-4 sm:space-y-0">
+      <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center space-x-4">
-          <Link 
-            to="/academics"
-            className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-50 transition-colors text-gray-500"
-          >
+          <Link to="/academics" className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-50 text-gray-500">
             <ArrowLeft className="w-5 h-5" />
           </Link>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Bulletins & Signatures</h1>
-            <p className="text-gray-500 text-sm mt-1">Générez et validez les bulletins trimestriels.</p>
-          </div>
+          <h1 className="text-2xl font-bold text-gray-900">{t('academics.reportsPageTitle')}</h1>
         </div>
-        <div className="flex space-x-3">
-          <button className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center">
-            <Settings className="w-4 h-4 mr-2" />
-            Paramètres des bulletins
-          </button>
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={busy || !classeId || !periodeId}
+          className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center disabled:opacity-60"
+        >
+          {busy ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
+          {t('academics.generateClass')}
+        </button>
+      </div>
+
+      {(error || message) && (
+        <div className={`rounded-lg px-4 py-3 text-sm ${error ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-green-50 text-green-700 border border-green-200'}`}>
+          {error || message}
+        </div>
+      )}
+
+      <div className="glass-light p-4 rounded-xl flex flex-wrap gap-4">
+        <div className="flex-1 min-w-[180px]">
+          <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.class')}</label>
+          <select value={classeId} onChange={(e) => setClasseId(e.target.value)} className="block w-full px-3 py-2 border rounded-lg text-sm">
+            {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
+          </select>
+        </div>
+        <div className="flex-1 min-w-[180px]">
+          <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.period')}</label>
+          <select value={periodeId} onChange={(e) => setPeriodeId(e.target.value)} className="block w-full px-3 py-2 border rounded-lg text-sm">
+            {periodes.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+          </select>
         </div>
       </div>
 
-      {/* Control Panel */}
-      <div className="glass-light p-6 rounded-xl flex flex-wrap gap-6 items-center justify-between">
-        <div className="flex items-center space-x-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Période d'évaluation</label>
-            <select
-              value={term}
-              onChange={(e) => setTerm(e.target.value)}
-              className="block w-48 px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
-            >
-              <option value="Trimestre 1">Trimestre 1</option>
-              <option value="Trimestre 2">Trimestre 2</option>
-              <option value="Trimestre 3">Trimestre 3</option>
-            </select>
-          </div>
-          <button className="mt-6 bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center h-[38px]">
-            <Filter className="w-4 h-4 mr-2" />
-            Filtrer
-          </button>
-        </div>
-        
-        <div className="bg-primary/5 p-4 rounded-lg border border-primary/20 flex items-center">
-          <FileSignature className="w-8 h-8 text-primary mr-4" />
-          <div>
-            <p className="text-sm text-gray-600">Signature électronique (Directeur)</p>
-            <p className="font-bold text-primary">Certificat Valide</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Classes List */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {mockClasses.map((cls) => (
-          <div key={cls.id} className="glass-light rounded-2xl overflow-hidden hover:shadow-md transition-shadow">
-            <div className="p-6 border-b border-gray-100">
-              <div className="flex justify-between items-start mb-4">
-                <h3 className="text-lg font-bold text-gray-900">{cls.name}</h3>
-                {getStatusBadge(cls.status)}
-              </div>
-              
-              <div className="space-y-3">
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Effectif total:</span>
-                  <span className="font-medium text-gray-900">{cls.students} élèves</span>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500">Bulletins générés:</span>
-                  <span className="font-medium text-gray-900">{cls.generated} / {cls.students}</span>
-                </div>
-                
-                {/* Progress bar */}
-                <div className="w-full bg-gray-200 rounded-full h-2 mt-2">
-                  <div 
-                    className={`h-2 rounded-full ${cls.generated === cls.students ? 'bg-green-500' : 'bg-primary'}`} 
-                    style={{ width: `${(cls.generated / cls.students) * 100}%` }}
-                  ></div>
-                </div>
-              </div>
-            </div>
-            
-            <div className="bg-gray-50 p-4 flex justify-between items-center">
-              {cls.status === 'En attente' ? (
-                <button className="w-full text-center text-sm font-medium text-gray-500 bg-gray-200 py-2 rounded-lg cursor-not-allowed">
-                  Notes incomplètes
-                </button>
-              ) : cls.status === 'Prêt' ? (
-                <div className="flex space-x-2 w-full">
-                  <button className="flex-1 bg-white border border-gray-300 text-gray-700 py-2 rounded-lg hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center justify-center">
-                    <FileText className="w-4 h-4 mr-1" /> Aperçu
-                  </button>
-                  <button className="flex-1 bg-primary text-white py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center justify-center">
-                    <FileSignature className="w-4 h-4 mr-1" /> Signer
-                  </button>
-                </div>
-              ) : cls.status === 'Signé' ? (
-                <button className="w-full bg-white border border-green-500 text-green-600 py-2 rounded-lg hover:bg-green-50 transition-colors shadow-sm text-sm flex items-center justify-center font-medium">
-                  <Download className="w-4 h-4 mr-2" />
-                  Télécharger le lot (PDF)
-                </button>
-              ) : (
-                <button className="w-full text-center text-sm font-medium text-yellow-600 bg-yellow-50 py-2 rounded-lg">
-                  Génération en cours...
-                </button>
+      <div className="glass-light rounded-xl overflow-hidden">
+        {loading ? (
+          <div className="p-10 text-center text-gray-500 flex justify-center"><Loader2 className="w-5 h-5 mr-2 animate-spin" /> {t('common.loading')}</div>
+        ) : (
+          <table className="min-w-full divide-y divide-gray-200">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.student')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.average')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.rank')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.mention')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.signature')}</th>
+                <th className="px-6 py-3" />
+              </tr>
+            </thead>
+            <tbody className="bg-white divide-y divide-gray-200">
+              {bulletins.map((b) => (
+                <tr key={b.id}>
+                  <td className="px-6 py-4 text-sm font-medium text-gray-900">
+                    {b.student_nom}
+                    <span className="block text-xs text-gray-400">{b.student_matricule}</span>
+                  </td>
+                  <td className="px-6 py-4 text-sm">{b.moyenne_generale ?? '—'}</td>
+                  <td className="px-6 py-4 text-sm">{b.rang ?? '—'}</td>
+                  <td className="px-6 py-4 text-sm">{b.mention || '—'}</td>
+                  <td className="px-6 py-4 text-sm">
+                    {b.signature_date ? formatDate(b.signature_date, dateLocale) : t('academics.notSigned')}
+                  </td>
+                  <td className="px-6 py-4 text-right space-x-2">
+                    {!b.signature_date && (
+                      <button type="button" onClick={() => handleSign(b.id)} className="inline-flex items-center text-sm text-primary hover:underline">
+                        <PenLine className="w-4 h-4 mr-1" /> {t('common.sign')}
+                      </button>
+                    )}
+                    <button type="button" onClick={() => handleDownload(b)} className="inline-flex items-center text-sm text-gray-600 hover:underline">
+                      <FileText className="w-4 h-4 mr-1" /> PDF
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {bulletins.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-6 py-10 text-center text-sm text-gray-400">
+                    {t('academics.noReportCards')}
+                  </td>
+                </tr>
               )}
-            </div>
-          </div>
-        ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

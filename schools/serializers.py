@@ -1,5 +1,5 @@
 """
-Gescole – Serializers Schools/Subscription/Parrainage
+EduCore – Serializers Schools/Subscription/Parrainage
 """
 from rest_framework import serializers
 from .models import School, Subscription, Referral
@@ -21,8 +21,8 @@ class SchoolSerializer(serializers.ModelSerializer):
     class Meta:
         model  = School
         fields = [
-            'id', 'name', 'subdomain', 'city', 'phone', 'email',
-            'logo', 'current_year', 'is_active',
+            'id', 'name', 'subdomain', 'city', 'country', 'phone', 'email',
+            'logo', 'current_year', 'education_system', 'form4_mode', 'is_active',
             'referral_code', 'referral_count', 'has_referral_bonus',
             'is_early_adopter', 'registration_order',
             'referral_progress', 'eligible_for_promo_annual',
@@ -114,6 +114,40 @@ class ApplyReferralSerializer(serializers.Serializer):
 
     def validate_referral_code(self, value):
         return value.upper().strip()
+
+
+class SchoolRegisterSerializer(serializers.Serializer):
+    """Inscription publique : crée l'école + compte admin (UserSchool.role=admin)."""
+
+    school_name = serializers.CharField(max_length=255)
+    contact_name = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # Any deliverable mailbox (Gmail, Yahoo, school domain, etc.) — no domain whitelist
+    email = serializers.EmailField(required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    country = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    plan = serializers.ChoiceField(choices=Subscription.PLAN_CHOICES, default='monthly_classic')
+    referral_code = serializers.CharField(max_length=12, required=False, allow_blank=True)
+    username = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    password = serializers.CharField(write_only=True, min_length=8)
+    password2 = serializers.CharField(write_only=True, min_length=8)
+
+    def validate(self, data):
+        if data['password'] != data['password2']:
+            raise serializers.ValidationError(
+                {"password2": "Les mots de passe ne correspondent pas."}
+            )
+        if not (data.get('email') or '').strip() and not (data.get('phone') or '').strip():
+            raise serializers.ValidationError(
+                "Indiquez un e-mail ou un numéro de téléphone."
+            )
+        return data
+
+    def validate_email(self, value):
+        return (value or '').strip().lower()
+
+    def validate_referral_code(self, value):
+        return (value or '').upper().strip()
 
 
 class ReferralSerializer(serializers.ModelSerializer):

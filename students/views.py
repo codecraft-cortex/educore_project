@@ -1,5 +1,5 @@
 """
-Gescole – Vues Students complètes
+EduCore – Vues Students complètes
 """
 import logging
 from django.http import HttpResponse
@@ -9,8 +9,11 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
 
-from core.permissions import IsSchoolAdmin, IsTeacherOrAbove, IsAccountant
-from .models import Niveau, Serie, Classe, Matiere, Student, PeriodeEvaluation, Note, Bulletin
+from core.permissions import IsSchoolAdmin, IsTeacherOrAbove, IsAccountant, AdminWriteTeacherReadMixin
+from .models import (
+    CatalogLevel, Niveau, Serie, Classe, Matiere, Student,
+    PeriodeEvaluation, Note, Bulletin,
+)
 from .serializers import (
     NiveauSerializer, SerieSerializer, ClasseSerializer, MatiereSerializer,
     StudentListSerializer, StudentDetailSerializer,
@@ -18,17 +21,27 @@ from .serializers import (
     BulletinSerializer, ImportCSVSerializer,
 )
 from .services import (
-    import_students_from_file, export_students_to_excel,
-    generate_bulletin_pdf, signer_bulletin,
+    import_students_from_file,
+    export_students_to_excel,
+    export_students_to_pdf,
+    export_students_to_word,
+    generate_excel_template,
+    generate_bulletin_pdf,
+    signer_bulletin,
+)
+from .catalog_service import list_offers, seed_catalog, serialize_catalog, sync_offers
+from .subject_catalog_service import (
+    list_subject_offers, seed_subject_catalog, serialize_subject_catalog,
+    suggested_subjects_for_classe, sync_classe_subjects, sync_subject_offers,
 )
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ─────────────────────────────────────────────
 # Niveaux
 # ─────────────────────────────────────────────
-class NiveauListCreateView(APIView):
+class NiveauListCreateView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
@@ -74,7 +87,7 @@ class NiveauDetailView(APIView):
 # ─────────────────────────────────────────────
 # Séries
 # ─────────────────────────────────────────────
-class SerieListCreateView(APIView):
+class SerieListCreateView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
@@ -91,17 +104,83 @@ class SerieListCreateView(APIView):
 
 
 # ─────────────────────────────────────────────
-# Classes
+# Catalogue / offres de classes
 # ─────────────────────────────────────────────
-class ClasseListCreateView(APIView):
+class ClassCatalogView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
-        qs = Classe.objects.for_school(request.school).select_related('niveau', 'serie', 'titulaire')
+        if not CatalogLevel.objects.exists():
+            seed_catalog()
+        return Response({
+            'education_system': request.school.education_system or '',
+            'form4_mode': request.school.form4_mode or '',
+            'current_year': request.school.current_year,
+            'levels': serialize_catalog(request.school),
+        })
+
+
+class SchoolClassOffersView(APIView):
+    """GET offres cochées · PUT synchronise la liste pour l'année."""
+
+    def get_permissions(self):
+        if self.request.method == 'PUT':
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsTeacherOrAbove()]
+
+    def get(self, request):
+        if not CatalogLevel.objects.exists():
+            seed_catalog()
+        year = request.query_params.get('year') or request.school.current_year
+        return Response({
+            'annee_scolaire': year,
+            'education_system': request.school.education_system or '',
+            'form4_mode': request.school.form4_mode or '',
+            'offers': list_offers(request.school, year),
+        })
+
+    def put(self, request):
+        if not CatalogLevel.objects.exists():
+            seed_catalog()
+        year = request.data.get('annee_scolaire') or request.school.current_year
+        items = request.data.get('offers')
+        if items is None:
+            return Response({"error": "Le champ 'offers' est requis."}, status=400)
+        if not isinstance(items, list):
+            return Response({"error": "'offers' doit être une liste."}, status=400)
+        try:
+            offers, warnings = sync_offers(request.school, items, annee_scolaire=year)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=400)
+        return Response({
+            'annee_scolaire': year,
+            'offers': offers,
+            'warnings': warnings,
+        })
+
+
+# ─────────────────────────────────────────────
+# Classes
+# ─────────────────────────────────────────────
+class ClasseListCreateView(AdminWriteTeacherReadMixin, APIView):
+    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+
+    def get(self, request):
+        qs = Classe.objects.for_school(request.school).select_related(
+            'niveau', 'serie', 'titulaire', 'catalog_level', 'catalog_variant',
+        )
         if request.query_params.get('niveau'):
             qs = qs.filter(niveau_id=request.query_params['niveau'])
         if request.query_params.get('active'):
             qs = qs.filter(is_active=request.query_params['active'].lower() == 'true')
+        if request.query_params.get('system'):
+            qs = qs.filter(catalog_level__system=request.query_params['system'])
+        if request.query_params.get('track'):
+            track = request.query_params['track']
+            if track == 'technical':
+                qs = qs.filter(catalog_level__track__in=['technical_cap', 'technical_second'])
+            elif track == 'general':
+                qs = qs.filter(catalog_level__track='general')
         return Response(ClasseSerializer(qs, many=True).data)
 
     def post(self, request):
@@ -111,7 +190,7 @@ class ClasseListCreateView(APIView):
         return Response(s.data, status=201)
 
 
-class ClasseDetailView(APIView):
+class ClasseDetailView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def _get(self, pk, school):
@@ -141,15 +220,195 @@ class ClasseDetailView(APIView):
 
 
 # ─────────────────────────────────────────────
-# Matières
+# Catalogue / offres de matières
 # ─────────────────────────────────────────────
-class MatiereListCreateView(APIView):
+class SubjectCatalogView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
-        qs = Matiere.objects.for_school(request.school).select_related('classe', 'enseignant')
+        from .models import CatalogSubject
+        if not CatalogSubject.objects.exists():
+            seed_subject_catalog()
+        return Response({
+            'education_system': request.school.education_system or '',
+            'subjects': serialize_subject_catalog(request.school),
+            'offers': list_subject_offers(request.school),
+        })
+
+
+class SchoolSubjectOffersView(APIView):
+    def get_permissions(self):
+        if self.request.method == 'PUT':
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsTeacherOrAbove()]
+
+    def get(self, request):
+        from .models import CatalogSubject
+        if not CatalogSubject.objects.exists():
+            seed_subject_catalog()
+        return Response({
+            'subjects': serialize_subject_catalog(request.school),
+            'offers': list_subject_offers(request.school),
+        })
+
+    def put(self, request):
+        from .models import CatalogSubject
+        if not CatalogSubject.objects.exists():
+            seed_subject_catalog()
+        ids = request.data.get('subject_ids')
+        if ids is None:
+            return Response({"error": "Le champ 'subject_ids' est requis."}, status=400)
+        if not isinstance(ids, list):
+            return Response({"error": "'subject_ids' doit être une liste."}, status=400)
+        offers = sync_subject_offers(request.school, ids)
+        return Response({'offers': offers})
+
+
+class ClasseSubjectsView(APIView):
+    """GET suggestions + matières · POST sync matières recommandées / choisies."""
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsTeacherOrAbove()]
+
+    def _classe(self, pk, school):
+        try:
+            return Classe.objects.for_school(school).select_related(
+                'catalog_level', 'catalog_variant',
+            ).get(pk=pk)
+        except Classe.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        from .models import CatalogSubject
+        if not CatalogSubject.objects.exists():
+            seed_subject_catalog()
+        classe = self._classe(pk, request.school)
+        if not classe:
+            return Response({"error": "Classe introuvable."}, status=404)
+        matieres = Matiere.objects.for_school(request.school).filter(
+            classe=classe,
+        ).select_related('enseignant', 'catalog_subject', 'classe').prefetch_related('enseignants')
+        if request.query_params.get('active', 'true').lower() == 'true':
+            matieres = matieres.filter(is_active=True)
+        return Response({
+            'classe_id': classe.id,
+            'classe_nom': classe.nom,
+            'suggestions': suggested_subjects_for_classe(request.school, classe),
+            'matieres': MatiereSerializer(matieres, many=True).data,
+        })
+
+    def post(self, request, pk):
+        from .models import CatalogSubject
+        if not CatalogSubject.objects.exists():
+            seed_subject_catalog()
+        classe = self._classe(pk, request.school)
+        if not classe:
+            return Response({"error": "Classe introuvable."}, status=404)
+        apply_suggested = bool(request.data.get('apply_suggested'))
+        subject_ids = request.data.get('subject_ids')
+        try:
+            created_ids = sync_classe_subjects(
+                request.school, classe,
+                subject_ids=subject_ids,
+                apply_suggested=apply_suggested or subject_ids is None,
+            )
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=400)
+        matieres = Matiere.objects.for_school(request.school).filter(
+            classe=classe, is_active=True,
+        ).select_related('enseignant', 'catalog_subject', 'classe').prefetch_related('enseignants')
+        return Response({
+            'created_ids': created_ids,
+            'matieres': MatiereSerializer(matieres, many=True).data,
+            'suggestions': suggested_subjects_for_classe(request.school, classe),
+        }, status=201)
+
+
+class BulkAssignTeacherView(APIView):
+    """
+    Affecte un ou plusieurs enseignants à une matière sur une/plusieurs classes.
+    Mode par défaut : ajout (plusieurs profs possibles, ex. Biology Form 5).
+    mode=replace : remplace la liste.
+    """
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from accounts.models import CustomUser
+        enseignant_id = request.data.get('enseignant_id')
+        enseignant_ids = request.data.get('enseignant_ids') or []
+        if enseignant_id is not None and enseignant_id not in enseignant_ids:
+            enseignant_ids = [enseignant_id, *enseignant_ids]
+        matiere_ids = request.data.get('matiere_ids') or []
+        catalog_subject_id = request.data.get('catalog_subject_id')
+        classe_ids = request.data.get('classe_ids') or []
+        mode = (request.data.get('mode') or 'add').lower()
+        action = (request.data.get('action') or 'assign').lower()  # assign | remove
+
+        if not enseignant_ids:
+            return Response({"error": "enseignant_id ou enseignant_ids requis."}, status=400)
+
+        teachers = list(CustomUser.objects.filter(pk__in=enseignant_ids))
+        if len(teachers) != len(set(int(x) for x in enseignant_ids)):
+            return Response({"error": "Un ou plusieurs enseignants introuvables."}, status=404)
+        for teacher in teachers:
+            if not teacher.memberships.filter(school=request.school, is_active=True).exists():
+                return Response({
+                    "error": f"Enseignant hors de cette école : {teacher.username}.",
+                }, status=400)
+
+        qs = Matiere.objects.for_school(request.school).filter(is_active=True)
+        if matiere_ids:
+            qs = qs.filter(pk__in=matiere_ids)
+        elif catalog_subject_id and classe_ids:
+            qs = qs.filter(catalog_subject_id=catalog_subject_id, classe_id__in=classe_ids)
+        else:
+            return Response({
+                "error": "Fournissez matiere_ids OU (catalog_subject_id + classe_ids).",
+            }, status=400)
+
+        updated = 0
+        for matiere in qs.prefetch_related('enseignants'):
+            if action == 'remove':
+                for teacher in teachers:
+                    matiere.remove_enseignant(teacher)
+            elif mode == 'replace':
+                matiere.set_enseignants(teachers)
+            else:
+                for teacher in teachers:
+                    matiere.add_enseignant(teacher)
+            updated += 1
+
+        return Response({
+            'updated': updated,
+            'mode': mode if action == 'assign' else 'remove',
+            'enseignants': [
+                {'id': t.id, 'nom': t.get_full_name() or t.username}
+                for t in teachers
+            ],
+        })
+
+
+# ─────────────────────────────────────────────
+# Matières
+# ─────────────────────────────────────────────
+class MatiereListCreateView(AdminWriteTeacherReadMixin, APIView):
+    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+
+    def get(self, request):
+        qs = Matiere.objects.for_school(request.school).select_related(
+            'classe', 'enseignant', 'catalog_subject',
+        ).prefetch_related('enseignants')
         if request.query_params.get('classe'):
             qs = qs.filter(classe_id=request.query_params['classe'])
+        if request.query_params.get('active'):
+            qs = qs.filter(is_active=request.query_params['active'].lower() == 'true')
+        if request.query_params.get('enseignant'):
+            eid = request.query_params['enseignant']
+            qs = qs.filter(Q(enseignant_id=eid) | Q(enseignants__id=eid)).distinct()
+        if request.query_params.get('catalog_subject'):
+            qs = qs.filter(catalog_subject_id=request.query_params['catalog_subject'])
         return Response(MatiereSerializer(qs, many=True).data)
 
     def post(self, request):
@@ -159,7 +418,7 @@ class MatiereListCreateView(APIView):
         return Response(s.data, status=201)
 
 
-class MatiereDetailView(APIView):
+class MatiereDetailView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def _get(self, pk, school):
@@ -174,7 +433,7 @@ class MatiereDetailView(APIView):
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Matière introuvable."}, status=404)
-        s = MatiereSerializer(obj, data=request.data, partial=True)
+        s = MatiereSerializer(obj, data=request.data, partial=True, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
@@ -192,7 +451,7 @@ class MatiereDetailView(APIView):
 # ─────────────────────────────────────────────
 # Élèves
 # ─────────────────────────────────────────────
-class StudentListCreateView(APIView):
+class StudentListCreateView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
@@ -227,7 +486,7 @@ class StudentListCreateView(APIView):
         return Response(StudentDetailSerializer(student, context={'request': request}).data, status=201)
 
 
-class StudentDetailView(APIView):
+class StudentDetailView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def _get(self, pk, school):
@@ -274,13 +533,13 @@ class StudentTransactionsView(APIView):
 
 
 # ─────────────────────────────────────────────
-# Import CSV / Export Excel
+# Import Excel / Export Excel · PDF · Word
 # ─────────────────────────────────────────────
 class ImportStudentsView(APIView):
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
 
     def post(self, request):
-        s = ImportCSVSerializer(data=request.data)
+        s = ImportCSVSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
 
         classe = None
@@ -301,43 +560,68 @@ class ImportStudentsView(APIView):
         return Response(result, status=code)
 
     def get(self, request):
-        """Retourne un template CSV à télécharger."""
-        import csv, io
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(['matricule', 'nom', 'prenom', 'sexe', 'date_naissance',
-                         'lieu_naissance', 'nationalite', 'classe',
-                         'nom_parent', 'phone_parent', 'email_parent'])
-        writer.writerow(['2026-001', 'DUPONT', 'Jean', 'M', '15/03/2008',
-                         'Yaoundé', 'Camerounaise', 'Tle A',
-                         'DUPONT Pierre', '699000001', 'parent@email.cm'])
-        response = HttpResponse(output.getvalue(), content_type='text/csv')
-        response['Content-Disposition'] = 'attachment; filename="template_import_eleves.csv"'
+        """Retourne un template Excel à télécharger."""
+        excel_bytes = generate_excel_template()
+        response = HttpResponse(
+            excel_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = 'attachment; filename="template_import_eleves.xlsx"'
         return response
 
 
 class ExportStudentsView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
+    EXPORT_FORMATS = {
+        'excel': (
+            export_students_to_excel,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'liste_eleves.xlsx',
+            False,
+        ),
+        'pdf': (
+            export_students_to_pdf,
+            'application/pdf',
+            'liste_eleves.pdf',
+            True,
+        ),
+        'word': (
+            export_students_to_word,
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'liste_eleves.docx',
+            True,
+        ),
+    }
+
     def get(self, request):
+        fmt = (request.query_params.get('format') or 'excel').lower()
+        if fmt in ('xlsx', 'xls'):
+            fmt = 'excel'
+        if fmt in ('docx', 'doc'):
+            fmt = 'word'
+        if fmt not in self.EXPORT_FORMATS:
+            return Response(
+                {"error": "format invalide. Utilisez excel, pdf ou word."},
+                status=400,
+            )
+
         qs = Student.objects.for_school(request.school).select_related('classe')
         if request.query_params.get('classe'):
             qs = qs.filter(classe_id=request.query_params['classe'])
         qs = qs.filter(is_active=True)
 
-        excel_bytes = export_students_to_excel(qs)
-        response = HttpResponse(
-            excel_bytes,
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        )
-        response['Content-Disposition'] = 'attachment; filename="liste_eleves.xlsx"'
+        exporter, content_type, filename, needs_school = self.EXPORT_FORMATS[fmt]
+        payload = exporter(qs, getattr(request.school, 'name', '')) if needs_school else exporter(qs)
+        response = HttpResponse(payload, content_type=content_type)
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
 
 
 # ─────────────────────────────────────────────
 # Périodes d'évaluation
 # ─────────────────────────────────────────────
-class PeriodeListCreateView(APIView):
+class PeriodeListCreateView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):

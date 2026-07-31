@@ -1,0 +1,33 @@
+"""
+EduCore – Mixins serializers multi-tenant
+"""
+
+
+class TenantScopedFieldsMixin:
+    """
+    Restreint les querysets des champs FK/M2M au tenant courant.
+
+    Usage:
+        class MySerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
+            tenant_scoped_fields = {
+                'classe': lambda school: Classe.objects.for_school(school),
+                'titulaire': lambda school: CustomUser.objects.filter(
+                    memberships__school=school, memberships__is_active=True,
+                ).distinct(),
+            }
+    """
+
+    tenant_scoped_fields = {}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get('request')
+        school = getattr(request, 'school', None) if request else None
+        if school is None:
+            return
+
+        for field_name, queryset_factory in self.tenant_scoped_fields.items():
+            field = self.fields.get(field_name)
+            if field is None or not hasattr(field, 'queryset'):
+                continue
+            field.queryset = queryset_factory(school)

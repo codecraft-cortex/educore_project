@@ -1,7 +1,11 @@
 """
-Gescole – Serializers Examens & Emploi du temps
+EduCore – Serializers Examens & Emploi du temps
 """
 from rest_framework import serializers
+
+from accounts.models import CustomUser
+from core.serializers import TenantScopedFieldsMixin
+from students.models import Classe, Matiere
 from .models import Salle, ExamSession, Epreuve, EmploiDuTemps
 
 
@@ -36,12 +40,21 @@ class ExamSessionSerializer(serializers.ModelSerializer):
         return data
 
 
-class EpreuveSerializer(serializers.ModelSerializer):
+class EpreuveSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     matiere_nom    = serializers.CharField(source='matiere.nom', read_only=True)
     classe_nom     = serializers.CharField(source='classe.nom', read_only=True)
     salle_nom      = serializers.CharField(source='salle.nom', read_only=True)
     surveillant_nom = serializers.SerializerMethodField()
     conflicts      = serializers.SerializerMethodField()
+    tenant_scoped_fields = {
+        'session': lambda school: ExamSession.objects.for_school(school),
+        'matiere': lambda school: Matiere.objects.for_school(school),
+        'classe': lambda school: Classe.objects.for_school(school),
+        'salle': lambda school: Salle.objects.for_school(school),
+        'surveillant': lambda school: CustomUser.objects.filter(
+            memberships__school=school, memberships__is_active=True,
+        ).distinct(),
+    }
 
     class Meta:
         model  = Epreuve
@@ -66,23 +79,55 @@ class EpreuveSerializer(serializers.ModelSerializer):
         if data.get('heure_fin') and data.get('heure_debut'):
             if data['heure_fin'] <= data['heure_debut']:
                 raise serializers.ValidationError("L'heure de fin doit être après l'heure de début.")
-        session = data.get('session')
-        date    = data.get('date')
+        session = data.get('session') or getattr(self.instance, 'session', None)
+        date    = data.get('date') or getattr(self.instance, 'date', None)
         if session and date:
             if date < session.date_debut or date > session.date_fin:
                 raise serializers.ValidationError(
                     f"La date doit être dans la session ({session.date_debut} → {session.date_fin})."
                 )
+
+        request = self.context.get('request')
+        school = getattr(request, 'school', None) if request else None
+        if self.instance is not None:
+            school = school or self.instance.school
+
+        if school is not None:
+            fields = (
+                'session', 'matiere', 'classe', 'salle', 'surveillant',
+                'date', 'heure_debut', 'heure_fin', 'duree_minutes', 'coefficient',
+            )
+            attrs = {}
+            for field in fields:
+                if field in data:
+                    attrs[field] = data[field]
+                elif self.instance is not None:
+                    attrs[field] = getattr(self.instance, field)
+            candidate = Epreuve(school=school, pk=getattr(self.instance, 'pk', None), **attrs)
+            conflicts = candidate.check_conflicts()
+            if conflicts:
+                raise serializers.ValidationError({
+                    'conflicts': conflicts,
+                    'non_field_errors': [c['message'] for c in conflicts],
+                })
         return data
 
 
-class EmploiDuTempsSerializer(serializers.ModelSerializer):
+class EmploiDuTempsSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     classe_nom     = serializers.CharField(source='classe.nom', read_only=True)
     matiere_nom    = serializers.CharField(source='matiere.nom', read_only=True)
     salle_nom      = serializers.CharField(source='salle.nom', read_only=True)
     enseignant_nom = serializers.SerializerMethodField()
     jour_display   = serializers.CharField(source='get_jour_display', read_only=True)
     conflicts      = serializers.SerializerMethodField()
+    tenant_scoped_fields = {
+        'classe': lambda school: Classe.objects.for_school(school),
+        'matiere': lambda school: Matiere.objects.for_school(school),
+        'enseignant': lambda school: CustomUser.objects.filter(
+            memberships__school=school, memberships__is_active=True,
+        ).distinct(),
+        'salle': lambda school: Salle.objects.for_school(school),
+    }
 
     class Meta:
         model  = EmploiDuTemps
@@ -108,4 +153,34 @@ class EmploiDuTempsSerializer(serializers.ModelSerializer):
         if data.get('heure_fin') and data.get('heure_debut'):
             if data['heure_fin'] <= data['heure_debut']:
                 raise serializers.ValidationError("L'heure de fin doit être après l'heure de début.")
+
+        request = self.context.get('request')
+        school = getattr(request, 'school', None) if request else None
+        if self.instance is not None:
+            school = school or self.instance.school
+
+        if school is not None:
+            fields = (
+                'classe', 'matiere', 'enseignant', 'salle',
+                'jour', 'heure_debut', 'heure_fin', 'annee_scolaire', 'is_active',
+            )
+            attrs = {}
+            for field in fields:
+                if field in data:
+                    attrs[field] = data[field]
+                elif self.instance is not None:
+                    attrs[field] = getattr(self.instance, field)
+                elif field == 'annee_scolaire':
+                    attrs[field] = getattr(school, 'current_year', '2025-2026')
+                elif field == 'is_active':
+                    attrs[field] = True
+            candidate = EmploiDuTemps(
+                school=school, pk=getattr(self.instance, 'pk', None), **attrs
+            )
+            conflicts = candidate.check_conflicts()
+            if conflicts:
+                raise serializers.ValidationError({
+                    'conflicts': conflicts,
+                    'non_field_errors': [c['message'] for c in conflicts],
+                })
         return data

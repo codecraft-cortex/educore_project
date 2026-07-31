@@ -1,42 +1,49 @@
 """
-Gescole – Services étape 5b
-Import CSV/Excel, Export Excel, Génération Bulletins PDF, Signature électronique
+EduCore – Services étape 5b
+Import Excel, Export Excel/PDF/Word, Génération Bulletins PDF, Signature électronique
 """
 import io
 import logging
 import hashlib
 from datetime import datetime
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 # ─────────────────────────────────────────────
-# Colonnes CSV
+# Colonnes import Excel
 # ─────────────────────────────────────────────
 COLONNES_REQUISES    = ['matricule', 'nom', 'prenom']
 COLONNES_OPTIONNELLES = [
     'sexe', 'date_naissance', 'lieu_naissance', 'nationalite',
     'classe', 'nom_parent', 'phone_parent', 'email_parent', 'profession_parent',
 ]
+EXPORT_HEADERS = [
+    'Matricule', 'Nom', 'Prénom', 'Sexe', 'Date naissance',
+    'Lieu naissance', 'Nationalité', 'Classe', 'Statut',
+    'Nom parent', 'Téléphone parent', 'Email parent',
+]
 
 
 # ─────────────────────────────────────────────
-# Import CSV / Excel
+# Import Excel
 # ─────────────────────────────────────────────
 def import_students_from_file(fichier, school, classe=None,
                                annee_scolaire='2025-2026', maj_existants=False):
     """
-    Importe des élèves depuis un fichier CSV ou Excel.
+    Importe des élèves depuis un fichier Excel (.xlsx / .xls).
     Retourne un dict de résultats détaillés.
     """
     import pandas as pd
     from students.models import Student, Classe
 
     ext = fichier.name.split('.')[-1].lower()
+    if ext not in ('xlsx', 'xls'):
+        return {
+            "success": False,
+            "error": "Format non supporté. Utilisez un fichier Excel (.xlsx ou .xls).",
+        }
     try:
-        if ext == 'csv':
-            df = pd.read_csv(fichier, encoding='utf-8', dtype=str)
-        else:
-            df = pd.read_excel(fichier, dtype=str)
+        df = pd.read_excel(fichier, dtype=str)
     except Exception as e:
         return {"success": False, "error": f"Impossible de lire le fichier : {e}"}
 
@@ -137,8 +144,25 @@ def _parse_date(value):
 
 
 # ─────────────────────────────────────────────
-# Export Excel
+# Export élèves (Excel / PDF / Word)
 # ─────────────────────────────────────────────
+def _student_export_row(student):
+    return [
+        student.matricule or '',
+        student.nom or '',
+        student.prenom or '',
+        student.get_sexe_display() if student.sexe else '',
+        str(student.date_naissance) if student.date_naissance else '',
+        student.lieu_naissance or '',
+        student.nationalite or '',
+        student.classe.nom if student.classe else '',
+        student.get_status_display() if student.status else '',
+        student.nom_parent or '',
+        student.phone_parent or '',
+        student.email_parent or '',
+    ]
+
+
 def export_students_to_excel(students_qs):
     """Exporte une liste d'élèves vers un fichier Excel formaté."""
     import openpyxl
@@ -148,34 +172,18 @@ def export_students_to_excel(students_qs):
     ws = wb.active
     ws.title = "Élèves"
 
-    headers = [
-        'Matricule', 'Nom', 'Prénom', 'Sexe', 'Date naissance',
-        'Lieu naissance', 'Nationalité', 'Classe', 'Statut',
-        'Nom parent', 'Téléphone parent', 'Email parent',
-    ]
-
     header_fill = PatternFill(start_color='1B4FD8', end_color='1B4FD8', fill_type='solid')
     header_font = Font(color='FFFFFF', bold=True)
 
-    for col, header in enumerate(headers, 1):
+    for col, header in enumerate(EXPORT_HEADERS, 1):
         cell = ws.cell(row=1, column=col, value=header)
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal='center')
 
     for row, student in enumerate(students_qs, 2):
-        ws.cell(row=row, column=1,  value=student.matricule)
-        ws.cell(row=row, column=2,  value=student.nom)
-        ws.cell(row=row, column=3,  value=student.prenom)
-        ws.cell(row=row, column=4,  value=student.get_sexe_display())
-        ws.cell(row=row, column=5,  value=str(student.date_naissance) if student.date_naissance else '')
-        ws.cell(row=row, column=6,  value=student.lieu_naissance)
-        ws.cell(row=row, column=7,  value=student.nationalite)
-        ws.cell(row=row, column=8,  value=student.classe.nom if student.classe else '')
-        ws.cell(row=row, column=9,  value=student.get_status_display())
-        ws.cell(row=row, column=10, value=student.nom_parent)
-        ws.cell(row=row, column=11, value=student.phone_parent)
-        ws.cell(row=row, column=12, value=student.email_parent)
+        for col, value in enumerate(_student_export_row(student), 1):
+            ws.cell(row=row, column=col, value=value)
 
     for col in ws.columns:
         max_len = max(len(str(cell.value or '')) for cell in col)
@@ -183,6 +191,106 @@ def export_students_to_excel(students_qs):
 
     buffer = io.BytesIO()
     wb.save(buffer)
+    return buffer.getvalue()
+
+
+def export_students_to_pdf(students_qs, school_name=''):
+    """Exporte la liste des élèves en PDF (tableau paysage)."""
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        leftMargin=12 * mm,
+        rightMargin=12 * mm,
+        topMargin=12 * mm,
+        bottomMargin=12 * mm,
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'ExportTitle',
+        parent=styles['Heading1'],
+        fontSize=14,
+        alignment=TA_CENTER,
+        spaceAfter=8,
+    )
+    subtitle_style = ParagraphStyle(
+        'ExportSub',
+        parent=styles['Normal'],
+        fontSize=9,
+        alignment=TA_CENTER,
+        textColor=colors.grey,
+        spaceAfter=12,
+    )
+
+    headers = EXPORT_HEADERS[:9]  # keep PDF readable
+    data = [headers]
+    for student in students_qs:
+        data.append(_student_export_row(student)[:9])
+
+    table = Table(data, repeatRows=1)
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1B4FD8')),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('FONTSIZE', (0, 0), (-1, -1), 8),
+        ('GRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#CBD5E1')),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#F8FAFC')]),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ('TOPPADDING', (0, 0), (-1, -1), 3),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+    ]))
+
+    story = [
+        Paragraph(school_name or 'EduCore', title_style),
+        Paragraph('Liste des élèves', subtitle_style),
+        table,
+    ]
+    doc.build(story)
+    return buffer.getvalue()
+
+
+def export_students_to_word(students_qs, school_name=''):
+    """Exporte la liste des élèves en document Word (.docx)."""
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Pt, RGBColor
+
+    document = Document()
+    title = document.add_heading(school_name or 'EduCore', level=1)
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    subtitle = document.add_paragraph('Liste des élèves')
+    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    table = document.add_table(rows=1, cols=len(EXPORT_HEADERS))
+    table.style = 'Table Grid'
+    header_cells = table.rows[0].cells
+    for i, header in enumerate(EXPORT_HEADERS):
+        header_cells[i].text = header
+        for paragraph in header_cells[i].paragraphs:
+            for run in paragraph.runs:
+                run.bold = True
+                run.font.size = Pt(9)
+                run.font.color.rgb = RGBColor(0x1B, 0x4F, 0xD8)
+
+    for student in students_qs:
+        row = table.add_row().cells
+        for i, value in enumerate(_student_export_row(student)):
+            row[i].text = str(value)
+            for paragraph in row[i].paragraphs:
+                for run in paragraph.runs:
+                    run.font.size = Pt(8)
+
+    buffer = io.BytesIO()
+    document.save(buffer)
     return buffer.getvalue()
 
 
@@ -373,17 +481,39 @@ def signer_bulletin(bulletin, directeur):
 
 
 # ─────────────────────────────────────────────
-# Template CSV (aide à l'import)
+# Template Excel (aide à l'import)
 # ─────────────────────────────────────────────
-def generate_csv_template():
-    """Génère un fichier CSV template avec les colonnes attendues."""
-    import csv
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(COLONNES_REQUISES + COLONNES_OPTIONNELLES)
-    writer.writerow([
+def generate_excel_template():
+    """Génère un fichier Excel template avec les colonnes attendues."""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Import"
+
+    headers = COLONNES_REQUISES + COLONNES_OPTIONNELLES
+    header_fill = PatternFill(start_color='1B4FD8', end_color='1B4FD8', fill_type='solid')
+    header_font = Font(color='FFFFFF', bold=True)
+
+    for col, header in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col, value=header)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal='center')
+
+    sample = [
         '2026-001', 'DUPONT', 'Jean',
         'M', '15/03/2008', 'Yaoundé', 'Camerounaise',
         'Tle A', 'DUPONT Pierre', '699000001', 'parent@email.cm', 'Commerçant',
-    ])
-    return output.getvalue().encode('utf-8')
+    ]
+    for col, value in enumerate(sample, 1):
+        ws.cell(row=2, column=col, value=value)
+
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or '')) for cell in col)
+        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 40)
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()

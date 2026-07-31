@@ -1,10 +1,11 @@
 """
-Gescole – Modèles Finances
+EduCore – Modèles Finances
 Traçabilité infalsifiable : chaîne de hash + signature RSA
 """
 import uuid
 from django.db import models
 from core.models import TenantModel
+from core.managers import TenantManager, TenantQuerySet
 
 
 class FeeType(TenantModel):
@@ -23,6 +24,32 @@ class FeeType(TenantModel):
 
     def __str__(self):
         return f"{self.name} — {self.amount} FCFA"
+
+
+class AppendOnlyTransactionQuerySet(TenantQuerySet):
+    """Refuse bulk update/delete — la chaîne financière est append-only."""
+
+    def update(self, **kwargs):
+        raise ValueError(
+            "Les transactions sont append-only et ne peuvent pas être mises à jour "
+            "via QuerySet.update(). Utilisez TransactionService.cancel() pour annuler, "
+            "ou Transaction.unrestricted pour les réparations contrôlées."
+        )
+
+    def delete(self):
+        raise ValueError(
+            "Les transactions sont append-only et ne peuvent pas être supprimées."
+        )
+
+
+class AppendOnlyTransactionManager(TenantManager):
+    def get_queryset(self):
+        return AppendOnlyTransactionQuerySet(self.model, using=self._db)
+
+
+class UnrestrictedTransactionManager(TenantManager):
+    """Bypass append-only — tests d'intégrité / réparation admin uniquement."""
+    pass
 
 
 class Transaction(TenantModel):
@@ -84,6 +111,9 @@ class Transaction(TenantModel):
         verbose_name="Annulée par"
     )
 
+    objects = AppendOnlyTransactionManager()
+    unrestricted = UnrestrictedTransactionManager()
+
     class Meta:
         verbose_name = "Transaction"
         verbose_name_plural = "Transactions"
@@ -99,12 +129,18 @@ class Transaction(TenantModel):
     def __str__(self):
         return f"Reçu #{self.receipt_number} — {self.student} — {self.amount} FCFA"
 
+    def delete(self, *args, **kwargs):
+        raise ValueError(
+            "Les transactions sont append-only et ne peuvent pas être supprimées. "
+            "Utilisez TransactionService.cancel()."
+        )
+
     def save(self, *args, **kwargs):
         """Empêche toute modification d'une transaction confirmée."""
         if self.pk:
-            original = Transaction.objects.get(pk=self.pk)
+            original = Transaction.unrestricted.get(pk=self.pk)
             if original.status == 'confirmed':
-                allowed = {'status', 'cancelled_by_tx'}
+                allowed = {'status', 'cancelled_by_tx', 'updated_at'}
                 changed = {
                     f.name for f in self._meta.fields
                     if getattr(self, f.name) != getattr(original, f.name)

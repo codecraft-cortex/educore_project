@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { 
   Building2, 
   Users, 
@@ -19,55 +20,59 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { fetchClassesList } from '../../services/classesService';
-
-const initialMockClasses = [
-  { id: 1, name: 'Seconde A', level: 'Seconde', levelColor: 'bg-emerald-100 text-emerald-700', effectif: 38, capacity: 40, teacher: 'M. Jean Dupont', teacherAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80', room: 'Salle 101', rate: 95, status: 'Active' },
-  { id: 2, name: 'Seconde B', level: 'Seconde', levelColor: 'bg-emerald-100 text-emerald-700', effectif: 36, capacity: 40, teacher: 'Mme Claire Émile', teacherAvatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&auto=format&fit=crop&q=80', room: 'Salle 102', rate: 90, status: 'Active' },
-  { id: 3, name: 'Première A', level: 'Première', levelColor: 'bg-blue-100 text-blue-700', effectif: 35, capacity: 40, teacher: 'M. Thomas Ngue', teacherAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&auto=format&fit=crop&q=80', room: 'Salle 201', rate: 88, status: 'Active' },
-  { id: 4, name: 'Première B', level: 'Première', levelColor: 'bg-blue-100 text-blue-700', effectif: 32, capacity: 40, teacher: 'Mme Léa Mbianda', teacherAvatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=100&auto=format&fit=crop&q=80', room: 'Salle 202', rate: 80, status: 'Active' },
-  { id: 5, name: 'Terminale A', level: 'Terminale', levelColor: 'bg-purple-100 text-purple-700', effectif: 37, capacity: 40, teacher: 'M. Alain Tchana', teacherAvatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100&auto=format&fit=crop&q=80', room: 'Salle 301', rate: 93, status: 'Active' },
-  { id: 6, name: 'Terminale B', level: 'Terminale', levelColor: 'bg-purple-100 text-purple-700', effectif: 34, capacity: 40, teacher: 'Mme Sophie Bela', teacherAvatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=100&auto=format&fit=crop&q=80', room: 'Salle 302', rate: 85, status: 'Active' },
-];
+import { dateLocaleFromI18n } from '../../utils/format';
 
 const ClassesList = () => {
+  const { t, i18n } = useTranslation();
+  const dateLocale = dateLocaleFromI18n(i18n.language);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedYear, setSelectedYear] = useState('2024 - 2025');
-  const [classesData, setClassesData] = useState(initialMockClasses);
-  const [loading, setLoading] = useState(false);
-  const [isBackendConnected, setIsBackendConnected] = useState(false);
+  const [classesData, setClassesData] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const loadClasses = async () => {
       setLoading(true);
+      setError('');
       try {
-        const data = await fetchClassesList();
-        if (data && Array.isArray(data) && data.length > 0) {
-          const formatted = data.map((cls) => ({
-            id: cls.id,
-            name: cls.nom || cls.name || 'Classe',
-            level: cls.niveau_nom || cls.niveau?.nom || 'Général',
-            levelColor: 'bg-indigo-100 text-indigo-700',
-            effectif: cls.nb_eleves || cls.effectif || 0,
-            capacity: cls.capacite || 40,
-            teacher: cls.titulaire_nom || (cls.titulaire ? `${cls.titulaire.first_name} ${cls.titulaire.last_name}` : 'Non assigné'),
-            teacherAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',
-            room: cls.salle || 'Salle principale',
-            rate: cls.capacite ? Math.round(((cls.nb_eleves || 0) / cls.capacite) * 100) : 85,
-            status: cls.is_active ? 'Active' : 'Inactive'
-          }));
-          setClassesData(formatted);
-          setIsBackendConnected(true);
-        }
+        const data = await fetchClassesList({ active: true });
+        const list = Array.isArray(data) ? data : data.results || [];
+        const formatted = list.map((cls) => ({
+          id: cls.id,
+          name: cls.nom || cls.name || t('common.class'),
+          level: cls.niveau_nom || cls.niveau?.nom || t('common.general'),
+          levelColor: 'bg-indigo-100 text-indigo-700',
+          effectif: cls.effectif_actuel ?? cls.nb_eleves ?? cls.effectif ?? 0,
+          capacity: cls.effectif_max ?? cls.capacite ?? 0,
+          teacher: cls.titulaire_nom || t('common.notAssigned'),
+          teacherAvatar: null,
+          room: cls.group_code || cls.salle || cls.section || cls.variant_code || '—',
+          rate: cls.effectif_max
+            ? Math.round(((cls.effectif_actuel || 0) / cls.effectif_max) * 100)
+            : 0,
+          isActive: cls.is_active !== false,
+          system: cls.system || '',
+          track: cls.track || '',
+        }));
+        setClassesData(formatted);
       } catch (err) {
-        console.log('Backend standard API fallback to mock data');
-        setIsBackendConnected(false);
+        const code = err?.response?.data?.code;
+        const msg = err?.response?.data?.error;
+        if (code === 'NO_SUBSCRIPTION' || code === 'SUBSCRIPTION_EXPIRED') {
+          setError(msg || t('errors.subscriptionInactive'));
+        } else {
+          setError(msg || t('errors.loadClasses'));
+        }
+        setClassesData([]);
       } finally {
         setLoading(false);
       }
     };
 
     loadClasses();
-  }, []);
+  }, [t]);
 
   const filteredClasses = classesData.filter(cls =>
     cls.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -78,7 +83,8 @@ const ClassesList = () => {
 
   const totalStudents = classesData.reduce((acc, c) => acc + (c.effectif || 0), 0);
   const totalCapacity = classesData.reduce((acc, c) => acc + (c.capacity || 0), 0);
-  const avgOccupation = totalCapacity > 0 ? Math.round((totalStudents / totalCapacity) * 100) : 80;
+  const avgOccupation = totalCapacity > 0 ? Math.round((totalStudents / totalCapacity) * 100) : 0;
+  const activeCount = classesData.filter((c) => c.isActive).length;
 
   const getProgressBarColor = (rate) => {
     if (rate >= 90) return 'bg-emerald-500';
@@ -89,25 +95,28 @@ const ClassesList = () => {
 
   return (
     <div className="space-y-6 pb-8">
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
       {/* ── Breadcrumb & Top Bar Header ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
             <span>Dashboard</span>
             <span>&gt;</span>
-            <span>Classes</span>
+            <span>{t('academics.classesTitle')}</span>
             <span>&gt;</span>
-            <span className="text-gray-900 font-medium">Vue d'ensemble</span>
+            <span className="text-gray-900 font-medium">{t('academics.classesOverview')}</span>
           </div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2.5">
             <span className="p-2 bg-indigo-50 text-indigo-600 rounded-xl inline-flex">
               <Building2 className="w-5 h-5" />
             </span>
-            Classes
-            {isBackendConnected && (
+            {t('academics.classesTitle')}
+            {!loading && !error && (
               <span className="ml-2 px-2 py-0.5 text-xs bg-green-100 text-green-700 font-medium rounded-full flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-                Backend Sync Django
+                API
               </span>
             )}
           </h1>
@@ -133,11 +142,13 @@ const ClassesList = () => {
             <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white rounded-full text-[10px] font-bold flex items-center justify-center">5</span>
           </button>
 
-          {/* Action button */}
-          <button className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-medium text-sm flex items-center gap-2 shadow-sm shadow-emerald-600/20 transition-all">
+          <Link
+            to="/settings?tab=classes"
+            className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-medium text-sm flex items-center gap-2 shadow-md shadow-emerald-600/30 transition-all"
+          >
             <Plus className="w-4 h-4" />
-            Nouvelle classe
-          </button>
+            {t('academics.newClass')}
+          </Link>
         </div>
       </div>
 
@@ -149,9 +160,9 @@ const ClassesList = () => {
             <Building2 className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-xs text-gray-500 font-medium">Total classes</p>
+            <p className="text-xs text-gray-500 font-medium">{t('academics.totalClasses')}</p>
             <h3 className="text-xl font-bold text-gray-900 mt-0.5">{classesData.length}</h3>
-            <p className="text-[11px] text-gray-400">Toutes les classes</p>
+            <p className="text-[11px] text-gray-400">{t('academics.allClassesSub')}</p>
           </div>
         </div>
 
@@ -161,9 +172,9 @@ const ClassesList = () => {
             <Users className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-xs text-gray-500 font-medium">Élèves inscrits</p>
-            <h3 className="text-xl font-bold text-gray-900 mt-0.5">{totalStudents.toLocaleString('fr-FR')}</h3>
-            <p className="text-[11px] text-gray-400">Dans toutes les classes</p>
+            <p className="text-xs text-gray-500 font-medium">{t('academics.enrolledStudents')}</p>
+            <h3 className="text-xl font-bold text-gray-900 mt-0.5">{totalStudents.toLocaleString(dateLocale)}</h3>
+            <p className="text-[11px] text-gray-400">{t('academics.inAllClasses')}</p>
           </div>
         </div>
 
@@ -173,9 +184,9 @@ const ClassesList = () => {
             <CheckCircle className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-xs text-gray-500 font-medium">Classes actives</p>
-            <h3 className="text-xl font-bold text-gray-900 mt-0.5">{classesData.filter(c => c.status === 'Active').length}</h3>
-            <p className="text-[11px] text-gray-400">Classes en activité</p>
+            <p className="text-xs text-gray-500 font-medium">{t('academics.activeClasses')}</p>
+            <h3 className="text-xl font-bold text-gray-900 mt-0.5">{activeCount}</h3>
+            <p className="text-[11px] text-gray-400">{t('academics.classesInActivity')}</p>
           </div>
         </div>
 
@@ -185,9 +196,9 @@ const ClassesList = () => {
             <Users className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-xs text-gray-500 font-medium">Capacité totale</p>
-            <h3 className="text-xl font-bold text-gray-900 mt-0.5">{totalCapacity.toLocaleString('fr-FR')}</h3>
-            <p className="text-[11px] text-gray-400">Places disponibles</p>
+            <p className="text-xs text-gray-500 font-medium">{t('academics.totalCapacity')}</p>
+            <h3 className="text-xl font-bold text-gray-900 mt-0.5">{totalCapacity.toLocaleString(dateLocale)}</h3>
+            <p className="text-[11px] text-gray-400">{t('academics.availableSeats')}</p>
           </div>
         </div>
 
@@ -197,9 +208,9 @@ const ClassesList = () => {
             <PieChartIcon className="w-6 h-6" />
           </div>
           <div>
-            <p className="text-xs text-gray-500 font-medium">Taux d'occupation</p>
+            <p className="text-xs text-gray-500 font-medium">{t('common.occupancyRate')}</p>
             <h3 className="text-xl font-bold text-gray-900 mt-0.5">{avgOccupation}%</h3>
-            <p className="text-[11px] text-gray-400">Moyenne globale</p>
+            <p className="text-[11px] text-gray-400">{t('academics.globalAverage')}</p>
           </div>
         </div>
       </div>
@@ -209,7 +220,7 @@ const ClassesList = () => {
         {/* Table Header Controls */}
         <div className="p-5 flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-gray-100">
           <h2 className="text-base font-bold text-gray-900 self-start sm:self-center">
-            Liste des classes
+            {t('academics.classList')}
           </h2>
 
           <div className="flex items-center gap-3 w-full sm:w-auto">
@@ -218,7 +229,7 @@ const ClassesList = () => {
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
-                placeholder="Rechercher une classe..."
+                placeholder={t('academics.searchClass')}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-9 pr-4 py-2 bg-gray-50/50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:bg-white focus:border-indigo-500 transition-all placeholder:text-gray-400"
@@ -228,7 +239,7 @@ const ClassesList = () => {
             {/* Filtrer Button */}
             <button className="bg-white border border-gray-200 text-gray-700 px-3.5 py-2 rounded-xl text-sm font-medium hover:bg-gray-50 transition-colors flex items-center gap-2 shadow-sm">
               <Filter className="w-4 h-4 text-gray-400" />
-              Filtrer
+              {t('common.filter')}
             </button>
 
             {/* Export Button */}
@@ -243,21 +254,21 @@ const ClassesList = () => {
           {loading ? (
             <div className="p-8 text-center text-gray-500 flex items-center justify-center gap-2">
               <RefreshCw className="w-5 h-5 animate-spin text-indigo-600" />
-              Chargement des classes...
+              {t('academics.loadingClasses')}
             </div>
           ) : (
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-gray-100 bg-gray-50/30 text-xs font-semibold text-gray-500">
-                  <th className="py-3.5 px-6">Classe</th>
-                  <th className="py-3.5 px-6">Niveau</th>
-                  <th className="py-3.5 px-6">Effectif</th>
-                  <th className="py-3.5 px-6">Capacité</th>
-                  <th className="py-3.5 px-6">Professeur principal</th>
-                  <th className="py-3.5 px-6">Salles</th>
-                  <th className="py-3.5 px-6">Taux d'occupation</th>
-                  <th className="py-3.5 px-6">Statut</th>
-                  <th className="py-3.5 px-6 text-center">Actions</th>
+                  <th className="py-3.5 px-6">{t('common.class')}</th>
+                  <th className="py-3.5 px-6">{t('common.level')}</th>
+                  <th className="py-3.5 px-6">{t('common.headcount')}</th>
+                  <th className="py-3.5 px-6">{t('common.capacity')}</th>
+                  <th className="py-3.5 px-6">{t('common.teacher')}</th>
+                  <th className="py-3.5 px-6">{t('common.rooms')}</th>
+                  <th className="py-3.5 px-6">{t('common.occupancyRate')}</th>
+                  <th className="py-3.5 px-6">{t('common.status')}</th>
+                  <th className="py-3.5 px-6 text-center">{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 text-sm">
@@ -274,7 +285,7 @@ const ClassesList = () => {
                     </td>
 
                     <td className="py-4 px-6 text-gray-600">
-                      {cls.effectif} élèves
+                      {t('academics.studentsPerClass', { count: cls.effectif })}
                     </td>
 
                     <td className="py-4 px-6 text-gray-600">
@@ -310,7 +321,7 @@ const ClassesList = () => {
 
                     <td className="py-4 px-6">
                       <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-100 text-emerald-700">
-                        {cls.status}
+                        {cls.isActive ? t('academics.statusActive') : t('academics.statusInactiveLabel')}
                       </span>
                     </td>
 
@@ -337,7 +348,11 @@ const ClassesList = () => {
         {/* Table Footer / Pagination */}
         <div className="p-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-500">
           <div>
-            Affichage de <span className="font-semibold text-gray-800">1</span> à <span className="font-semibold text-gray-800">{filteredClasses.length}</span> sur <span className="font-semibold text-gray-800">{classesData.length}</span> classes
+            {t('common.displayingRange', {
+              from: filteredClasses.length > 0 ? 1 : 0,
+              to: filteredClasses.length,
+              total: classesData.length,
+            })}
           </div>
 
           <div className="flex items-center gap-1.5">

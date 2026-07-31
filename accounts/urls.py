@@ -1,28 +1,29 @@
 """
-Gescole – URLs Auth
+EduCore – URLs Auth
 """
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView
+
 from .views import (
+    ChangePasswordView,
     LoginView,
     LogoutView,
     MeView,
-    ChangePasswordView,
-    UserListCreateView,
+    SchoolRefreshView,
+    SelectSchoolView,
     UserDetailView,
+    UserListCreateView,
 )
 
 urlpatterns = [
-    # Auth JWT
-    path('login/',           LoginView.as_view(),         name='auth-login'),
-    path('logout/',          LogoutView.as_view(),         name='auth-logout'),
-    path('refresh/',         TokenRefreshView.as_view(),   name='auth-refresh'),
+    path('login/', LoginView.as_view(), name='auth-login'),
+    path('logout/', LogoutView.as_view(), name='auth-logout'),
+    path('refresh/', SchoolRefreshView.as_view(), name='auth-refresh'),
+    path('select-school/', SelectSchoolView.as_view(), name='auth-select-school'),
+    path('switch-school/', SelectSchoolView.as_view(), name='auth-switch-school'),
 
-    # Profil
-    path('me/',              MeView.as_view(),             name='auth-me'),
-    path('me/password/',     ChangePasswordView.as_view(), name='auth-change-password'),
+    path('me/', MeView.as_view(), name='auth-me'),
+    path('me/password/', ChangePasswordView.as_view(), name='auth-change-password'),
 
-    # Gestion utilisateurs (admin école)
-    path('users/',           UserListCreateView.as_view(), name='user-list-create'),
-    path('users/<int:pk>/',  UserDetailView.as_view(),     name='user-detail'),
+    path('users/', UserListCreateView.as_view(), name='user-list-create'),
+    path('users/<int:pk>/', UserDetailView.as_view(), name='user-detail'),
 ]

@@ -1,5 +1,5 @@
 """
-Gescole – Modèles RH (Ressources Humaines)
+EduCore – Modèles RH (Ressources Humaines)
 Personnel, Contrats, Absences, Fiches de paie
 """
 from django.db import models

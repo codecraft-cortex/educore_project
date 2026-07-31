@@ -2,6 +2,9 @@ from django.urls import path
 from .views import (
     NiveauListCreateView, NiveauDetailView,
     SerieListCreateView,
+    ClassCatalogView, SchoolClassOffersView,
+    SubjectCatalogView, SchoolSubjectOffersView,
+    ClasseSubjectsView, BulkAssignTeacherView,
     ClasseListCreateView, ClasseDetailView,
     MatiereListCreateView, MatiereDetailView,
     StudentListCreateView, StudentDetailView, StudentTransactionsView,
@@ -20,9 +23,19 @@ urlpatterns = [
     # Séries
     path('series/',           SerieListCreateView.as_view(),   name='serie-list'),
 
+    # Catalogue / offres classes
+    path('catalog/',          ClassCatalogView.as_view(),      name='class-catalog'),
+    path('class-offers/',     SchoolClassOffersView.as_view(), name='class-offers'),
+
+    # Catalogue / offres matières
+    path('subject-catalog/',  SubjectCatalogView.as_view(),       name='subject-catalog'),
+    path('subject-offers/',   SchoolSubjectOffersView.as_view(),  name='subject-offers'),
+    path('matieres/assign-teacher/', BulkAssignTeacherView.as_view(), name='matiere-assign-teacher'),
+
     # Classes
     path('classes/',          ClasseListCreateView.as_view(),  name='classe-list'),
     path('classes/<int:pk>/', ClasseDetailView.as_view(),      name='classe-detail'),
+    path('classes/<int:pk>/subjects/', ClasseSubjectsView.as_view(), name='classe-subjects'),
 
     # Matières
     path('matieres/',          MatiereListCreateView.as_view(), name='matiere-list'),

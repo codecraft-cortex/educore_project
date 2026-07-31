@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -9,7 +10,6 @@ import {
   CreditCard,
   Settings,
   LogOut,
-  Menu,
   Bell,
   Search,
   Calendar as CalendarIcon,
@@ -17,23 +17,20 @@ import {
   Package,
   Building2,
   ShieldCheck,
-  BookOpen,
-  MessageSquare as MessageSquareIcon,
-  X,
   ChevronRight,
 } from 'lucide-react';
 import logo from '../assets/logo.png';
+import LanguageSelector from '../components/LanguageSelector';
+import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import './MainLayout.css';
 
-// ── Morphing menu icon ──────────────────────────────────────────────────────
-const MorphMenu = ({ isOpen, onClick }) => (
+const MorphMenu = ({ isOpen, onClick, openLabel, closeLabel }) => (
   <button
     onClick={onClick}
     className="ml-menu-btn"
-    aria-label={isOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+    aria-label={isOpen ? closeLabel : openLabel}
   >
     <svg width="18" height="18" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      {/* Line 1 */}
       <motion.line
         x1="2" y1="3.5" x2="12" y2="3.5"
         stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"
@@ -43,14 +40,12 @@ const MorphMenu = ({ isOpen, onClick }) => (
         }
         transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
       />
-      {/* Line 2 */}
       <motion.line
         x1="2" y1="7" x2="12" y2="7"
         stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"
         animate={{ opacity: isOpen ? 0 : 1, scaleX: isOpen ? 0 : 1 }}
         transition={{ duration: 0.2 }}
       />
-      {/* Line 3 */}
       <motion.line
         x1="2" y1="10.5" x2="12" y2="10.5"
         stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"
@@ -64,7 +59,6 @@ const MorphMenu = ({ isOpen, onClick }) => (
   </button>
 );
 
-// ── NavItem ─────────────────────────────────────────────────────────────────
 const NavItem = ({ item, isActive, onClick }) => {
   const Icon = item.icon;
   return (
@@ -87,33 +81,64 @@ const NavItem = ({ item, isActive, onClick }) => {
   );
 };
 
-// ── Main Layout ──────────────────────────────────────────────────────────────
 const MainLayout = () => {
-  const { user, logout } = useAuth();
+  const { t } = useTranslation();
+  const { languageCode, setLanguage } = useLanguagePreference();
+  const { user, logout, affiliations, activeSchool, activeRole, effectiveRole, switchSchool } = useAuth();
+  const isPlatformAdmin =
+    Boolean(user?.is_platform_admin) ||
+    Boolean(user?.is_superuser) ||
+    user?.role === 'super_admin';
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const location = useLocation();
 
   const navItems = [
-    { name: 'Dashboard',  path: '/dashboard',  icon: LayoutDashboard },
-    { name: 'Élèves',     path: '/students',   icon: Users },
-    { name: 'Classes',    path: '/classes',    icon: Building2 },
-    { name: 'Pédagogie',  path: '/academics',  icon: GraduationCap },
-    { name: 'Examens',    path: '/exams',      icon: CalendarIcon },
-    { name: 'Finances',   path: '/finances',   icon: CreditCard },
-    { name: 'RH',         path: '/hr',         icon: Briefcase },
-    { name: 'Stocks',     path: '/stock',      icon: Package },
-    { name: 'Messages',   path: '/messages',   icon: MessageSquareIcon },
+    { name: t('nav.dashboard'), path: '/dashboard', icon: LayoutDashboard, roles: null },
+    { name: t('nav.students'), path: '/students', icon: Users, roles: ['admin', 'accountant', 'teacher', 'super_admin'] },
+    { name: t('nav.classes'), path: '/classes', icon: Building2, roles: ['admin', 'teacher', 'super_admin'] },
+    { name: t('nav.academics'), path: '/academics', icon: GraduationCap, roles: ['admin', 'teacher', 'super_admin'] },
+    { name: t('nav.exams'), path: '/exams', icon: CalendarIcon, roles: ['admin', 'teacher', 'super_admin'] },
+    { name: t('nav.finances'), path: '/finances', icon: CreditCard, roles: ['admin', 'accountant', 'super_admin'] },
+    { name: t('nav.hr'), path: '/hr', icon: Briefcase, roles: ['admin', 'super_admin'] },
+    { name: t('nav.stock'), path: '/stock', icon: Package, roles: ['admin', 'accountant', 'super_admin'] },
   ];
 
   const settingsItems = [
-    { name: 'Paramètres généraux', path: '/settings',          icon: Settings },
-    { name: 'Utilisateurs & Rôles', path: '/settings/users',   icon: Users },
-    { name: 'Paramètres école',     path: '/settings/school',  icon: Building2 },
-    { name: 'Paramètres avancés',   path: '/settings/advanced',icon: ShieldCheck },
+    { name: t('nav.settingsGeneral'), path: '/settings', icon: Settings, roles: ['admin', 'super_admin'] },
+    { name: t('nav.settingsAdvanced'), path: '/settings/advanced', icon: ShieldCheck, roles: ['admin', 'super_admin'] },
   ];
 
-  // Scroll detection for header glass effect
+  if (isPlatformAdmin) {
+    settingsItems.push({
+      name: t('nav.saDashboard', { defaultValue: 'Console superadmin' }),
+      path: '/superadmin',
+      icon: ShieldCheck,
+    });
+  }
+
+  const canSee = (item) =>
+    !item.roles ||
+    (effectiveRole && item.roles.includes(effectiveRole)) ||
+    (isPlatformAdmin && item.roles?.includes('super_admin'));
+  const visibleNav = navItems.filter(canSee);
+  const visibleSettings = settingsItems.filter(canSee);
+
+  const handleSwitchSchool = async (e) => {
+    const schoolId = Number(e.target.value);
+    if (!schoolId || schoolId === activeSchool?.id) return;
+    setSwitching(true);
+    try {
+      await switchSchool(schoolId);
+      window.location.reload();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setSwitching(false);
+    }
+  };
+
   useEffect(() => {
     const main = document.getElementById('ml-main-content');
     if (!main) return;
@@ -122,21 +147,32 @@ const MainLayout = () => {
     return () => main.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Close sidebar on route change
   useEffect(() => {
     setIsSidebarOpen(false);
   }, [location.pathname]);
 
-  const firstName = user?.first_name || user?.name?.split(' ')[0] || 'Admin';
-  const initials  = (user?.name || 'U').split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
+  const ROLE_LABELS = {
+    admin: t('roles.admin'),
+    accountant: t('roles.accountant'),
+    teacher: t('roles.teacher'),
+    readonly: t('roles.readonly'),
+    super_admin: t('nav.saBadge'),
+  };
+  const roleLabel = ROLE_LABELS[effectiveRole] || ROLE_LABELS[activeRole] || effectiveRole || '—';
+
+  const firstName = user?.first_name || user?.name?.split(' ')[0] || user?.username || t('nav.userFallback');
+  const initials = (user?.first_name || user?.last_name || user?.username || 'U')
+    .split(' ')
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
 
   return (
     <div className="ml-root">
-      {/* ── Background orbs ── */}
       <div className="ml-bg-orb ml-bg-orb-1" aria-hidden="true" />
       <div className="ml-bg-orb ml-bg-orb-2" aria-hidden="true" />
 
-      {/* ── Mobile Overlay ── */}
       <AnimatePresence>
         {isSidebarOpen && (
           <motion.div
@@ -152,23 +188,20 @@ const MainLayout = () => {
         )}
       </AnimatePresence>
 
-      {/* ── Sidebar ── */}
       <motion.aside
         className="ml-sidebar glass-sidebar"
         initial={false}
         animate={{ x: isSidebarOpen || window.innerWidth >= 1024 ? 0 : -280 }}
         transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
       >
-        {/* Logo */}
         <div className="ml-sidebar-logo">
           <img src={logo} alt="EduCore" className="ml-logo-img" />
           <span className="ml-logo-badge">PRO</span>
         </div>
 
-        {/* Nav */}
-        <nav className="ml-nav" aria-label="Navigation principale">
+        <nav className="ml-nav" aria-label={t('nav.main')}>
           <div className="ml-nav-section">
-            {navItems.map((item) => (
+            {visibleNav.map((item) => (
               <NavItem
                 key={item.path}
                 item={item}
@@ -178,59 +211,95 @@ const MainLayout = () => {
             ))}
           </div>
 
-          <div className="ml-nav-divider" />
-
-          <div className="ml-nav-section">
-            <p className="label-caps ml-section-label">Paramètres</p>
-            {settingsItems.map((item) => (
-              <NavItem
-                key={item.path}
-                item={item}
-                isActive={location.pathname === item.path}
-                onClick={() => setIsSidebarOpen(false)}
-              />
-            ))}
-          </div>
+          {visibleSettings.length > 0 && (
+            <>
+              <div className="ml-nav-divider" />
+              <div className="ml-nav-section">
+                <p className="label-caps ml-section-label">{t('nav.settingsSection')}</p>
+                {visibleSettings.map((item) => (
+                  <NavItem
+                    key={item.path}
+                    item={item}
+                    isActive={location.pathname === item.path}
+                    onClick={() => setIsSidebarOpen(false)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
         </nav>
 
-        {/* User footer */}
         <div className="ml-sidebar-footer">
           <div className="ml-user-card">
             <div className="ml-user-avatar">
               {initials}
-              <span className="ml-user-status" aria-label="En ligne" />
+              <span className="ml-user-status" aria-label={t('common.online')} />
             </div>
             <div className="ml-user-info">
               <p className="ml-user-name">{firstName}</p>
-              <p className="ml-user-role">{user?.role || 'Administrateur'}</p>
+              <p className="ml-user-role">{roleLabel}</p>
             </div>
           </div>
-          <button onClick={logout} className="ml-logout-btn" aria-label="Se déconnecter">
+          <button onClick={logout} className="ml-logout-btn" aria-label={t('common.logout')}>
             <LogOut size={16} aria-hidden="true" />
-            <span>Déconnexion</span>
+            <span>{t('common.logout')}</span>
           </button>
         </div>
       </motion.aside>
 
-      {/* ── Main area ── */}
       <div className="ml-content-area">
-        {/* Header */}
         <header className={`ml-header glass-header ${scrolled ? 'scrolled' : ''}`}>
           <div className="ml-header-left">
-            <MorphMenu isOpen={isSidebarOpen} onClick={() => setIsSidebarOpen(v => !v)} />
+            <MorphMenu
+              isOpen={isSidebarOpen}
+              onClick={() => setIsSidebarOpen((v) => !v)}
+              openLabel={t('nav.openMenu')}
+              closeLabel={t('nav.closeMenu')}
+            />
             <div className="ml-search-wrap">
               <Search size={15} className="ml-search-icon" aria-hidden="true" />
               <input
                 type="search"
                 className="ml-search-input"
-                placeholder="Rechercher..."
-                aria-label="Rechercher"
+                placeholder={t('common.search')}
+                aria-label={t('common.searchAction')}
               />
             </div>
           </div>
 
           <div className="ml-header-right">
-            <button className="ml-icon-btn" aria-label="Notifications">
+            <LanguageSelector
+              compact
+              className="ml-lang"
+              value={languageCode}
+              onChange={setLanguage}
+              label={t('common.language')}
+            />
+            {affiliations?.length > 0 && (
+              <label className="ml-school-switch" style={{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 8 }}>
+                <Building2 size={16} aria-hidden="true" />
+                <select
+                  aria-label={t('nav.switchSchool')}
+                  value={activeSchool?.id || ''}
+                  onChange={handleSwitchSchool}
+                  disabled={switching || affiliations.length < 2}
+                  style={{
+                    maxWidth: 180,
+                    borderRadius: 8,
+                    padding: '4px 8px',
+                    background: 'transparent',
+                    border: '1px solid rgba(0,0,0,0.12)',
+                  }}
+                >
+                  {affiliations.map((a) => (
+                    <option key={a.school_id} value={a.school_id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button className="ml-icon-btn" aria-label={t('common.notifications')}>
               <Bell size={18} aria-hidden="true" />
               <span className="ml-notif-dot" aria-hidden="true" />
             </button>
@@ -238,13 +307,12 @@ const MainLayout = () => {
               <div className="ml-header-avatar">{initials}</div>
               <div className="ml-header-user-info">
                 <p className="ml-header-name">{firstName}</p>
-                <p className="ml-header-role capitalize">{user?.role || 'Admin'}</p>
+                <p className="ml-header-role">{roleLabel}</p>
               </div>
             </div>
           </div>
         </header>
 
-        {/* Page content */}
         <main id="ml-main-content" className="ml-main">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div

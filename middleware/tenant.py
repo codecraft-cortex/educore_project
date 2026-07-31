@@ -1,16 +1,13 @@
 """
-Gescole – TenantMiddleware
-Détecte l'école depuis le sous-domaine et l'attache à request.school
+EduCore – TenantMiddleware
+Attache request.school + request.active_role depuis les claims JWT.
 """
 import logging
-from django.http import JsonResponse
 
-logger = logging.getLogger('gescole')
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.tokens import AccessToken
 
-SYSTEM_SUBDOMAINS = frozenset([
-    'www', 'api', 'admin', 'static', 'media',
-    'mail', 'smtp', 'ftp', 'staging', 'dev',
-])
+logger = logging.getLogger('educore')
 
 
 class TenantMiddleware:
@@ -20,36 +17,40 @@ class TenantMiddleware:
 
     def __call__(self, request):
         request.school = None
+        request.active_role = None
 
-        host = request.get_host().split(':')[0].lower()
-        parts = host.split('.')
-
-        if len(parts) <= 2:
-            return self.get_response(request)
-
-        subdomain = parts[0]
-
-        if subdomain in SYSTEM_SUBDOMAINS:
-            return self.get_response(request)
-
-        if subdomain in ('localhost', '127'):
-            subdomain = request.headers.get('X-School-Subdomain', '')
-            if not subdomain:
-                return self.get_response(request)
-
-        try:
-            from schools.models import School
-            request.school = (
-                School.objects
-                .select_related('subscription')
-                .get(subdomain=subdomain, is_active=True)
-            )
-            logger.debug(f"[Tenant] École détectée : {request.school.name} ({subdomain})")
-        except School.DoesNotExist:
-            logger.warning(f"[Tenant] Sous-domaine inconnu : {subdomain}")
-            return JsonResponse(
-                {"error": f"École '{subdomain}' introuvable ou inactive.", "code": "SCHOOL_NOT_FOUND"},
-                status=404
-            )
+        school_id, role = self._claims_from_bearer(request)
+        if school_id:
+            try:
+                from schools.models import School
+                request.school = (
+                    School.objects
+                    .select_related('subscription')
+                    .get(pk=school_id, is_active=True)
+                )
+                request.active_role = role
+                logger.debug(
+                    f"[Tenant] École JWT : {request.school.name} "
+                    f"(id={school_id}, role={role})"
+                )
+            except Exception:
+                logger.warning(f"[Tenant] school_id JWT invalide : {school_id}")
+                request.school = None
+                request.active_role = None
 
         return self.get_response(request)
+
+    def _claims_from_bearer(self, request):
+        auth = request.META.get('HTTP_AUTHORIZATION', '')
+        if not auth.startswith('Bearer '):
+            return None, None
+        raw = auth[7:].strip()
+        if not raw:
+            return None, None
+        try:
+            token = AccessToken(raw)
+            school_id = token.get('school_id')
+            role = token.get('role')
+            return school_id, role
+        except (InvalidToken, TokenError, Exception):
+            return None, None

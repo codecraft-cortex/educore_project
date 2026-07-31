@@ -1,5 +1,5 @@
 """
-Gescole – Tests du service de traçabilité (étape 5)
+EduCore – Tests du service de traçabilité (étape 5)
 """
 import os
 from django.test import TestCase, override_settings
@@ -14,12 +14,12 @@ from datetime import timedelta
 
 User = get_user_model()
 
-TEST_KEYS_DIR = '/tmp/gescole_keys'
+TEST_KEYS_DIR = '/tmp/educore_keys'
 
 
 @override_settings(
-    GESCOLE_PRIVATE_KEY_PATH=f'{TEST_KEYS_DIR}/private_key.pem',
-    GESCOLE_PUBLIC_KEY_PATH=f'{TEST_KEYS_DIR}/public_key.pem',
+    EDUCORE_PRIVATE_KEY_PATH=f'{TEST_KEYS_DIR}/private_key.pem',
+    EDUCORE_PUBLIC_KEY_PATH=f'{TEST_KEYS_DIR}/public_key.pem',
 )
 class TraceabilityServiceTests(TestCase):
 
@@ -30,10 +30,11 @@ class TraceabilityServiceTests(TestCase):
             school=self.school, plan='monthly_classic',
             end_date=timezone.now() + timedelta(days=30),
         )
+        from accounts.models import UserSchool
         self.user = User.objects.create_user(
-            username='caissier', password='test1234',
-            school=self.school, role='accountant',
+            username='caissier', password='test1234', role='readonly',
         )
+        UserSchool.objects.create(user=self.user, school=self.school, role='accountant')
         self.niveau = Niveau.objects.create(school=self.school, nom='Terminale', ordre=1)
         self.classe = Classe.objects.create(school=self.school, nom='Tle A', niveau=self.niveau)
         self.student = Student.objects.create(
@@ -87,8 +88,8 @@ class TraceabilityServiceTests(TestCase):
             school=self.school, student=self.student, fee_type=self.fee_type,
             amount=50000, payment_method='cash', recorded_by=self.user,
         )
-        # Simuler une falsification directe en base (bypass du modèle)
-        Transaction.objects.filter(pk=tx.pk).update(
+        # Simuler une falsification directe en base (bypass append-only)
+        Transaction.unrestricted.filter(pk=tx.pk).update(
             payload_json=tx.payload_json.replace('50000', '999999')
         )
         result = TransactionService.verify_single(tx.uuid)
@@ -105,8 +106,8 @@ class TraceabilityServiceTests(TestCase):
             school=self.school, student=self.student, fee_type=self.fee_type,
             amount=30000, payment_method='cash', recorded_by=self.user,
         )
-        # Casser la chaîne
-        Transaction.objects.filter(pk=tx2.pk).update(previous_hash='HASH_BIDON')
+        # Casser la chaîne (bypass append-only pour le test)
+        Transaction.unrestricted.filter(pk=tx2.pk).update(previous_hash='HASH_BIDON')
 
         result = TransactionService.verify_chain(self.school)
         self.assertFalse(result['valid'])

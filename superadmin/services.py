@@ -1,5 +1,5 @@
 """
-Gescole – Services Super Admin Central
+EduCore – Services Super Admin Central
 Statistiques agrégées, gestion globale des écoles
 """
 import logging
@@ -8,16 +8,16 @@ from django.utils import timezone
 from django.db.models import Sum, Count, Q, Avg
 from django.db.models.functions import TruncMonth
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ─────────────────────────────────────────────
-# Statistiques globales (vue Gescole entière)
+# Statistiques globales (vue EduCore entière)
 # ─────────────────────────────────────────────
 def get_global_stats():
     """
     Statistiques agrégées sur toutes les écoles clientes.
-    Réservé au super_admin Gescole.
+    Réservé au super_admin EduCore.
     """
     from schools.models import School, Subscription, Referral
     from students.models import Student
@@ -278,22 +278,51 @@ def activate_subscription_manually(school, plan, duration_days, activated_by, no
 # ─────────────────────────────────────────────
 def trigger_backup(backup_type='full'):
     """
-    Déclenche une sauvegarde de la base de données.
+    Déclenche une sauvegarde PostgreSQL via pg_dump.
     backup_type : 'full' | 'schools' | 'finances'
+
+    Ne simule jamais un succès si pg_dump est absent ou échoue.
     """
-    import subprocess
     import os
+    import shutil
+    import subprocess
     from django.conf import settings
 
-    now        = timezone.now()
-    timestamp  = now.strftime('%Y%m%d_%H%M%S')
-    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/gescole_backups')
+    now = timezone.now()
+    timestamp = now.strftime('%Y%m%d_%H%M%S')
+    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/educore_backups')
     os.makedirs(backup_dir, exist_ok=True)
 
-    filename = f"gescole_backup_{backup_type}_{timestamp}.sql"
+    filename = f"educore_backup_{backup_type}_{timestamp}.sql"
     filepath = os.path.join(backup_dir, filename)
 
     db = settings.DATABASES['default']
+    engine = db.get('ENGINE', '')
+    if 'postgresql' not in engine and 'postgres' not in engine:
+        return {
+            "success": False,
+            "filename": filename,
+            "filepath": filepath,
+            "size_bytes": 0,
+            "timestamp": timestamp,
+            "type": backup_type,
+            "error": "Backup nécessite PostgreSQL (pg_dump). "
+                     "La base courante n'est pas PostgreSQL.",
+            "message": "Backup impossible sans PostgreSQL.",
+        }
+
+    if not shutil.which('pg_dump'):
+        return {
+            "success": False,
+            "filename": filename,
+            "filepath": filepath,
+            "size_bytes": 0,
+            "timestamp": timestamp,
+            "type": backup_type,
+            "error": "pg_dump introuvable. Installez postgresql-client "
+                     "sur le serveur avant de lancer un backup.",
+            "message": "Backup échoué : pg_dump introuvable.",
+        }
 
     env = os.environ.copy()
     env['PGPASSWORD'] = db.get('PASSWORD', '')
@@ -303,43 +332,66 @@ def trigger_backup(backup_type='full'):
         '-h', db.get('HOST', 'localhost'),
         '-p', str(db.get('PORT', 5432)),
         '-U', db.get('USER', 'postgres'),
-        '-d', db.get('NAME', 'gescole_db'),
+        '-d', db.get('NAME', 'educore_db'),
         '-f', filepath,
         '--no-password',
     ]
 
-    # Filtrer par tables selon le type
     if backup_type == 'finances':
         for table in ['finances_transaction', 'finances_feetype']:
             cmd += ['-t', table]
     elif backup_type == 'schools':
-        for table in ['schools_school', 'schools_subscription', 'schools_referral', 'accounts_customuser']:
+        for table in [
+            'schools_school', 'schools_subscription',
+            'schools_referral', 'accounts_customuser',
+        ]:
             cmd += ['-t', table]
 
     try:
         result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
-        success = result.returncode == 0
     except subprocess.TimeoutExpired:
-        return {"success": False, "error": "Timeout — backup trop long"}
-    except FileNotFoundError:
-        # pg_dump non disponible → backup simulé
-        with open(filepath, 'w') as f:
-            f.write(f"-- Backup simulé {timestamp}\n-- pg_dump non disponible\n")
-        success = True
+        return {
+            "success": False,
+            "filename": filename,
+            "filepath": filepath,
+            "size_bytes": 0,
+            "timestamp": timestamp,
+            "type": backup_type,
+            "error": "Timeout — backup trop long",
+            "message": "Backup échoué : timeout.",
+        }
 
+    success = result.returncode == 0 and os.path.exists(filepath) and os.path.getsize(filepath) > 0
     size = os.path.getsize(filepath) if os.path.exists(filepath) else 0
+    error = None if success else (result.stderr.strip() or result.stdout.strip() or 'pg_dump a échoué')
 
-    logger.info(f"[SuperAdmin] Backup {backup_type} : {'OK' if success else 'ERREUR'} | {filename}")
+    if not success and os.path.exists(filepath) and size == 0:
+        try:
+            os.remove(filepath)
+        except OSError:
+            pass
 
-    return {
-        "success":    success,
-        "filename":   filename,
-        "filepath":   filepath,
-        "size_bytes": size,
-        "timestamp":  timestamp,
-        "type":       backup_type,
-        "message":    f"Backup '{backup_type}' {'réussi' if success else 'échoué'} : {filename}",
+    logger.info(
+        f"[SuperAdmin] Backup {backup_type} : "
+        f"{'OK' if success else 'ERREUR'} | {filename}"
+    )
+
+    payload = {
+        "success": success,
+        "filename": filename,
+        "filepath": filepath if success else None,
+        "size_bytes": size if success else 0,
+        "timestamp": timestamp,
+        "type": backup_type,
+        "message": (
+            f"Backup '{backup_type}' réussi : {filename}"
+            if success
+            else f"Backup '{backup_type}' échoué."
+        ),
     }
+    if error:
+        payload['error'] = error
+    return payload
 
 
 def list_backups():
@@ -347,17 +399,20 @@ def list_backups():
     import os
     from django.conf import settings
 
-    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/gescole_backups')
+    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/educore_backups')
     if not os.path.exists(backup_dir):
         return []
 
     backups = []
     for f in sorted(os.listdir(backup_dir), reverse=True):
         if f.endswith('.sql'):
-            fp   = os.path.join(backup_dir, f)
+            fp = os.path.join(backup_dir, f)
+            # Ignore empty / stub files from older simulated backups
+            if os.path.getsize(fp) == 0:
+                continue
             stat = os.stat(fp)
             backups.append({
-                "filename":   f,
+                "filename": f,
                 "size_bytes": stat.st_size,
                 "created_at": timezone.datetime.fromtimestamp(
                     stat.st_mtime, tz=timezone.get_current_timezone()

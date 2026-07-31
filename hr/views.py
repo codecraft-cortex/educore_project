@@ -1,5 +1,5 @@
 """
-Gescole – Vues (Views) RH
+EduCore – Vues (Views) RH
 """
 from rest_framework import generics, filters
 from django_filters.rest_framework import DjangoFilterBackend
@@ -81,7 +81,8 @@ class AbsencePersonnelViewSet(viewsets.ModelViewSet):
         absence.statut = 'approuvee'
         absence.approuve_par = request.user
         absence.save()
-        return Response({'status': 'Absence approuvée', 'approuve_par': request.user.nom_complet})
+        approuve_par_nom = request.user.get_full_name() or request.user.username
+        return Response({'status': 'Absence approuvée', 'approuve_par': approuve_par_nom})
 
     @action(detail=True, methods=['post'])
     def refuser(self, request, pk=None):

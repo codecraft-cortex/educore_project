@@ -1,11 +1,14 @@
 """
-Gescole – Serializers RH
+EduCore – Serializers RH
 """
 from rest_framework import serializers
+
+from accounts.models import CustomUser
+from core.serializers import TenantScopedFieldsMixin
 from .models import Personnel, Contrat, AbsencePersonnel, FichePaie
 
 
-class PersonnelSerializer(serializers.ModelSerializer):
+class PersonnelSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     nom_complet = serializers.ReadOnlyField()
     anciennete_jours = serializers.ReadOnlyField()
     type_personnel_display = serializers.CharField(
@@ -14,6 +17,11 @@ class PersonnelSerializer(serializers.ModelSerializer):
     statut_display = serializers.CharField(
         source='get_statut_display', read_only=True
     )
+    tenant_scoped_fields = {
+        'user': lambda school: CustomUser.objects.filter(
+            memberships__school=school, memberships__is_active=True,
+        ).distinct(),
+    }
 
     class Meta:
         model = Personnel
@@ -49,7 +57,7 @@ class PersonnelListSerializer(serializers.ModelSerializer):
         ]
 
 
-class ContratSerializer(serializers.ModelSerializer):
+class ContratSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     personnel_nom = serializers.CharField(
         source='personnel.nom_complet', read_only=True
     )
@@ -61,6 +69,9 @@ class ContratSerializer(serializers.ModelSerializer):
     )
     salaire_total = serializers.ReadOnlyField()
     is_expired = serializers.ReadOnlyField()
+    tenant_scoped_fields = {
+        'personnel': lambda school: Personnel.objects.for_school(school),
+    }
 
     class Meta:
         model = Contrat
@@ -76,7 +87,7 @@ class ContratSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
 
 
-class AbsencePersonnelSerializer(serializers.ModelSerializer):
+class AbsencePersonnelSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     personnel_nom = serializers.CharField(
         source='personnel.nom_complet', read_only=True
     )
@@ -90,6 +101,9 @@ class AbsencePersonnelSerializer(serializers.ModelSerializer):
     approuve_par_nom = serializers.CharField(
         source='approuve_par.get_full_name', read_only=True, default=None
     )
+    tenant_scoped_fields = {
+        'personnel': lambda school: Personnel.objects.for_school(school),
+    }
 
     class Meta:
         model = AbsencePersonnel
@@ -105,12 +119,16 @@ class AbsencePersonnelSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'approuve_par', 'created_at', 'updated_at']
 
 
-class FichePaieSerializer(serializers.ModelSerializer):
+class FichePaieSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     personnel_nom = serializers.CharField(
         source='personnel.nom_complet', read_only=True
     )
     brut = serializers.ReadOnlyField()
     total_deductions = serializers.ReadOnlyField()
+    tenant_scoped_fields = {
+        'personnel': lambda school: Personnel.objects.for_school(school),
+        'contrat': lambda school: Contrat.objects.for_school(school),
+    }
 
     class Meta:
         model = FichePaie

@@ -1,42 +1,177 @@
-import React, { useState } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Save, User, MapPin, Phone, GraduationCap, Calendar } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { ArrowLeft, Save, User, Phone, GraduationCap, Calendar } from 'lucide-react';
+import {
+  fetchStudentDetail,
+  createStudent,
+  updateStudent,
+} from '../../services/studentService';
+import { fetchClassesList } from '../../services/classesService';
+
+const emptyForm = {
+  prenom: '',
+  nom: '',
+  date_naissance: '',
+  sexe: '',
+  lieu_naissance: '',
+  nom_parent: '',
+  phone_parent: '',
+  education_system: '',
+  track: 'general',
+  is_redoublant: false,
+  classe: '',
+  status: 'active',
+  matricule: '',
+};
 
 const StudentForm = () => {
+  const { t } = useTranslation();
   const { id } = useParams();
   const navigate = useNavigate();
   const isEditMode = Boolean(id);
 
-  const [formData, setFormData] = useState({
-    firstName: isEditMode ? 'Jean' : '',
-    lastName: isEditMode ? 'Dupont' : '',
-    dateOfBirth: isEditMode ? '2005-05-15' : '',
-    gender: isEditMode ? 'M' : '',
-    address: isEditMode ? 'Quartier Administratif' : '',
-    parentName: isEditMode ? 'Marc Dupont' : '',
-    parentPhone: isEditMode ? '+237 600 00 00 00' : '',
-    class: isEditMode ? 'Terminale C' : '',
-    status: isEditMode ? 'Inscrit' : 'En attente',
-  });
+  const [formData, setFormData] = useState(emptyForm);
+  const [classes, setClasses] = useState([]);
+  const [loading, setLoading] = useState(isEditMode);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [systemLocked, setSystemLocked] = useState(false);
+  const [trackLocked, setTrackLocked] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const classesData = await fetchClassesList({ active: true });
+        const list = Array.isArray(classesData) ? classesData : classesData?.results ?? [];
+        if (!cancelled) setClasses(list);
+      } catch {
+        if (!cancelled) setClasses([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!isEditMode) return undefined;
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const s = await fetchStudentDetail(id);
+        if (cancelled) return;
+        setFormData({
+          prenom: s.prenom || '',
+          nom: s.nom || '',
+          date_naissance: s.date_naissance || '',
+          sexe: s.sexe || '',
+          lieu_naissance: s.lieu_naissance || '',
+          nom_parent: s.nom_parent || '',
+          phone_parent: s.phone_parent || '',
+          education_system: s.education_system || '',
+          track: s.track || 'general',
+          is_redoublant: Boolean(s.is_redoublant),
+          classe: s.classe || '',
+          status: s.status || 'active',
+          matricule: s.matricule || '',
+        });
+        setSystemLocked(Boolean(s.education_system));
+        setTrackLocked(Boolean(s.track));
+      } catch {
+        if (!cancelled) setError(t('errors.loadStudent'));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [id, isEditMode, t]);
+
+  const filteredClasses = useMemo(() => {
+    return classes.filter((c) => {
+      if (formData.education_system && c.system && c.system !== formData.education_system) {
+        return false;
+      }
+      if (formData.track === 'technical') {
+        return !c.track || c.track === 'technical_cap' || c.track === 'technical_second';
+      }
+      if (formData.track === 'general') {
+        return !c.track || c.track === 'general';
+      }
+      return true;
+    });
+  }, [classes, formData.education_system, formData.track]);
 
   const handleChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    const { name, value, type, checked } = e.target;
+    setFormData((prev) => {
+      const next = {
+        ...prev,
+        [name]: type === 'checkbox' ? checked : value,
+      };
+      if (name === 'education_system' || name === 'track') {
+        next.classe = '';
+      }
+      if (name === 'education_system' && value === 'en') {
+        next.track = 'general';
+      }
+      return next;
+    });
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    // Simulation d'une sauvegarde
-    console.log('Données sauvegardées:', formData);
-    navigate('/students');
+    setSaving(true);
+    setError('');
+    const payload = {
+      ...formData,
+      classe: formData.classe ? Number(formData.classe) : null,
+      is_redoublant: Boolean(formData.is_redoublant),
+    };
+    if (!payload.matricule) delete payload.matricule;
+    try {
+      if (isEditMode) {
+        await updateStudent(id, payload);
+      } else {
+        if (!payload.matricule) {
+          payload.matricule = `MAT-${Date.now().toString().slice(-8)}`;
+        }
+        await createStudent(payload);
+      }
+      navigate('/students');
+    } catch (err) {
+      const d = err?.response?.data;
+      const msg =
+        (typeof d === 'string' && d) ||
+        d?.matricule?.[0] ||
+        d?.education_system?.[0] ||
+        d?.track?.[0] ||
+        d?.classe?.[0] ||
+        d?.non_field_errors?.[0] ||
+        d?.detail ||
+        d?.error ||
+        (typeof d === 'object' ? Object.values(d).flat?.()?.[0] : null) ||
+        t('errors.saveFailed');
+      setError(String(msg));
+    } finally {
+      setSaving(false);
+    }
   };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-24 text-gray-500">
+        {t('common.loading')}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-4">
-          <button 
+          <button
+            type="button"
             onClick={() => navigate('/students')}
             className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-50 transition-colors text-gray-500"
           >
@@ -44,110 +179,172 @@ const StudentForm = () => {
           </button>
           <div>
             <h1 className="text-2xl font-bold text-gray-900">
-              {isEditMode ? 'Modifier l\'élève' : 'Nouvel élève'}
+              {isEditMode ? t('students.formEditTitle') : t('students.formNewTitle')}
             </h1>
             <p className="text-gray-500 text-sm mt-1">
-              Remplissez les informations ci-dessous.
+              {t('students.formLede')}
             </p>
           </div>
         </div>
-        <button 
+        <button
+          type="button"
           onClick={handleSubmit}
-          className="bg-primary text-white px-5 py-2.5 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center"
+          disabled={saving}
+          className="bg-primary text-white px-5 py-2.5 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-md shadow-primary/25 text-sm flex items-center disabled:opacity-60"
         >
           <Save className="w-4 h-4 mr-2" />
-          Enregistrer
+          {saving ? t('common.saving') : t('common.save')}
         </button>
       </div>
 
+      {error ? (
+        <div className="bg-rose-50 text-rose-700 border border-rose-200 rounded-xl px-4 py-3 text-sm">
+          {error}
+        </div>
+      ) : null}
+
       <form className="space-y-6" onSubmit={handleSubmit}>
-        {/* Informations Personnelles */}
         <div className="glass-light rounded-xl p-6">
           <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center">
             <User className="w-5 h-5 mr-2 text-gray-400" />
-            Informations Personnelles
+            {t('students.sectionPersonal')}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Prénom</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.firstName')}</label>
               <input
                 type="text"
-                name="firstName"
-                value={formData.firstName}
+                name="prenom"
+                value={formData.prenom}
                 onChange={handleChange}
                 required
                 className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Nom</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.name')}</label>
               <input
                 type="text"
-                name="lastName"
-                value={formData.lastName}
+                name="nom"
+                value={formData.nom}
                 onChange={handleChange}
                 required
                 className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Date de naissance</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.matricule')}</label>
+              <input
+                type="text"
+                name="matricule"
+                value={formData.matricule}
+                onChange={handleChange}
+                placeholder={isEditMode ? '' : t('common.autoIfEmpty')}
+                className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.birthDate')}</label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                   <Calendar className="h-4 w-4 text-gray-400" />
                 </div>
                 <input
                   type="date"
-                  name="dateOfBirth"
-                  value={formData.dateOfBirth}
+                  name="date_naissance"
+                  value={formData.date_naissance}
                   onChange={handleChange}
-                  required
                   className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Sexe</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.gender')}</label>
               <select
-                name="gender"
-                value={formData.gender}
+                name="sexe"
+                value={formData.sexe}
                 onChange={handleChange}
                 required
                 className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
               >
-                <option value="">Sélectionner</option>
-                <option value="M">Masculin</option>
-                <option value="F">Féminin</option>
+                <option value="">{t('common.select')}</option>
+                <option value="M">{t('common.male')}</option>
+                <option value="F">{t('common.female')}</option>
               </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.birthPlace')}</label>
+              <input
+                type="text"
+                name="lieu_naissance"
+                value={formData.lieu_naissance}
+                onChange={handleChange}
+                className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
+              />
             </div>
           </div>
         </div>
 
-        {/* Informations Académiques */}
         <div className="glass-light rounded-xl p-6">
           <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center">
             <GraduationCap className="w-5 h-5 mr-2 text-gray-400" />
-            Informations Académiques
+            {t('students.sectionAcademic')}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Classe</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                {t('students.educationSystem')}
+              </label>
               <select
-                name="class"
-                value={formData.class}
+                name="education_system"
+                value={formData.education_system}
                 onChange={handleChange}
                 required
-                className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
+                disabled={systemLocked}
+                className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm disabled:bg-gray-50"
               >
-                <option value="">Sélectionner une classe</option>
-                <option value="Terminale C">Terminale C</option>
-                <option value="Terminale D">Terminale D</option>
-                <option value="Première C">Première C</option>
-                <option value="Seconde A">Seconde A</option>
+                <option value="">{t('common.select')}</option>
+                <option value="fr">{t('settings.systemFr')}</option>
+                <option value="en">{t('settings.systemEn')}</option>
               </select>
             </div>
+            {formData.education_system === 'fr' ? (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  {t('students.track')}
+                </label>
+                <select
+                  name="track"
+                  value={formData.track}
+                  onChange={handleChange}
+                  required
+                  disabled={trackLocked}
+                  className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm disabled:bg-gray-50"
+                >
+                  <option value="general">{t('students.trackGeneral')}</option>
+                  <option value="technical">{t('students.trackTechnical')}</option>
+                </select>
+              </div>
+            ) : null}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Statut</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.class')}</label>
+              <select
+                name="classe"
+                value={formData.classe}
+                onChange={handleChange}
+                className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
+              >
+                <option value="">{t('students.selectClass')}</option>
+                {filteredClasses.map((c) => (
+                  <option key={c.id} value={c.id}>{c.nom}</option>
+                ))}
+              </select>
+              {filteredClasses.length === 0 ? (
+                <p className="mt-1 text-xs text-gray-500">{t('students.noActiveClasses')}</p>
+              ) : null}
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.status')}</label>
               <select
                 name="status"
                 value={formData.status}
@@ -155,55 +352,51 @@ const StudentForm = () => {
                 required
                 className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
               >
-                <option value="En attente">En attente</option>
-                <option value="Inscrit">Inscrit</option>
-                <option value="Radié">Radié</option>
+                <option value="active">{t('common.active')}</option>
+                <option value="inactive">{t('common.inactive')}</option>
+                <option value="transferred">{t('students.statusTransferred')}</option>
+                <option value="graduated">{t('students.statusGraduated')}</option>
               </select>
+            </div>
+            <div className="flex items-center gap-2 md:col-span-2">
+              <input
+                type="checkbox"
+                id="is_redoublant"
+                name="is_redoublant"
+                checked={formData.is_redoublant}
+                onChange={handleChange}
+                className="rounded border-gray-300 text-primary focus:ring-primary"
+              />
+              <label htmlFor="is_redoublant" className="text-sm text-gray-700">
+                {t('students.isRedoublant')}
+              </label>
             </div>
           </div>
         </div>
 
-        {/* Contact et Parents */}
         <div className="glass-light rounded-xl p-6">
           <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center">
             <Phone className="w-5 h-5 mr-2 text-gray-400" />
-            Contact & Parent/Tuteur
+            {t('students.sectionContact')}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="md:col-span-2">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Adresse de résidence</label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <MapPin className="h-4 w-4 text-gray-400" />
-                </div>
-                <input
-                  type="text"
-                  name="address"
-                  value={formData.address}
-                  onChange={handleChange}
-                  className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
-                />
-              </div>
-            </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Nom du parent/tuteur</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.parentName')}</label>
               <input
                 type="text"
-                name="parentName"
-                value={formData.parentName}
+                name="nom_parent"
+                value={formData.nom_parent}
                 onChange={handleChange}
-                required
                 className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Téléphone parent/tuteur</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.parentPhone')}</label>
               <input
                 type="tel"
-                name="parentPhone"
-                value={formData.parentPhone}
+                name="phone_parent"
+                value={formData.phone_parent}
                 onChange={handleChange}
-                required
                 className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
               />
             </div>

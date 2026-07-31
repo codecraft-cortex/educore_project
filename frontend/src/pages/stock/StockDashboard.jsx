@@ -1,120 +1,131 @@
-import React from 'react';
-import { Package, AlertTriangle, ArrowUpRight, ArrowDownRight, ShoppingCart, Plus } from 'lucide-react';
-
-const mockStocks = [
-  { id: 1, item: 'Tenue Scolaire (Taille M)', category: 'Vêtements', quantity: 15, threshold: 20, status: 'Alerte', price: '15,000 FCFA' },
-  { id: 2, item: 'Tenue de Sport', category: 'Vêtements', quantity: 45, threshold: 20, status: 'Normal', price: '10,000 FCFA' },
-  { id: 3, item: 'Rame de Papier A4', category: 'Fournitures', quantity: 3, threshold: 10, status: 'Critique', price: '3,500 FCFA' },
-  { id: 4, item: 'Marqueurs (Boîte)', category: 'Fournitures', quantity: 30, threshold: 10, status: 'Normal', price: '5,000 FCFA' },
-];
+import React, { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { AlertTriangle, Loader2, Package } from 'lucide-react';
+import { fetchArticles, fetchMouvements } from '../../services/stockService';
+import { formatDate, formatMoney } from '../../utils/format';
 
 const StockDashboard = () => {
+  const { t } = useTranslation();
+  const [articles, setArticles] = useState([]);
+  const [mouvements, setMouvements] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const load = async () => {
+      setLoading(true);
+      try {
+        const [a, m] = await Promise.all([
+          fetchArticles({ page_size: 100, is_active: true }),
+          fetchMouvements({ page_size: 20, ordering: '-date_mvt' }),
+        ]);
+        setArticles(a.results || []);
+        setMouvements(m.results || []);
+      } catch {
+        setError(t('errors.loadStock'));
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
+  }, []);
+
+  const lowStock = useMemo(
+    () => articles.filter((a) => a.en_rupture || a.quantite_actuelle <= a.seuil_alerte),
+    [articles]
+  );
+
+  if (loading) {
+    return (
+      <div className="flex justify-center py-20 text-gray-500">
+        <Loader2 className="w-5 h-5 mr-2 animate-spin" /> {t('stock.loading')}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center space-y-4 sm:space-y-0">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Gestion des Stocks</h1>
-          <p className="text-gray-500 text-sm mt-1">Suivez les tenues, fournitures et gérez les alertes de rupture.</p>
-        </div>
-        <div className="flex space-x-3">
-          <button className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center">
-            <ShoppingCart className="w-4 h-4 mr-2" />
-            Vente / Sortie
-          </button>
-          <button className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center">
-            <Plus className="w-4 h-4 mr-2" />
-            Nouvelle Entrée
-          </button>
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900">{t('stock.title')}</h1>
+        <p className="text-sm text-gray-500 mt-1">{t('stock.lede')}</p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Alerts and Summary */}
-        <div className="lg:col-span-1 space-y-6">
-          <div className="bg-red-50 border border-red-200 rounded-xl p-6 shadow-sm">
-            <div className="flex items-center mb-4">
-              <AlertTriangle className="w-6 h-6 text-red-500 mr-2" />
-              <h3 className="font-bold text-red-800 text-lg">Alertes de Rupture</h3>
-            </div>
-            <ul className="space-y-3">
-              <li className="flex justify-between items-center text-sm">
-                <span className="text-red-700 font-medium">Rame de Papier A4</span>
-                <span className="bg-red-200 text-red-800 px-2 py-0.5 rounded text-xs font-bold">3 restants</span>
-              </li>
-              <li className="flex justify-between items-center text-sm">
-                <span className="text-amber-700 font-medium">Tenue Scolaire (Taille M)</span>
-                <span className="bg-amber-200 text-amber-800 px-2 py-0.5 rounded text-xs font-bold">15 restants</span>
-              </li>
-            </ul>
-            <button className="mt-4 w-full bg-red-100 text-red-700 font-medium py-2 rounded-lg hover:bg-red-200 transition-colors text-sm">
-              Générer bon de commande
-            </button>
-          </div>
+      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
-          <div className="glass-light rounded-xl p-6">
-            <h3 className="font-bold text-gray-900 mb-4">Mouvements Récents</h3>
-            <div className="space-y-4">
-              <div className="flex items-start">
-                <div className="bg-green-100 p-2 rounded-full mr-3 text-green-600 mt-0.5">
-                  <ArrowUpRight className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-gray-900">+50 Tenues de Sport</p>
-                  <p className="text-xs text-gray-500">Aujourd'hui à 10:23 • Fournisseur ABC</p>
-                </div>
-              </div>
-              <div className="flex items-start">
-                <div className="bg-red-100 p-2 rounded-full mr-3 text-red-600 mt-0.5">
-                  <ArrowDownRight className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-gray-900">-2 Tenues Scolaires (M)</p>
-                  <p className="text-xs text-gray-500">Hier à 14:05 • Vente Élève (MAT-2023-001)</p>
-                </div>
-              </div>
-            </div>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">
+        {t('stock.readOnlyNote')}
+      </div>
+
+      {lowStock.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+          <div className="flex items-center gap-2 font-semibold text-amber-800 mb-2">
+            <AlertTriangle className="w-4 h-4" /> {t('stock.lowStockAlert', { count: lowStock.length })}
           </div>
+          <ul className="text-sm text-amber-900 space-y-1">
+            {lowStock.slice(0, 5).map((a) => (
+              <li key={a.id}>
+                {t('stock.remainingThreshold', {
+                  name: a.nom,
+                  qty: a.quantite_actuelle,
+                  threshold: a.seuil_alerte,
+                })}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="glass-light rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-slate-200/70 font-bold text-gray-900 flex items-center gap-2">
+            <Package className="w-4 h-4 text-slate-500" /> {t('stock.articles')}
+          </div>
+          <table className="min-w-full divide-y divide-slate-100 text-sm">
+            <thead className="bg-slate-50/80">
+              <tr>
+                <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500 uppercase tracking-wide">{t('common.article')}</th>
+                <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500 uppercase tracking-wide">{t('common.quantity')}</th>
+                <th className="px-4 py-2.5 text-left text-xs font-medium text-slate-500 uppercase tracking-wide">{t('common.price')}</th>
+              </tr>
+            </thead>
+            <tbody className="bg-white/60 divide-y divide-slate-100">
+              {articles.map((a) => (
+                <tr key={a.id} className="hover:bg-slate-50/70 transition-colors">
+                  <td className="px-4 py-3">
+                    <span className="font-medium text-slate-900">{a.nom}</span>
+                    <span className="block text-xs text-slate-400">{a.reference} · {a.categorie_display}</span>
+                  </td>
+                  <td className={`px-4 py-3 ${a.en_rupture ? 'text-red-600 font-semibold' : 'text-slate-700'}`}>
+                    {a.quantite_actuelle}
+                  </td>
+                  <td className="px-4 py-3 text-slate-700">{formatMoney(a.prix_vente || a.prix_achat)}</td>
+                </tr>
+              ))}
+              {articles.length === 0 && (
+                <tr><td colSpan={3} className="px-4 py-8 text-center text-slate-400">{t('stock.noArticles')}</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
 
-        {/* Inventory Table */}
-        <div className="glass-light rounded-xl lg:col-span-2 overflow-hidden">
-          <div className="p-4 border-b border-gray-200 flex justify-between items-center bg-gray-50">
-            <h2 className="text-lg font-bold text-gray-900 flex items-center">
-              <Package className="w-5 h-5 mr-2 text-primary" />
-              Inventaire Global
-            </h2>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-white">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Article</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Catégorie</th>
-                  <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Quantité</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Prix Unitaire</th>
-                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-100">
-                {mockStocks.map((item) => (
-                  <tr key={item.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap font-medium text-gray-900">{item.item}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{item.category}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-center">
-                      <span className={`px-2 py-1 font-bold rounded-full text-xs ${item.status === 'Critique' ? 'bg-red-100 text-red-800' : item.status === 'Alerte' ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
-                        {item.quantity}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-700">{item.price}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
-                      <button className="text-primary hover:underline font-medium">Modifier</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <div className="glass-light rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-slate-200/70 font-bold text-gray-900">{t('stock.recentMovements')}</div>
+          <ul className="divide-y divide-slate-100 bg-white/60">
+            {mouvements.map((m) => (
+              <li key={m.id} className="px-4 py-3 text-sm flex justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                <div>
+                  <p className="font-medium text-gray-900">{m.article_nom}</p>
+                  <p className="text-slate-500">
+                    {m.type_mvt_display} · {m.quantite} · {formatDate(m.date_mvt)}
+                  </p>
+                </div>
+                <span className="text-xs text-slate-400">{m.enregistre_par_nom || ''}</span>
+              </li>
+            ))}
+            {mouvements.length === 0 && (
+              <li className="px-4 py-8 text-center text-slate-400 text-sm">{t('stock.noMovements')}</li>
+            )}
+          </ul>
         </div>
       </div>
     </div>

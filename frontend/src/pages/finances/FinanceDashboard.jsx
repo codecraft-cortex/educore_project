@@ -1,15 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { 
-  CreditCard, 
-  TrendingUp, 
-  TrendingDown, 
-  Search, 
-  Filter, 
-  Download, 
-  Plus, 
-  FileText, 
-  XCircle 
+import { useTranslation } from 'react-i18next';
+import {
+  CreditCard,
+  TrendingUp,
+  Search,
+  Plus,
+  FileText,
+  XCircle,
+  Loader2,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -18,185 +17,262 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  ResponsiveContainer
+  ResponsiveContainer,
 } from 'recharts';
-
-const mockTransactions = [
-  { id: 1, ref: 'TRX-2023-001', date: '26 Juil 2023', student: 'Jean Dupont', amount: '50 000 FCFA', type: 'Inscription', method: 'Espèces', status: 'Validé' },
-  { id: 2, ref: 'TRX-2023-002', date: '25 Juil 2023', student: 'Marie Curie', amount: '25 000 FCFA', type: 'Scolarité (T1)', method: 'Mobile Money', status: 'Validé' },
-  { id: 3, ref: 'TRX-2023-003', date: '24 Juil 2023', student: 'Albert Einstein', amount: '15 000 FCFA', type: 'Tenue Scolaire', method: 'Espèces', status: 'Annulé' },
-  { id: 4, ref: 'TRX-2023-004', date: '23 Juil 2023', student: 'Isaac Newton', amount: '25 000 FCFA', type: 'Scolarité (T1)', method: 'Virement', status: 'Validé' },
-];
-
-const revenueData = [
-  { name: 'Lun', amount: 120000 },
-  { name: 'Mar', amount: 80000 },
-  { name: 'Mer', amount: 150000 },
-  { name: 'Jeu', amount: 90000 },
-  { name: 'Ven', amount: 210000 },
-  { name: 'Sam', amount: 45000 },
-  { name: 'Dim', amount: 0 },
-];
+import {
+  cancelTransaction,
+  downloadReceiptPdf,
+  fetchFinanceDashboard,
+  fetchTransactions,
+} from '../../services/financeService';
+import { dateLocaleFromI18n, downloadBlob, formatCompactMoney, formatDate, formatMoney } from '../../utils/format';
 
 const FinanceDashboard = () => {
+  const { t, i18n } = useTranslation();
+  const dateLocale = dateLocaleFromI18n(i18n.language);
   const [searchTerm, setSearchTerm] = useState('');
-  
-  const getStatusBadge = (status) => {
-    if (status === 'Validé') return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">Validé</span>;
-    if (status === 'Annulé') return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-red-100 text-red-800">Annulé</span>;
-    return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-800">{status}</span>;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [dashboard, setDashboard] = useState(null);
+  const [transactions, setTransactions] = useState([]);
+  const [busyId, setBusyId] = useState(null);
+
+  const getStatusLabel = (status) => {
+    if (status === 'confirmed') return t('common.confirmed');
+    if (status === 'cancelled') return t('common.cancelled');
+    if (status === 'pending') return t('common.pending');
+    return status;
   };
+
+  const load = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [dash, tx] = await Promise.all([
+        fetchFinanceDashboard(),
+        fetchTransactions({ page: 1, page_size: 50 }),
+      ]);
+      setDashboard(dash);
+      setTransactions(tx.results || []);
+    } catch (err) {
+      setError(err.response?.data?.error || t('errors.loadFinances'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const chartData = useMemo(() => {
+    return (dashboard?.by_month || []).map((row) => ({
+      name: row.month?.slice(5) || row.month,
+      amount: Number(row.total) || 0,
+    }));
+  }, [dashboard]);
+
+  const filtered = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return transactions;
+    return transactions.filter(
+      (tx) =>
+        tx.receipt_number?.toLowerCase().includes(q) ||
+        tx.student_nom?.toLowerCase().includes(q) ||
+        tx.student_matricule?.toLowerCase().includes(q)
+    );
+  }, [transactions, searchTerm]);
+
+  const getStatusBadge = (status) => {
+    const label = getStatusLabel(status);
+    if (status === 'confirmed')
+      return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-green-100 text-green-800">{label}</span>;
+    if (status === 'cancelled')
+      return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-red-100 text-red-800">{label}</span>;
+    return <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-gray-100 text-gray-800">{label}</span>;
+  };
+
+  const handleDownload = async (tx) => {
+    setBusyId(tx.id);
+    try {
+      const blob = await downloadReceiptPdf(tx.id);
+      downloadBlob(blob, `${tx.receipt_number || 'recu'}.pdf`);
+    } catch {
+      setError(t('errors.downloadReceiptFailed'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancel = async (tx) => {
+    if (!window.confirm(t('finances.cancelConfirm', { ref: tx.receipt_number }))) return;
+    setBusyId(tx.id);
+    try {
+      await cancelTransaction(tx.id, t('finances.cancelFromDashboard'));
+      await load();
+    } catch (err) {
+      setError(err.response?.data?.error || t('errors.cancelFailed'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-20 text-gray-500">
+        <Loader2 className="w-6 h-6 mr-2 animate-spin" /> {t('finances.loading')}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center space-y-4 sm:space-y-0">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Finances & Reçus</h1>
-          <p className="text-gray-500 text-sm mt-1">Gérez les encaissements, suivez les transactions et générez les reçus.</p>
+          <h1 className="text-2xl font-bold text-gray-900">{t('finances.title')}</h1>
+          <p className="text-gray-500 text-sm mt-1">
+            {t('finances.lede', { year: dashboard?.year || '—' })}
+          </p>
         </div>
-        <div className="flex space-x-3">
-          <Link to="/finances/types" className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center">
-            Types de frais
-          </Link>
-          <Link to="/finances/new" className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center">
-            <Plus className="w-4 h-4 mr-2" />
-            Nouveau Paiement
-          </Link>
-        </div>
+        <Link
+          to="/finances/new"
+          className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center"
+        >
+          <Plus className="w-4 h-4 mr-2" />
+          {t('finances.newPayment')}
+        </Link>
       </div>
 
-      {/* KPI & Chart Row */}
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-1 space-y-6">
           <div className="glass-light rounded-2xl p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-gray-500">Recettes du mois</p>
-                <h3 className="text-3xl font-bold text-gray-900 mt-2">1.8M <span className="text-lg text-gray-500">FCFA</span></h3>
+                <p className="text-sm font-medium text-gray-500">{t('finances.totalCollected')}</p>
+                <h3 className="text-3xl font-bold text-gray-900 mt-2">
+                  {formatCompactMoney(dashboard?.total_collected)}{' '}
+                  <span className="text-lg text-gray-500">FCFA</span>
+                </h3>
               </div>
               <div className="w-12 h-12 bg-green-50 rounded-full flex items-center justify-center text-green-500">
                 <CreditCard className="w-6 h-6" />
               </div>
             </div>
-            <div className="mt-4 flex items-center text-sm">
-              <span className="text-green-500 font-medium flex items-center">
-                <TrendingUp className="w-4 h-4 mr-1" />
-                +15%
-              </span>
-              <span className="text-gray-400 ml-2">vs mois précédent</span>
+            <div className="mt-4 flex items-center text-sm text-gray-500">
+              <TrendingUp className="w-4 h-4 mr-1 text-green-500" />
+              {t('common.transactionsCount', { count: dashboard?.total_count || 0 })}
             </div>
           </div>
-          
+
           <div className="glass-light rounded-2xl p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">Impayés estimés</p>
-                <h3 className="text-3xl font-bold text-gray-900 mt-2">450K <span className="text-lg text-gray-500">FCFA</span></h3>
-              </div>
-              <div className="w-12 h-12 bg-red-50 rounded-full flex items-center justify-center text-red-500">
-                <TrendingDown className="w-6 h-6" />
-              </div>
-            </div>
-            <div className="mt-4 flex items-center text-sm">
-              <span className="text-red-500 font-medium flex items-center">
-                <TrendingUp className="w-4 h-4 mr-1" />
-                +2%
-              </span>
-              <span className="text-gray-400 ml-2">vs mois précédent</span>
-            </div>
+            <p className="text-sm font-medium text-gray-500 mb-3">{t('finances.byFeeType')}</p>
+            <ul className="space-y-2">
+              {(dashboard?.by_fee_type || []).slice(0, 5).map((row) => (
+                <li key={row.fee_type__name} className="flex justify-between text-sm">
+                  <span className="text-gray-600">{row.fee_type__name}</span>
+                  <span className="font-semibold text-gray-900">{formatMoney(row.total)}</span>
+                </li>
+              ))}
+              {(dashboard?.by_fee_type || []).length === 0 && (
+                <li className="text-sm text-gray-400">{t('common.noData')}</li>
+              )}
+            </ul>
           </div>
         </div>
 
         <div className="glass-light rounded-2xl p-6 lg:col-span-2">
-          <h3 className="text-lg font-bold text-gray-900 mb-4">Évolution des recettes (7 derniers jours)</h3>
+          <h3 className="text-lg font-bold text-gray-900 mb-4">{t('finances.revenueTrend')}</h3>
           <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={revenueData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorAmount" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.3}/>
-                    <stop offset="95%" stopColor="#10B981" stopOpacity={0}/>
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} />
-                <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280', fontSize: 12}} width={60} />
-                <Tooltip />
-                <Area type="monotone" dataKey="amount" stroke="#10B981" strokeWidth={3} fillOpacity={1} fill="url(#colorAmount)" />
-              </AreaChart>
-            </ResponsiveContainer>
+            {chartData.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-gray-400 text-sm">
+                {t('finances.noMonthlyData')}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="colorAmount" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10B981" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} />
+                  <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} width={60} />
+                  <Tooltip formatter={(v) => formatMoney(v)} />
+                  <Area type="monotone" dataKey="amount" stroke="#10B981" strokeWidth={3} fillOpacity={1} fill="url(#colorAmount)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Transactions List */}
       <div className="glass-light rounded-xl overflow-hidden">
         <div className="p-4 border-b border-gray-200 flex flex-col sm:flex-row justify-between items-center gap-4">
-          <h3 className="text-lg font-bold text-gray-900">Transactions Récentes</h3>
-          <div className="flex space-x-3 w-full sm:w-auto">
-            <div className="relative flex-1 sm:w-64">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Search className="h-4 w-4 text-gray-400" />
-              </div>
-              <input
-                type="text"
-                className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
-                placeholder="Chercher une référence..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
+          <h3 className="text-lg font-bold text-gray-900">{t('finances.recentTransactions')}</h3>
+          <div className="relative flex-1 sm:w-64">
+            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+              <Search className="h-4 w-4 text-gray-400" />
             </div>
-            <button className="bg-white border border-gray-300 text-gray-700 px-3 py-2 rounded-lg hover:bg-gray-50 transition-colors shadow-sm flex items-center">
-              <Filter className="w-4 h-4" />
-            </button>
-            <button className="bg-white border border-gray-300 text-gray-700 px-3 py-2 rounded-lg hover:bg-gray-50 transition-colors shadow-sm flex items-center">
-              <Download className="w-4 h-4" />
-            </button>
+            <input
+              type="text"
+              className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
+              placeholder={t('finances.searchPlaceholder')}
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
           </div>
         </div>
-        
+
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Référence</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Élève</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Motif</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Montant</th>
-                <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Statut</th>
-                <th scope="col" className="relative px-6 py-3"><span className="sr-only">Actions</span></th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.reference')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.date')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.student')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.feeType')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.amount')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.status')}</th>
+                <th className="relative px-6 py-3"><span className="sr-only">{t('common.actions')}</span></th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {mockTransactions.map((trx) => (
+              {filtered.map((trx) => (
                 <tr key={trx.id} className="hover:bg-gray-50 transition-colors">
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-primary">
-                    {trx.ref}
-                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-primary">{trx.receipt_number}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{formatDate(trx.created_at || trx.signed_at, dateLocale)}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">{trx.student_nom}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {trx.date}
+                    {trx.fee_type_nom}
+                    <span className="text-xs text-gray-400 block">{trx.payment_method_display}</span>
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">
-                    {trx.student}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {trx.type} <span className="text-xs text-gray-400 block">{trx.method}</span>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">
-                    {trx.amount}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    {getStatusBadge(trx.status)}
-                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">{formatMoney(trx.amount)}</td>
+                  <td className="px-6 py-4 whitespace-nowrap">{getStatusBadge(trx.status)}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                     <div className="flex justify-end space-x-3">
-                      <button className="text-gray-400 hover:text-primary transition-colors flex items-center" title="Télécharger le reçu">
+                      <button
+                        type="button"
+                        disabled={busyId === trx.id}
+                        onClick={() => handleDownload(trx)}
+                        className="text-gray-400 hover:text-primary transition-colors"
+                        title={t('finances.downloadReceipt')}
+                      >
                         <FileText className="w-5 h-5" />
                       </button>
-                      {trx.status === 'Validé' && (
-                        <button className="text-gray-400 hover:text-red-500 transition-colors flex items-center" title="Annuler la transaction">
+                      {trx.status === 'confirmed' && (
+                        <button
+                          type="button"
+                          disabled={busyId === trx.id}
+                          onClick={() => handleCancel(trx)}
+                          className="text-gray-400 hover:text-red-500 transition-colors"
+                          title={t('common.cancel')}
+                        >
                           <XCircle className="w-5 h-5" />
                         </button>
                       )}
@@ -204,6 +280,13 @@ const FinanceDashboard = () => {
                   </td>
                 </tr>
               ))}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-6 py-10 text-center text-sm text-gray-400">
+                    {t('finances.noTransactions')}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

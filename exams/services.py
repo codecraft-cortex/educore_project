@@ -1,9 +1,9 @@
 """
-Gescole – Services Examens & Emploi du temps
+EduCore – Services Examens & Emploi du temps
 """
 import io
 import logging
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 def generate_convocation_pdf(epreuve, student):

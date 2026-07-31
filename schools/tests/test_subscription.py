@@ -1,5 +1,5 @@
 """
-Gescole – Tests politique tarifaire complète + parrainage
+EduCore – Tests politique tarifaire complète + parrainage
 """
 from django.test import TestCase
 from django.utils import timezone

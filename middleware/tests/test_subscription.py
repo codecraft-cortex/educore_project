@@ -1,5 +1,5 @@
 """
-Gescole – Tests du SubscriptionMiddleware
+EduCore – Tests du SubscriptionMiddleware
 Contrôle d'accès selon l'état de l'abonnement.
 """
 from datetime import timedelta

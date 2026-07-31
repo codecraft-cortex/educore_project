@@ -1,5 +1,5 @@
 """
-Gescole – Vues Finances
+EduCore – Vues Finances
 """
 import logging
 from rest_framework.views import APIView
@@ -18,7 +18,7 @@ from .serializers import (
     CancelTransactionSerializer,
 )
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ─────────────────────────────────────────────

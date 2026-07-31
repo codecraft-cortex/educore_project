@@ -1,5 +1,5 @@
 """
-Gescole – Génération de reçus PDF avec QR code
+EduCore – Génération de reçus PDF avec QR code
 """
 import io
 import qrcode
@@ -33,7 +33,7 @@ def generate_receipt_pdf(transaction) -> bytes:
 
     # ── Styles personnalisés ──────────────────────
     title_style = ParagraphStyle(
-        'GescoleTitle',
+        'EduCoreTitle',
         parent=styles['Heading1'],
         fontSize=14,
         textColor=colors.HexColor('#1B4FD8'),
@@ -41,7 +41,7 @@ def generate_receipt_pdf(transaction) -> bytes:
         spaceAfter=2*mm,
     )
     subtitle_style = ParagraphStyle(
-        'GescoleSubtitle',
+        'EduCoreSubtitle',
         parent=styles['Normal'],
         fontSize=9,
         textColor=colors.HexColor('#64748B'),
@@ -167,7 +167,7 @@ def generate_receipt_pdf(transaction) -> bytes:
     content.append(Spacer(1, 5*mm))
 
     # ── QR Code + infos cryptographiques ─────────
-    verify_url = f"{getattr(settings, 'FRONTEND_URL', 'https://gescole.cm')}/verify/{transaction.uuid}"
+    verify_url = f"{getattr(settings, 'FRONTEND_URL', 'https://educore.cm')}/verify/{transaction.uuid}"
     qr_img     = _generate_qr(verify_url)
 
     hash_short = f"{transaction.hash[:24]}..."
@@ -203,7 +203,7 @@ def generate_receipt_pdf(transaction) -> bytes:
         ))
     else:
         content.append(Paragraph(
-            f"Reçu généré par Gescole • gescole.cm • Vérifiable sur : {verify_url}",
+            f"Reçu généré par EduCore • educore.cm • Vérifiable sur : {verify_url}",
             small_style
         ))
 

@@ -1,6 +1,6 @@
-# Gescole — Fichier de Contexte Backend
+# EduCore — Fichier de Contexte Backend
 **Date de génération :** Juillet 2026
-**Projet :** Gescole (déployé localement sous le nom EduPro)
+**Projet :** EduCore (déployé localement sous le nom EduPro)
 **Stack :** Django 4.2 + PostgreSQL + DRF + JWT
 
 ---
@@ -27,7 +27,7 @@ Structure du projet (dossier : ~/Desktop/Projects/EduPro/) :
 ├── finances/        → Transaction, FeeType (traçabilité RSA)
 ├── attendance/      → Attendance, AttendanceSession
 ├── dashboard/       → Statistiques par rôle
-├── superadmin/      → Super Admin central Gescole
+├── superadmin/      → Super Admin central EduCore
 ├── exams/           → Examens, Emploi du temps
 ├── hr/              → RH Personnel (EN COURS)
 └── stock/           → Stocks & Uniformes (EN COURS)
@@ -43,7 +43,7 @@ Structure du projet (dossier : ~/Desktop/Projects/EduPro/) :
 - SubscriptionMiddleware (vérification abonnement + période de grâce)
 - Modèle School + Subscription + CustomUser (5 rôles)
 - JWT configuré (8h access / 30j refresh)
-- CORS wildcard *.gescole.cm
+- CORS wildcard *.educore.cm
 - Docker + Nginx + docker-compose.yml
 - **Tests :** ✅ 0 erreur
 
@@ -116,7 +116,7 @@ Structure du projet (dossier : ~/Desktop/Projects/EduPro/) :
 - Gestion early adopters (20 premières écoles)
 - Backup base de données (pg_dump)
 - Liste des backups disponibles
-- Admin Django personnalisé (GescoleAdminSite)
+- Admin Django personnalisé (EduCoreAdminSite)
 - Permission IsSuperAdmin séparée
 - **Tests :** ✅ 30 tests
 
@@ -172,7 +172,8 @@ Structure du projet (dossier : ~/Desktop/Projects/EduPro/) :
 - Thème couleurs personnalisable par école (Fait, champ `theme_color` ajouté)
 - Champs personnalisés dans les formulaires (Fait)
 - Signature électronique directeur (Fait)
-- Support bilingue FR/EN (Fait, configuration et dossier `locale/` ajoutés)
+- Support bilingue FR/EN (Fait : `LANGUAGES`, `LocaleMiddleware`, `locale/fr|en`)
+  - Langues locales (wolof, haoussa, etc.) : **PAUSE** — traduction participative plus tard
 - Interface de gestion backups (Fait)
 
 ### Étape 6 — Frontend React PWA
@@ -193,7 +194,7 @@ Structure du projet (dossier : ~/Desktop/Projects/EduPro/) :
 
 ### Étape 8 — Déploiement production
 - VPS Ubuntu + Docker Compose
-- Certbot wildcard *.gescole.cm (SSL)
+- Certbot wildcard *.educore.cm (SSL)
 - Nginx configuration finale
 - CI/CD basique (GitHub Actions)
 - Monitoring uptime
@@ -225,8 +226,8 @@ DB_PASSWORD=edupro2026
 DB_HOST=localhost
 DB_PORT=5433
 
-GESCOLE_PRIVATE_KEY_PATH=/home/codecraft/Desktop/Projects/EduPro/.edupro_keys/private_key.pem
-GESCOLE_PUBLIC_KEY_PATH=/home/codecraft/Desktop/Projects/EduPro/.edupro_keys/public_key.pem
+EDUCORE_PRIVATE_KEY_PATH=/home/codecraft/Desktop/Projects/EduPro/.edupro_keys/private_key.pem
+EDUCORE_PUBLIC_KEY_PATH=/home/codecraft/Desktop/Projects/EduPro/.edupro_keys/public_key.pem
 
 DEBUG=True
 SECRET_KEY=dev-secret-key-...

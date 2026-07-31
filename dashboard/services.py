@@ -1,5 +1,5 @@
 """
-Gescole – Services Dashboard & Statistiques
+EduCore – Services Dashboard & Statistiques
 Indicateurs par rôle, graphiques, alertes
 """
 import logging
@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.db.models import Sum, Count, Avg, Q
 from django.db.models.functions import TruncMonth, TruncWeek
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ─────────────────────────────────────────────
@@ -81,6 +81,26 @@ def get_admin_dashboard(school):
     # ── Classes ───────────────────────────────
     total_classes = Classe.objects.for_school(school).filter(is_active=True).count()
 
+    repartition_classes = list(
+        Student.objects.for_school(school)
+        .filter(is_active=True, classe__isnull=False)
+        .values('classe__niveau__nom', 'classe__niveau__ordre')
+        .annotate(value=Count('id'))
+        .order_by('classe__niveau__ordre')
+    )
+    repartition_classes = [
+        {
+            'name': item['classe__niveau__nom'] or 'Autres',
+            'value': item['value'],
+        }
+        for item in repartition_classes
+    ]
+
+    from accounts.models import UserSchool
+    total_profs = UserSchool.objects.filter(
+        school=school, is_active=True, role='teacher', user__is_active=True,
+    ).count()
+
     return {
         "role": "admin",
         "school": school.name,
@@ -94,6 +114,11 @@ def get_admin_dashboard(school):
             "repartition_sexe": {
                 item['sexe']: item['count'] for item in repartition_sexe
             },
+            "repartition_classes": repartition_classes,
+        },
+
+        "professeurs": {
+            "total": total_profs,
         },
 
         "finances": {
@@ -250,10 +275,12 @@ def get_teacher_dashboard(school, user):
         titulaire=user, is_active=True
     ).annotate(nb_eleves=Count('students'))
 
-    # Matières enseignées
+    # Matières enseignées (FK legacy ou co-enseignants M2M)
     mes_matieres = Matiere.objects.for_school(school).filter(
-        enseignant=user, is_active=True
-    ).select_related('classe')
+        is_active=True,
+    ).filter(
+        Q(enseignant=user) | Q(enseignants=user)
+    ).select_related('classe').distinct()
 
     # Présences aujourd'hui pour ses classes
     presences_aujourd_hui = []

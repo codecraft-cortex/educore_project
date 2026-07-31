@@ -1,5 +1,5 @@
 """
-Gescole – Tests étape 5e : Examens & Emploi du temps
+EduCore – Tests étape 5e : Examens & Emploi du temps
 """
 from datetime import date, time, timedelta
 from django.test import TestCase
@@ -19,7 +19,9 @@ def make_school():
     return s
 
 def make_structure(school):
-    user    = User.objects.create_user(username='prof_e', password='test', school=school, role='teacher')
+    from accounts.models import UserSchool
+    user = User.objects.create_user(username='prof_e', password='test', role='readonly')
+    UserSchool.objects.create(user=user, school=school, role='teacher')
     niveau  = Niveau.objects.create(school=school, nom='Terminale', ordre=1)
     classe  = Classe.objects.create(school=school, nom='Tle A', niveau=niveau)
     classe2 = Classe.objects.create(school=school, nom='Tle B', niveau=niveau)

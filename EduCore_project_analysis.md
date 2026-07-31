@@ -1,4 +1,4 @@
-# 🔍 Analyse Complète du Projet EduCore (Gescole)
+# 🔍 Analyse Complète du Projet EduCore (EduCore)
 
 **Date :** 26 juillet 2026  
 **Chemin :** `/home/codecraft/Desktop/Projects/EduCore`
@@ -7,14 +7,14 @@
 
 ## 📋 Vue d'ensemble
 
-**Gescole** est une plateforme SaaS multi-tenant de **gestion scolaire** conçue pour le marché camerounais. Le projet est déployé localement sous le nom **EduPro/EduCore**.
+**EduCore** est une plateforme SaaS multi-tenant de **gestion scolaire** conçue pour le marché camerounais. Le projet est déployé localement sous le nom **EduPro/EduCore**.
 
 | Caractéristique | Détail |
 |---|---|
 | **Framework** | Django 6.0 + Django REST Framework |
 | **Base de données** | PostgreSQL 16 (port 5433), SQLite pour les tests |
 | **Auth** | JWT via SimpleJWT (8h access / 30j refresh) |
-| **Multi-tenant** | Par sous-domaine (`*.gescole.cm`) |
+| **Multi-tenant** | Par sous-domaine (`*.educore.cm`) |
 | **Sécurité financière** | SHA-256 + RSA-2048 (chaîne de hash infalsifiable) |
 | **Génération PDF** | ReportLab (reçus A5, bulletins A4, convocations) |
 | **Import/Export** | pandas + openpyxl (CSV/Excel) |
@@ -55,7 +55,7 @@ graph TD
 | `finances/` | 1 439 | Transactions RSA, Reçus PDF, traçabilité |
 | `attendance/` | 354 | Présences, Sessions d'appel |
 | `dashboard/` | 1 057 | Dashboard adaptatif par rôle, graphiques |
-| `superadmin/` | 1 147 | Admin central Gescole, stats agrégées, backups |
+| `superadmin/` | 1 147 | Admin central EduCore, stats agrégées, backups |
 | `exams/` | 974 | Sessions examen, emplois du temps, conflits |
 | **Total** | **8 871** | — |
 
@@ -72,7 +72,7 @@ graph TD
 ### 2. `accounts/` — Gestion des utilisateurs
 
 - [CustomUser](file:///home/codecraft/Desktop/Projects/EduCore/accounts/models.py) : Hérite de `AbstractUser`, 5 rôles :
-  - `super_admin` — Super Admin central Gescole
+  - `super_admin` — Super Admin central EduCore
   - `admin` — Administrateur d'école
   - `accountant` — Comptable
   - `teacher` — Enseignant
@@ -130,7 +130,7 @@ graph TD
 ### 8. `superadmin/` — Administration centrale
 
 - [services.py](file:///home/codecraft/Desktop/Projects/EduCore/superadmin/services.py) : Stats agrégées (MRR, ARR, écoles actives)
-- [admin.py](file:///home/codecraft/Desktop/Projects/EduCore/superadmin/admin.py) : GescoleAdminSite personnalisé
+- [admin.py](file:///home/codecraft/Desktop/Projects/EduCore/superadmin/admin.py) : EduCoreAdminSite personnalisé
 - Activation manuelle d'abonnement, gestion early adopters, backups pg_dump
 
 ### 9. `exams/` — Examens & Emploi du temps
@@ -242,7 +242,7 @@ L'API expose **~40 endpoints** organisés par domaine métier :
 
 ```mermaid
 gantt
-    title Progression EduCore/Gescole
+    title Progression EduCore/EduCore
     dateFormat X
     axisFormat %s
 

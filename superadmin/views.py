@@ -1,5 +1,5 @@
 """
-Gescole – Vues Super Admin Central
+EduCore – Vues Super Admin Central
 """
 import logging
 from rest_framework.views import APIView
@@ -16,7 +16,7 @@ from .services import (
     list_backups,
 )
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 class GlobalStatsView(APIView):
@@ -60,7 +60,9 @@ class SchoolDetailView(APIView):
         from django.db.models import Sum, Count
 
         nb_students = Student.objects.filter(school=school, is_active=True).count()
-        nb_users    = school.users.filter(is_active=True).count()
+        nb_users    = school.memberships.filter(
+            is_active=True, user__is_active=True,
+        ).count()
         total_tx    = Transaction.objects.filter(
             school=school, status='confirmed'
         ).aggregate(total=Sum('amount'), count=Count('id'))
@@ -193,6 +195,63 @@ class BackupView(APIView):
         result = trigger_backup(backup_type=s.validated_data['backup_type'])
         code   = 200 if result['success'] else 500
         return Response(result, status=code)
+
+
+class GlobalUsersView(APIView):
+    """Liste des comptes plateforme + affiliations école."""
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def get(self, request):
+        from accounts.models import CustomUser
+
+        search = (request.query_params.get('search') or '').strip()
+        qs = CustomUser.objects.prefetch_related(
+            'memberships__school',
+        ).order_by('-date_joined')
+
+        if search:
+            from django.db.models import Q
+            qs = qs.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+            )
+
+        page = max(1, int(request.query_params.get('page', 1)))
+        page_size = min(100, max(1, int(request.query_params.get('page_size', 50))))
+        total = qs.count()
+        start = (page - 1) * page_size
+        rows = []
+        for u in qs[start:start + page_size]:
+            rows.append({
+                'id': u.id,
+                'username': u.username,
+                'email': u.email,
+                'first_name': u.first_name,
+                'last_name': u.last_name,
+                'role': u.role,
+                'is_active': u.is_active,
+                'is_superuser': u.is_superuser,
+                'is_platform_admin': u.is_platform_admin,
+                'date_joined': u.date_joined.isoformat(),
+                'memberships': [
+                    {
+                        'school_id': m.school_id,
+                        'school_name': m.school.name,
+                        'role': m.role,
+                        'is_active': m.is_active,
+                    }
+                    for m in u.memberships.all()
+                ],
+            })
+
+        return Response({
+            'total': total,
+            'page': page,
+            'page_size': page_size,
+            'results': rows,
+        })
 
 
 class EarlyAdopterView(APIView):

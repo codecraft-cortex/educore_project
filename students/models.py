@@ -1,14 +1,75 @@
 """
-Gescole – Modèles Students complets (étape 5b)
+EduCore – Modèles Students complets (étape 5b)
 """
 import uuid
 from django.db import models
 from core.models import TenantModel
 
 
+class CatalogLevel(models.Model):
+    """Niveau du catalogue plateforme (non multi-tenant)."""
+    SYSTEM_CHOICES = [('fr', 'Francophone'), ('en', 'Anglophone')]
+    CYCLE_CHOICES = [('first', 'Premier cycle'), ('second', 'Second cycle')]
+    TRACK_CHOICES = [
+        ('general', 'Général'),
+        ('technical_cap', 'Technique CAP'),
+        ('technical_second', 'Technique 2nd cycle'),
+    ]
+    GROUP_MODE_CHOICES = [
+        ('none', 'Aucun'),
+        ('m1_m5', 'M1–M5'),
+        ('abc', 'A/B/C'),
+        ('form4', 'Form 4 (mode école)'),
+    ]
+    VARIANT_MODE_CHOICES = [
+        ('none', 'Aucune'),
+        ('required', 'Variante obligatoire'),
+    ]
+
+    code = models.SlugField(max_length=40, unique=True)
+    system = models.CharField(max_length=5, choices=SYSTEM_CHOICES)
+    cycle = models.CharField(max_length=10, choices=CYCLE_CHOICES)
+    track = models.CharField(max_length=20, choices=TRACK_CHOICES, default='general')
+    label = models.CharField(max_length=80)
+    label_en = models.CharField(max_length=80, blank=True, default='')
+    ordre = models.PositiveIntegerField(default=0)
+    group_mode = models.CharField(max_length=10, choices=GROUP_MODE_CHOICES, default='none')
+    variant_mode = models.CharField(max_length=10, choices=VARIANT_MODE_CHOICES, default='none')
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "Niveau catalogue"
+        verbose_name_plural = "Niveaux catalogue"
+        ordering = ['ordre', 'code']
+
+    def __str__(self):
+        return f"{self.system.upper()} · {self.label}"
+
+
+class CatalogVariant(models.Model):
+    """Variante / série / spécialité rattachée à un niveau catalogue."""
+    level = models.ForeignKey(CatalogLevel, on_delete=models.CASCADE, related_name='variants')
+    code = models.CharField(max_length=20)
+    label = models.CharField(max_length=120)
+    bloc = models.CharField(max_length=40, blank=True)
+    ordre = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "Variante catalogue"
+        ordering = ['level__ordre', 'ordre', 'code']
+        unique_together = [('level', 'code')]
+
+    def __str__(self):
+        return f"{self.level.code}:{self.code}"
+
+
 class Niveau(TenantModel):
     nom   = models.CharField(max_length=50)
     ordre = models.PositiveIntegerField(default=0)
+    catalog_level = models.ForeignKey(
+        CatalogLevel, on_delete=models.SET_NULL, null=True, blank=True, related_name='niveaux',
+    )
     class Meta:
         verbose_name = "Niveau"
         ordering = ['ordre']
@@ -20,6 +81,9 @@ class Serie(TenantModel):
     nom         = models.CharField(max_length=50)
     description = models.CharField(max_length=200, blank=True)
     niveau      = models.ForeignKey(Niveau, on_delete=models.CASCADE, related_name='series')
+    catalog_variant = models.ForeignKey(
+        CatalogVariant, on_delete=models.SET_NULL, null=True, blank=True, related_name='series',
+    )
     class Meta:
         verbose_name = "Série"
         unique_together = [('school', 'nom', 'niveau')]
@@ -31,6 +95,14 @@ class Classe(TenantModel):
     niveau       = models.ForeignKey(Niveau, on_delete=models.PROTECT, related_name='classes')
     serie        = models.ForeignKey(Serie, on_delete=models.SET_NULL, null=True, blank=True, related_name='classes')
     section      = models.CharField(max_length=10, blank=True)
+    catalog_level = models.ForeignKey(
+        CatalogLevel, on_delete=models.SET_NULL, null=True, blank=True, related_name='classes',
+    )
+    catalog_variant = models.ForeignKey(
+        CatalogVariant, on_delete=models.SET_NULL, null=True, blank=True, related_name='classes',
+    )
+    group_code = models.CharField(max_length=10, blank=True)
+    annee_scolaire = models.CharField(max_length=9, blank=True, default='')
     titulaire    = models.ForeignKey('accounts.CustomUser', on_delete=models.SET_NULL, null=True, blank=True, related_name='classes_titulaire')
     effectif_max = models.PositiveIntegerField(default=60)
     is_active    = models.BooleanField(default=True)
@@ -43,12 +115,112 @@ class Classe(TenantModel):
     def effectif_actuel(self): return self.students.filter(is_active=True).count()
 
 
+class SchoolClassOffer(TenantModel):
+    """Offre de classe cochée par l'école pour une année scolaire."""
+    annee_scolaire = models.CharField(max_length=9)
+    catalog_level = models.ForeignKey(CatalogLevel, on_delete=models.CASCADE, related_name='offers')
+    catalog_variant = models.ForeignKey(
+        CatalogVariant, on_delete=models.CASCADE, null=True, blank=True, related_name='offers',
+    )
+    group_code = models.CharField(max_length=10, blank=True, default='')
+    is_active = models.BooleanField(default=True)
+    classe = models.OneToOneField(
+        Classe, on_delete=models.SET_NULL, null=True, blank=True, related_name='offer',
+    )
+
+    class Meta:
+        verbose_name = "Offre de classe"
+        ordering = ['catalog_level__ordre', 'catalog_variant__ordre', 'group_code']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['school', 'annee_scolaire', 'catalog_level', 'catalog_variant', 'group_code'],
+                name='uniq_school_class_offer',
+                nulls_distinct=False,
+            ),
+        ]
+
+    def __str__(self):
+        parts = [self.catalog_level.label]
+        if self.catalog_variant_id:
+            parts.append(self.catalog_variant.code)
+        if self.group_code:
+            parts.append(self.group_code)
+        return f"{self.school_id}: {' '.join(parts)}"
+
+
+class CatalogSubject(models.Model):
+    """Matière du catalogue plateforme."""
+    SYSTEM_CHOICES = [('fr', 'Francophone'), ('en', 'Anglophone'), ('both', 'Les deux')]
+    code = models.SlugField(max_length=40, unique=True)
+    label = models.CharField(max_length=120)
+    label_en = models.CharField(max_length=120, blank=True, default='')
+    system = models.CharField(max_length=10, choices=SYSTEM_CHOICES, default='fr')
+    category = models.CharField(max_length=40, blank=True, default='')
+    ordre = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "Matière catalogue"
+        ordering = ['ordre', 'code']
+
+    def __str__(self):
+        return f"{self.code} — {self.label}"
+
+    def localized_label(self, lang='fr'):
+        if lang and str(lang).startswith('en') and self.label_en:
+            return self.label_en
+        return self.label
+
+
+class CatalogSubjectBinding(models.Model):
+    """Rattache une matière catalogue à des niveaux / variantes."""
+    subject = models.ForeignKey(CatalogSubject, on_delete=models.CASCADE, related_name='bindings')
+    level_codes = models.JSONField(default=list, blank=True)
+    variant_codes = models.JSONField(default=list, blank=True,
+                                     help_text="Vide = toutes les variantes du niveau")
+    default_coefficient = models.DecimalField(max_digits=4, decimal_places=2, default=1)
+    is_core = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "Liaison matière catalogue"
+        ordering = ['subject__ordre', 'id']
+
+    def __str__(self):
+        return f"{self.subject.code} → {self.level_codes}"
+
+
+class SchoolSubjectOffer(TenantModel):
+    """Matières cochées par l'école."""
+    catalog_subject = models.ForeignKey(
+        CatalogSubject, on_delete=models.CASCADE, related_name='school_offers',
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "Offre de matière"
+        unique_together = [('school', 'catalog_subject')]
+
+    def __str__(self):
+        return f"{self.school_id}:{self.catalog_subject.code}"
+
+
 class Matiere(TenantModel):
     nom         = models.CharField(max_length=100)
     code        = models.CharField(max_length=20, blank=True)
     coefficient = models.DecimalField(max_digits=4, decimal_places=2, default=1)
     classe      = models.ForeignKey(Classe, on_delete=models.CASCADE, related_name='matieres')
-    enseignant  = models.ForeignKey('accounts.CustomUser', on_delete=models.SET_NULL, null=True, blank=True, related_name='matieres_enseignees')
+    catalog_subject = models.ForeignKey(
+        CatalogSubject, on_delete=models.SET_NULL, null=True, blank=True, related_name='matieres',
+    )
+    # Compat / titulaire principal (1er enseignant) — préférer `enseignants` (M2M)
+    enseignant  = models.ForeignKey(
+        'accounts.CustomUser', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='matieres_enseignees',
+    )
+    enseignants = models.ManyToManyField(
+        'accounts.CustomUser', blank=True, related_name='matieres_assignees',
+    )
     is_active   = models.BooleanField(default=True)
     class Meta:
         verbose_name = "Matière"
@@ -56,10 +228,32 @@ class Matiere(TenantModel):
         unique_together = [('school', 'classe', 'nom')]
     def __str__(self): return f"{self.nom} ({self.classe.nom}) — coef {self.coefficient}"
 
+    def sync_primary_enseignant(self):
+        """Aligne le FK legacy `enseignant` sur le premier du M2M."""
+        primary = self.enseignants.order_by('id').first()
+        primary_id = primary.id if primary else None
+        if self.enseignant_id != primary_id:
+            self.enseignant_id = primary_id
+            self.save(update_fields=['enseignant', 'updated_at'])
+
+    def set_enseignants(self, users):
+        self.enseignants.set(users)
+        self.sync_primary_enseignant()
+
+    def add_enseignant(self, user):
+        self.enseignants.add(user)
+        self.sync_primary_enseignant()
+
+    def remove_enseignant(self, user):
+        self.enseignants.remove(user)
+        self.sync_primary_enseignant()
+
 
 class Student(TenantModel):
     SEXE_CHOICES = [('M', 'Masculin'), ('F', 'Féminin')]
     STATUS_CHOICES = [('active','Actif'),('inactive','Inactif'),('transferred','Transféré'),('graduated','Diplômé')]
+    SYSTEM_CHOICES = [('fr', 'Francophone'), ('en', 'Anglophone')]
+    TRACK_CHOICES = [('general', 'Général'), ('technical', 'Technique')]
     matricule        = models.CharField(max_length=50)
     nom              = models.CharField(max_length=100)
     prenom           = models.CharField(max_length=100)
@@ -68,6 +262,9 @@ class Student(TenantModel):
     lieu_naissance   = models.CharField(max_length=100, blank=True)
     nationalite      = models.CharField(max_length=50, blank=True, default='Camerounaise')
     photo            = models.ImageField(upload_to='students/', blank=True, null=True)
+    education_system = models.CharField(max_length=5, choices=SYSTEM_CHOICES, blank=True, default='')
+    track            = models.CharField(max_length=20, choices=TRACK_CHOICES, blank=True, default='')
+    is_redoublant    = models.BooleanField(default=False)
     classe           = models.ForeignKey(Classe, on_delete=models.SET_NULL, null=True, blank=True, related_name='students')
     annee_scolaire   = models.CharField(max_length=9, default='2025-2026')
     date_inscription = models.DateField(auto_now_add=True)

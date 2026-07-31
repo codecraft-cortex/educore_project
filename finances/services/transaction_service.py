@@ -1,5 +1,5 @@
 """
-Gescole – Service de traçabilité financière COMPLET
+EduCore – Service de traçabilité financière COMPLET
 SHA-256 + RSA-2048 avec PSS padding
 Étape 5 — Version production
 """
@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.exceptions import InvalidSignature
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 class TransactionService:
@@ -29,12 +29,15 @@ class TransactionService:
                payment_method, recorded_by, notes='', offline_uuid=None):
         """
         Crée une transaction signée et l'ajoute à la chaîne de hash.
-        Utilise SELECT FOR UPDATE pour éviter les race conditions.
+        Verrouille l'école (chaîne vide) puis la dernière TX pour éviter les races.
         """
+        from schools.models import School
         from finances.models import Transaction
         from finances.utils import generate_receipt_number
 
-        # Verrouiller la dernière transaction de l'école
+        # Verrou tenant : protège aussi le cas GENESIS (aucune TX à locker)
+        school = School.objects.select_for_update().get(pk=school.pk)
+
         last_tx = (
             Transaction.objects
             .for_school(school)
@@ -227,20 +230,22 @@ class TransactionService:
     @staticmethod
     def _load_private_key():
         """Charge la clé privée RSA depuis le chemin configuré."""
-        path = getattr(settings, 'GESCOLE_PRIVATE_KEY_PATH', '/etc/gescole/private_key.pem')
+        path = getattr(settings, 'EDUCORE_PRIVATE_KEY_PATH', '/etc/educore/private_key.pem')
         with open(path, 'rb') as f:
             return serialization.load_pem_private_key(f.read(), password=None)
 
     @staticmethod
     def _load_public_key():
         """Charge la clé publique RSA depuis le chemin configuré."""
-        path = getattr(settings, 'GESCOLE_PUBLIC_KEY_PATH', '/etc/gescole/public_key.pem')
+        path = getattr(settings, 'EDUCORE_PUBLIC_KEY_PATH', '/etc/educore/public_key.pem')
         with open(path, 'rb') as f:
             return serialization.load_pem_public_key(f.read())
 
     @staticmethod
     def _sign(tx_hash: str) -> str:
         """Signe le hash SHA-256 avec la clé privée RSA. Retourne la signature en hex."""
+        from django.conf import settings
+
         try:
             private_key = TransactionService._load_private_key()
             signature   = private_key.sign(
@@ -253,20 +258,31 @@ class TransactionService:
             )
             return signature.hex()
         except FileNotFoundError:
-            # Clé privée absente → mode dégradé (dev sans clés)
-            logger.warning("[Tracabilite] Clé privée introuvable — signature provisoire activée")
-            return f"NO_KEY:{tx_hash[:32]}"
+            # Clé privée absente → mode dégradé uniquement en DEBUG
+            if settings.DEBUG:
+                logger.warning("[Tracabilite] Clé privée introuvable — signature provisoire activée")
+                return f"NO_KEY:{tx_hash[:32]}"
+            logger.error("[Tracabilite] Clé privée introuvable en production")
+            raise
         except Exception as e:
-            logger.error(f"[Tracabilite] Erreur signature RSA : {e}")
-            return f"ERROR:{tx_hash[:32]}"
+            if settings.DEBUG:
+                logger.error(f"[Tracabilite] Erreur signature RSA : {e}")
+                return f"ERROR:{tx_hash[:32]}"
+            logger.error(f"[Tracabilite] Erreur signature RSA (production) : {e}")
+            raise
 
     @staticmethod
     def _verify_signature(tx_hash: str, signature_hex: str) -> bool:
         """Vérifie la signature RSA d'un hash. Retourne True si valide."""
-        # Signature provisoire (sans clés)
+        from django.conf import settings
+
+        # Signature provisoire : acceptée uniquement en DEBUG
         if signature_hex.startswith('NO_KEY:') or signature_hex.startswith('ERROR:') or signature_hex.startswith('PROVISIONAL:'):
-            logger.warning("[Tracabilite] Signature provisoire détectée — vérification ignorée")
-            return True  # On accepte en dev, False en production
+            if settings.DEBUG:
+                logger.warning("[Tracabilite] Signature provisoire détectée — vérification ignorée (DEBUG)")
+                return True
+            logger.error("[Tracabilite] Signature provisoire rejetée hors DEBUG")
+            return False
 
         try:
             public_key = TransactionService._load_public_key()

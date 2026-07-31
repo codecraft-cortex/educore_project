@@ -1,5 +1,5 @@
 """
-Gescole – Managers multi-tenant
+EduCore – Managers multi-tenant
 """
 from django.db import models
 

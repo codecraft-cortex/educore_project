@@ -1,5 +1,5 @@
 """
-Gescole – SubscriptionMiddleware
+EduCore – SubscriptionMiddleware
 Politique tarifaire unique Premium :
 - Actif : accès normal
 - Période de grâce (7j) : accès avec avertissement
@@ -10,14 +10,18 @@ from django.utils import timezone
 from django.http import JsonResponse
 from django.conf import settings
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 PUBLIC_PATHS = frozenset([
     '/api/auth/login/',
     '/api/auth/refresh/',
+    '/api/auth/select-school/',
+    '/api/auth/switch-school/',
     '/api/health/',
     '/api/verify/',
     '/api/schools/pricing/',
+    '/api/schools/referral/validate/',
+    '/api/schools/register/',
     '/admin/',
 ])
 
@@ -45,7 +49,7 @@ class SubscriptionMiddleware:
                 "school":  school.name,
                 "pricing": {
                     "first_price": 20000,
-                    "message":    "Contactez Gescole pour souscrire — 20 000 FCFA/mois",
+                    "message":    "Contactez EduCore pour souscrire — 20 000 FCFA/mois",
                 },
             }, status=403)
 

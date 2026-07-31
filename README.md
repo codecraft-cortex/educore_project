@@ -1,40 +1,76 @@
-# Gescole — Étape 1 : Structure de base
+# EduCore
 
-## Installation
+Multi-tenant school management SaaS for Cameroon (Django REST + React/Vite SPA).
+
+**Single public URL** (e.g. `myeducoreapp.com`). Tenancy is carried in the JWT (`school_id` + `role`) after login — not via school subdomains.
+
+## Stack
+
+| Layer | Tech |
+|-------|------|
+| API | Django 6, DRF, SimpleJWT |
+| DB | PostgreSQL (SQLite for unit tests) |
+| Frontend | React 19, Vite, Tailwind 4, PWA / Dexie offline |
+| Integrity | Finance hash chain + RSA signatures |
+
+## Apps
+
+| App | Role |
+|-----|------|
+| `core` | Tenant model/manager, permissions |
+| `schools` | Schools, subscriptions, referrals |
+| `accounts` | CustomUser, **UserSchool** affiliations, JWT auth |
+| `students` | Niveaux, classes, élèves, notes, bulletins |
+| `finances` | Fee types, append-only transactions, receipts |
+| `attendance` | Présences (bulk + offline sync) |
+| `exams` | Sessions, épreuves, emploi du temps, conflits |
+| `hr` | Personnel, contrats, absences, paie |
+| `stock` | Articles & mouvements |
+| `dashboard` | School KPIs |
+| `superadmin` | Platform ops, backups (`pg_dump`) |
+| `middleware` | JWT tenant + subscription middleware |
+
+## Auth & multi-school
+
+1. `POST /api/auth/login/` → credentials only; returns `affiliations`.
+2. One affiliation → JWT includes `school_id` + `role` immediately.
+3. Several affiliations → pick on `/select-school` via `POST /api/auth/select-school/`.
+4. Header school switcher calls `POST /api/auth/switch-school/` (new tokens, no logout).
+5. Platform `super_admin` may omit `school_id`.
+
+## Quick start
 
 ```bash
-# 1. Installer les dépendances
+python -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-
-# 2. Configurer l'environnement
-cp .env.example .env
-# Éditer .env avec vos valeurs
-
-# 3. Appliquer les migrations
+cp .env.example .env   # set SECRET_KEY, DB_*, DEBUG=True for local
 python manage.py migrate
-
-# 4. Créer un superutilisateur
 python manage.py createsuperuser
-
-# 5. Lancer le serveur
 python manage.py runserver
 ```
 
-## Structure des dossiers
+Frontend:
 
-```
-EduPro/
-├── edupro/          → Configuration Django (settings, urls, wsgi)
-├── middleware/      → TenantMiddleware + SubscriptionMiddleware
-├── core/            → TenantModel, TenantManager, Permissions
-├── schools/         → Modèles School et Subscription
-├── accounts/        → CustomUser (5 rôles)
-├── students/        → (Étape 2)
-├── finances/        → (Étape 2)
-├── attendance/      → (Étape 2)
-└── manage.py
+```bash
+cd frontend
+cp .env.example .env   # optional VITE_API_URL
+npm install
+npm run dev
 ```
 
-## Note importante
-Le fichier `edupro/settings.py` REMPLACE le settings.py original.
-Faire une sauvegarde avant de remplacer.
+Docker: see [DEPLOY.md](DEPLOY.md).
+
+## Roles
+
+Platform: `super_admin`. Per school (UserSchool): `admin` · `accountant` · `teacher` · `readonly`.
+
+## Tests & CI
+
+```bash
+python manage.py test
+cd frontend && npm run lint && npm run build
+```
+
+## Production
+
+`DEBUG=False` refuses a default `SECRET_KEY`. Backups need PostgreSQL + `pg_dump`. See [DEPLOY.md](DEPLOY.md).

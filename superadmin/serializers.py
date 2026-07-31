@@ -1,5 +1,5 @@
 """
-Gescole – Serializers Super Admin
+EduCore – Serializers Super Admin
 """
 from rest_framework import serializers
 from schools.models import Subscription

@@ -1,5 +1,5 @@
 """
-Gescole – Vues Attendance
+EduCore – Vues Attendance
 """
 import logging
 from rest_framework.views import APIView
@@ -16,7 +16,7 @@ from .serializers import (
     BulkAttendanceSerializer,
 )
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 class AttendanceSessionListView(APIView):

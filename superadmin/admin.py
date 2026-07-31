@@ -1,5 +1,5 @@
 """
-Gescole – Admin Django personnalisé pour le Super Admin
+EduCore – Admin Django personnalisé pour le Super Admin
 Interface enrichie avec toutes les infos clés
 """
 from django.contrib import admin
@@ -13,9 +13,9 @@ from schools.models import School, Subscription, Referral
 # ─────────────────────────────────────────────
 # Site admin personnalisé
 # ─────────────────────────────────────────────
-class GescoleAdminSite(AdminSite):
-    site_header  = "Gescole — Administration Centrale"
-    site_title   = "Gescole Admin"
+class EduCoreAdminSite(AdminSite):
+    site_header  = "EduCore — Administration Centrale"
+    site_title   = "EduCore Admin"
     index_title  = "Tableau de bord Super Admin"
 
     def index(self, request, extra_context=None):
@@ -39,7 +39,7 @@ class GescoleAdminSite(AdminSite):
         return super().index(request, extra_context)
 
 
-gescole_admin = GescoleAdminSite(name='gescole_admin')
+educore_admin = EduCoreAdminSite(name='educore_admin')
 
 
 # ─────────────────────────────────────────────
@@ -62,7 +62,7 @@ class SubscriptionInlineAdmin(admin.StackedInline):
     ]
 
 
-@admin.register(School, site=gescole_admin)
+@admin.register(School, site=educore_admin)
 class SchoolAdmin(admin.ModelAdmin):
     list_display = [
         'name', 'subdomain', 'city', 'is_active',
@@ -133,7 +133,7 @@ class SchoolAdmin(admin.ModelAdmin):
     early_tag.short_description = "Early"
 
 
-@admin.register(Subscription, site=gescole_admin)
+@admin.register(Subscription, site=educore_admin)
 class SubscriptionAdmin(admin.ModelAdmin):
     list_display  = ['school', 'plan_tag', 'end_date', 'is_active',
                      'status_tag', 'amount_paid', 'renewal_count', 'loyalty_active']
@@ -169,7 +169,7 @@ class SubscriptionAdmin(admin.ModelAdmin):
     status_tag.short_description = "Statut"
 
 
-@admin.register(Referral, site=gescole_admin)
+@admin.register(Referral, site=educore_admin)
 class ReferralAdmin(admin.ModelAdmin):
     list_display  = ['referrer', 'referred', 'is_valid', 'created_at']
     list_filter   = ['is_valid']

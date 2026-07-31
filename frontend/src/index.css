@@ -3,10 +3,8 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    EduCore Design System — Glassmorphism Dark
    Apple-inspired, 60fps-optimised, accessibility-first
+   Fonts load from index.html (Inter, Manrope, Instrument Serif, etc.)
 ═══════════════════════════════════════════════════════════════════════════ */
-
-/* ── Google Fonts ── */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
 
 :root {
   /* ── EduCore Charte Graphique — Palette Principale & Secondaire ── */
@@ -142,7 +140,8 @@
   --color-secondary: var(--c-success);
   --color-background: var(--bg-scene);
   --color-surface: var(--glass-bg-card);
-  --color-border: var(--glass-border);
+  /* Soft slate for product UI borders (avoids currentColor / pure black edges) */
+  --color-border: #e2e8f0;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -426,23 +425,25 @@ body {
 
 /* ═══════════════════════════════════════════════════════════════════════════
    Interactive base states
+   Keep inside @layer base so Tailwind utilities (bg-*, border-*) can override.
 ═══════════════════════════════════════════════════════════════════════════ */
 
-button, [role="button"] {
-  cursor: pointer;
-  border: none;
-  background: none;
-}
+@layer base {
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
 
-a {
-  color: inherit;
-  text-decoration: none;
-}
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
 
-:focus-visible {
-  outline: 2px solid var(--c-brand);
-  outline-offset: 2px;
-  border-radius: var(--r-sm);
+  :focus-visible {
+    outline: 2px solid var(--c-brand);
+    outline-offset: 2px;
+    border-radius: var(--r-sm);
+  }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

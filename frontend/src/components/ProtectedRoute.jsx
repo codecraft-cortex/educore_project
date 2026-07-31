@@ -1,9 +1,10 @@
 import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
-const ProtectedRoute = ({ allowedRoles }) => {
-  const { user, loading } = useAuth();
+const ProtectedRoute = ({ allowedRoles, requireSchool = true }) => {
+  const { user, loading, activeSchool, effectiveRole } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -17,8 +18,29 @@ const ProtectedRoute = ({ allowedRoles }) => {
     return <Navigate to="/login" replace />;
   }
 
-  if (allowedRoles && !allowedRoles.includes(user.role)) {
-    return <Navigate to="/unauthorized" replace />;
+  const isPlatformAdmin =
+    Boolean(user?.is_platform_admin) ||
+    Boolean(user?.is_superuser) ||
+    user?.role === 'super_admin';
+
+  if (
+    requireSchool &&
+    !isPlatformAdmin &&
+    !activeSchool &&
+    location.pathname !== '/select-school'
+  ) {
+    return <Navigate to="/select-school" replace />;
+  }
+
+  if (allowedRoles) {
+    // Créateur / ops plateforme : accès total (école + console)
+    if (isPlatformAdmin) {
+      return <Outlet />;
+    }
+    const roleOk = effectiveRole && allowedRoles.includes(effectiveRole);
+    if (!roleOk) {
+      return <Navigate to="/unauthorized" replace />;
+    }
   }
 
   return <Outlet />;

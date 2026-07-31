@@ -7,12 +7,12 @@ import api from './api';
 
 /**
  * Récupérer la liste des élèves avec pagination, recherche et filtres.
- * GET /api/students/?search=&classe_id=&status=&page=&page_size=
+ * GET /api/students/?search=&classe=&status=&page=&page_size=
  */
 export const fetchStudents = async ({ search = '', classeId = '', status = '', page = 1, pageSize = 20 } = {}) => {
   const params = {};
   if (search) params.search = search;
-  if (classeId) params.classe_id = classeId;
+  if (classeId) params.classe = classeId;
   if (status) params.status = status;
   if (page) params.page = page;
   if (pageSize) params.page_size = pageSize;
@@ -58,7 +58,7 @@ export const deleteStudent = async (id) => {
 };
 
 /**
- * Importer un fichier d'élèves (CSV / Excel).
+ * Importer un fichier d'élèves (Excel).
  * POST /api/students/import/
  */
 export const importStudentsFile = async (formData) => {
@@ -69,12 +69,14 @@ export const importStudentsFile = async (formData) => {
 };
 
 /**
- * Exporter la liste des élèves (Excel).
- * GET /api/students/export/
+ * Exporter la liste des élèves (excel | pdf | word).
+ * GET /api/students/export/?format=
  */
-export const exportStudentsFile = async (classeId = '') => {
+export const exportStudentsFile = async (classeId = '', format = 'excel') => {
+  const params = { format };
+  if (classeId) params.classe = classeId;
   const response = await api.get('/students/export/', {
-    params: { classe_id: classeId },
+    params,
     responseType: 'blob',
   });
   return response.data;

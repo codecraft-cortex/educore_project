@@ -1,5 +1,5 @@
 """
-Gescole – Admin Stocks
+EduCore – Admin Stocks
 """
 from django.contrib import admin
 from .models import ArticleStock, MouvementStock

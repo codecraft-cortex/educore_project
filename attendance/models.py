@@ -1,5 +1,5 @@
 """
-Gescole – Modèles Attendance (Présences)
+EduCore – Modèles Attendance (Présences)
 """
 from django.db import models
 from core.models import TenantModel

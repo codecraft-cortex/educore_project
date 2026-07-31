@@ -1,12 +1,30 @@
 """
-Gescole – URLs racine
+EduCore – URLs racine
+
+L’UI React tourne sur Vite (ex. http://localhost:5173).
+Ce process Django sert uniquement /admin/ et /api/*.
 """
 from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
+from django.shortcuts import redirect
+from django.http import HttpResponse
+
+
+def root(_request):
+    """Évite un 404 opaque sur / — renvoie vers l’admin en DEBUG."""
+    if settings.DEBUG:
+        return redirect('/admin/')
+    return HttpResponse(
+        'EduCore API. Use the frontend app or /admin/.',
+        content_type='text/plain',
+        status=200,
+    )
+
 
 urlpatterns = [
+    path('', root, name='root'),
     path('admin/', admin.site.urls),
     path('api/auth/',      include('accounts.urls')),
     path('api/schools/',   include('schools.urls')),

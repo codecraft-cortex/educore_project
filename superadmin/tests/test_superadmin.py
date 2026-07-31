@@ -1,8 +1,8 @@
 """
-Gescole – Tests étape 5d : Super Admin Central
+EduCore – Tests étape 5d : Super Admin Central
 """
 import uuid
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from datetime import timedelta
@@ -216,39 +216,47 @@ class ManualActivationTests(TestCase):
 # ─────────────────────────────────────────────
 class BackupTests(TestCase):
 
-    def test_backup_full(self):
+    def test_backup_requires_postgresql(self):
+        """Sous SQLite (tests), le backup doit échouer clairement — pas de succès simulé."""
         result = trigger_backup(backup_type='full')
-        self.assertIn('success', result)
-        self.assertIn('filename', result)
+        self.assertFalse(result['success'])
+        self.assertIn('error', result)
         self.assertIn('full', result['filename'])
 
-    def test_backup_finances(self):
+    def test_backup_finances_fails_without_postgres(self):
         result = trigger_backup(backup_type='finances')
-        # Le backup peut échouer en test (DB test != DB prod) mais le fichier est créé
+        self.assertFalse(result['success'])
         self.assertIn('finances', result['filename'])
-        self.assertIn('success', result)
 
-    def test_backup_schools(self):
+    def test_backup_schools_fails_without_postgres(self):
         result = trigger_backup(backup_type='schools')
+        self.assertFalse(result['success'])
         self.assertIn('schools', result['filename'])
-        self.assertIn('success', result)
 
-    def test_list_backups_apres_creation(self):
-        trigger_backup(backup_type='full')
+    def test_list_backups_returns_list(self):
         backups = list_backups()
         self.assertIsInstance(backups, list)
-        # En environnement de test, le fichier est toujours créé (même si pg_dump échoue)
-        # On vérifie juste que la fonction retourne une liste
 
     def test_backup_contient_timestamp(self):
         result = trigger_backup(backup_type='full')
         self.assertIn('timestamp', result)
         self.assertEqual(len(result['timestamp']), 15)  # YYYYMMDD_HHMMSS
 
-    def test_backup_retourne_taille(self):
-        result = trigger_backup(backup_type='full')
-        self.assertIn('size_bytes', result)
-        self.assertGreaterEqual(result['size_bytes'], 0)
+    def test_missing_pg_dump_fails(self):
+        from unittest.mock import patch
+        fake_db = {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': 'educore_db',
+            'USER': 'u',
+            'PASSWORD': 'p',
+            'HOST': 'localhost',
+            'PORT': '5432',
+        }
+        with override_settings(DATABASES={'default': fake_db}):
+            with patch('shutil.which', return_value=None):
+                result = trigger_backup(backup_type='full')
+        self.assertFalse(result['success'])
+        self.assertIn('pg_dump', result['error'])
 
 
 # ─────────────────────────────────────────────

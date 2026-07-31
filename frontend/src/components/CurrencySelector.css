@@ -1,0 +1,136 @@
+.cur-sel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  width: 100%;
+}
+
+.cur-sel-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+.cur-sel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.cur-bubble {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 60px;
+  min-height: 42px;
+  padding: 0.4rem 0.8rem;
+  margin: 0;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #4b5563;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
+}
+
+.cur-bubble-code {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+}
+
+.cur-bubble-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(4px);
+  width: max-content;
+  max-width: 200px;
+  padding: 0.35rem 0.55rem;
+  border-radius: 8px;
+  background: #111827;
+  color: #f9fafb;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+  z-index: 5;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.22);
+}
+
+.cur-bubble-tip::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -5px;
+  border: 5px solid transparent;
+  border-top-color: #111827;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cur-bubble:hover {
+    border-color: rgba(37, 99, 235, 0.45);
+    color: #1d4ed8;
+    transform: translateY(-1px);
+  }
+
+  .cur-bubble:hover .cur-bubble-tip,
+  .cur-bubble:focus-visible .cur-bubble-tip {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+.cur-bubble:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.cur-bubble.is-active {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28);
+}
+
+.cur-bubble.is-active:hover {
+  color: #fff;
+  border-color: transparent;
+}
+
+/* Compact variant (hero specimen) */
+.cur-sel--compact .cur-sel-label {
+  display: none;
+}
+
+.cur-sel--compact .cur-bubble {
+  min-width: 44px;
+  min-height: 30px;
+  padding: 0.28rem 0.55rem;
+}
+
+.cur-sel--compact .cur-bubble-code {
+  font-size: 11px;
+}

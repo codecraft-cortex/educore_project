@@ -1,5 +1,5 @@
 """
-Gescole – Admin RH
+EduCore – Admin RH
 """
 from django.contrib import admin
 from .models import Personnel, Contrat, AbsencePersonnel, FichePaie

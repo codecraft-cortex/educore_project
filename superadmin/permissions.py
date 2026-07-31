@@ -1,12 +1,12 @@
 """
-Gescole – Permission Super Admin uniquement
+EduCore – Permission Super Admin uniquement
 """
 from rest_framework.permissions import BasePermission
 
 
 class IsSuperAdmin(BasePermission):
-    """Réservé au super administrateur Gescole (pas aux admins des écoles)."""
-    message = "Accès refusé : droits super administrateur Gescole requis."
+    """Réservé au super administrateur EduCore (pas aux admins des écoles)."""
+    message = "Accès refusé : droits super administrateur EduCore requis."
 
     def has_permission(self, request, view):
         return (

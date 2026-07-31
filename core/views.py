@@ -10,7 +10,7 @@ class HealthCheckView(APIView):
     def get(self, request):
         return Response({
             "status":  "ok",
-            "service": "Gescole API",
+            "service": "EduCore API",
             "time":    timezone.now().isoformat(),
             "school":  request.school.name if getattr(request, 'school', None) else None,
         })

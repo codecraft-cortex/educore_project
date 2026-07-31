@@ -1,5 +1,5 @@
 """
-Gescole – Tests de finances.utils.generate_receipt_number
+EduCore – Tests de finances.utils.generate_receipt_number
 """
 from django.test import TestCase
 from django.contrib.auth import get_user_model
@@ -18,10 +18,11 @@ class GenerateReceiptNumberTests(TestCase):
     def setUp(self):
         self.school = School.objects.create(name="Lycée Test", subdomain="lycee-test")
         self.other_school = School.objects.create(name="Autre Lycée", subdomain="autre")
+        from accounts.models import UserSchool
         self.user = User.objects.create_user(
-            username='caissier', password='test1234',
-            school=self.school, role='accountant',
+            username='caissier', password='test1234', role='readonly',
         )
+        UserSchool.objects.create(user=self.user, school=self.school, role='accountant')
         self.niveau = Niveau.objects.create(school=self.school, nom='Terminale', ordre=1)
         self.classe = Classe.objects.create(school=self.school, nom='Tle A', niveau=self.niveau)
         self.student = Student.objects.create(

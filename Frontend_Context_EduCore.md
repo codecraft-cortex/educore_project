@@ -4,7 +4,7 @@
 │  Durée estimée : 2-3 jours                                 │
 ├─────────────────────────────────────────────────────────────┤
 │  → Initialisation React (Vite + Tailwind + React Router)   │
-│  → Structure des dossiers et charte UI/UX Gescole          │
+│  → Structure des dossiers et charte UI/UX EduCore          │
 │  → Page de login (JWT, stockage token)                     │
 │  → Gestion des rôles (admin, comptable, enseignant)        │
 │  → Layout principal (sidebar, header, zone contenu)        │
@@ -100,7 +100,8 @@
 │  → Gestion utilisateurs de l'école                         │
 │  → Paramètres école (année scolaire, informations)         │
 │  → Abonnement & parrainage (statut, code, progression)     │
-│  → Basculer FR/EN (i18n)                                   │
+│  → Basculer FR/EN (i18n) — socle i18next + Django          │
+│     Langues locales (wolof, haoussa…) : PAUSE              │
 └─────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────┐

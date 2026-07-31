@@ -1,5 +1,5 @@
 """
-Gescole – Serializers Finances
+EduCore – Serializers Finances
 """
 from rest_framework import serializers
 from .models import FeeType, Transaction

@@ -1,4 +1,4 @@
-# Gescole — Étape 5 : Traçabilité financière complète (SHA-256 + RSA-2048)
+# EduCore — Étape 5 : Traçabilité financière complète (SHA-256 + RSA-2048)
 
 ## Ce que contient cette étape
 
@@ -23,26 +23,26 @@ finances/
 
 ### 2. Générer les clés RSA pour le développement local
 
-⚠️ Le chemin par défaut `/etc/gescole/` nécessite des droits root.
+⚠️ Le chemin par défaut `/etc/educore/` nécessite des droits root.
 Pour le développement local, utilisez un dossier dans votre home :
 
 Dans `EduPro/.env`, ajoutez/modifiez :
 ```
-GESCOLE_PRIVATE_KEY_PATH=/home/codecraft/.gescole_keys/private_key.pem
-GESCOLE_PUBLIC_KEY_PATH=/home/codecraft/.gescole_keys/public_key.pem
+EDUCORE_PRIVATE_KEY_PATH=/home/codecraft/.educore_keys/private_key.pem
+EDUCORE_PUBLIC_KEY_PATH=/home/codecraft/.educore_keys/public_key.pem
 ```
 
 Puis générez les clés :
 ```bash
-mkdir -p ~/.gescole_keys
+mkdir -p ~/.educore_keys
 python3 manage.py generate_rsa_keys
 ```
 
 Vous devriez voir :
 ```
 ✓ Clés RSA générées avec succès !
-  Privée  : /home/codecraft/.gescole_keys/private_key.pem (permissions 400)
-  Publique: /home/codecraft/.gescole_keys/public_key.pem (permissions 444)
+  Privée  : /home/codecraft/.educore_keys/private_key.pem (permissions 400)
+  Publique: /home/codecraft/.educore_keys/public_key.pem (permissions 444)
 ```
 
 ### 3. Lancer les tests (valide tout le mécanisme de traçabilité)
@@ -78,7 +78,7 @@ GET /api/finances/chain/verify/
 ## ⚠️ Important — production
 
 - Ne JAMAIS committer le dossier de clés dans Git (déjà dans `.gitignore`)
-- En production, utiliser `/etc/gescole/` avec permissions strictes (400/444)
+- En production, utiliser `/etc/educore/` avec permissions strictes (400/444)
 - Faire une sauvegarde sécurisée de la clé privée — sa perte rend impossible
   la vérification rétroactive des anciens reçus (mais pas la création de nouveaux)
 - Si la clé privée est absente, le système bascule en mode dégradé

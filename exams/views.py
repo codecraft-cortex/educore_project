@@ -1,17 +1,17 @@
 """
-Gescole – Vues Examens & Emploi du temps
+EduCore – Vues Examens & Emploi du temps
 """
 import logging
 from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from core.permissions import IsSchoolAdmin, IsTeacherOrAbove
+from core.permissions import IsSchoolAdmin, IsTeacherOrAbove, AdminWriteTeacherReadMixin
 from .models import Salle, ExamSession, Epreuve, EmploiDuTemps
 from .serializers import SalleSerializer, ExamSessionSerializer, EpreuveSerializer, EmploiDuTempsSerializer
 from .services import generate_convocation_pdf, check_all_conflicts, export_emploi_du_temps_excel
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ── Salles ──────────────────────────────────
@@ -58,7 +58,7 @@ class SalleDetailView(APIView):
 
 
 # ── Sessions d'examen ────────────────────────
-class ExamSessionListCreateView(APIView):
+class ExamSessionListCreateView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
@@ -74,7 +74,7 @@ class ExamSessionListCreateView(APIView):
         return Response(s.data, status=201)
 
 
-class ExamSessionDetailView(APIView):
+class ExamSessionDetailView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def _get(self, pk, school):
@@ -122,12 +122,7 @@ class EpreuveListCreateView(APIView):
         s = EpreuveSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         epreuve = s.save(school=request.school)
-        conflicts = epreuve.check_conflicts()
-        resp = s.data
-        resp['conflicts'] = conflicts
-        if conflicts:
-            logger.warning(f"[Exams] Conflits détectés : {epreuve}")
-        return Response(resp, status=201)
+        return Response(EpreuveSerializer(epreuve, context={'request': request}).data, status=201)
 
 
 class EpreuveDetailView(APIView):
@@ -145,7 +140,7 @@ class EpreuveDetailView(APIView):
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Épreuve introuvable."}, status=404)
-        s = EpreuveSerializer(obj, data=request.data, partial=True)
+        s = EpreuveSerializer(obj, data=request.data, partial=True, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
@@ -184,7 +179,7 @@ class ConflictsView(APIView):
 
 
 # ── Emploi du temps ───────────────────────────
-class EmploiDuTempsListCreateView(APIView):
+class EmploiDuTempsListCreateView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
@@ -199,13 +194,10 @@ class EmploiDuTempsListCreateView(APIView):
         s = EmploiDuTempsSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         edt = s.save(school=request.school)
-        conflicts = edt.check_conflicts()
-        resp = s.data
-        resp['conflicts'] = conflicts
-        return Response(resp, status=201)
+        return Response(EmploiDuTempsSerializer(edt, context={'request': request}).data, status=201)
 
 
-class EmploiDuTempsDetailView(APIView):
+class EmploiDuTempsDetailView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def _get(self, pk, school):
@@ -220,7 +212,7 @@ class EmploiDuTempsDetailView(APIView):
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Créneau introuvable."}, status=404)
-        s = EmploiDuTempsSerializer(obj, data=request.data, partial=True)
+        s = EmploiDuTempsSerializer(obj, data=request.data, partial=True, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
