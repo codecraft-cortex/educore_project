@@ -181,7 +181,7 @@ class ClasseListCreateView(AdminWriteTeacherReadMixin, APIView):
                 qs = qs.filter(catalog_level__track__in=['technical_cap', 'technical_second'])
             elif track == 'general':
                 qs = qs.filter(catalog_level__track='general')
-        return Response(ClasseSerializer(qs, many=True).data)
+        return Response(ClasseSerializer(qs, many=True, context={'request': request}).data)
 
     def post(self, request):
         s = ClasseSerializer(data=request.data, context={'request': request})
@@ -200,7 +200,7 @@ class ClasseDetailView(AdminWriteTeacherReadMixin, APIView):
     def get(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Classe introuvable."}, status=404)
-        return Response(ClasseSerializer(obj).data)
+        return Response(ClasseSerializer(obj, context={'request': request}).data)
 
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
@@ -296,7 +296,9 @@ class ClasseSubjectsView(APIView):
             'classe_id': classe.id,
             'classe_nom': classe.nom,
             'suggestions': suggested_subjects_for_classe(request.school, classe),
-            'matieres': MatiereSerializer(matieres, many=True).data,
+            'matieres': MatiereSerializer(
+                matieres, many=True, context={'request': request}
+            ).data,
         })
 
     def post(self, request, pk):
@@ -321,7 +323,9 @@ class ClasseSubjectsView(APIView):
         ).select_related('enseignant', 'catalog_subject', 'classe').prefetch_related('enseignants')
         return Response({
             'created_ids': created_ids,
-            'matieres': MatiereSerializer(matieres, many=True).data,
+            'matieres': MatiereSerializer(
+                matieres, many=True, context={'request': request}
+            ).data,
             'suggestions': suggested_subjects_for_classe(request.school, classe),
         }, status=201)
 
@@ -409,7 +413,7 @@ class MatiereListCreateView(AdminWriteTeacherReadMixin, APIView):
             qs = qs.filter(Q(enseignant_id=eid) | Q(enseignants__id=eid)).distinct()
         if request.query_params.get('catalog_subject'):
             qs = qs.filter(catalog_subject_id=request.query_params['catalog_subject'])
-        return Response(MatiereSerializer(qs, many=True).data)
+        return Response(MatiereSerializer(qs, many=True, context={'request': request}).data)
 
     def post(self, request):
         s = MatiereSerializer(data=request.data, context={'request': request})
@@ -428,7 +432,7 @@ class MatiereDetailView(AdminWriteTeacherReadMixin, APIView):
     def get(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Matière introuvable."}, status=404)
-        return Response(MatiereSerializer(obj).data)
+        return Response(MatiereSerializer(obj, context={'request': request}).data)
 
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
@@ -651,7 +655,7 @@ class NoteListCreateView(APIView):
             qs = qs.filter(matiere_id=request.query_params['matiere'])
         if request.query_params.get('periode'):
             qs = qs.filter(periode_id=request.query_params['periode'])
-        return Response(NoteSerializer(qs, many=True).data)
+        return Response(NoteSerializer(qs, many=True, context={'request': request}).data)
 
     def post(self, request):
         s = NoteSerializer(data=request.data, context={'request': request})
@@ -716,7 +720,7 @@ class BulletinListView(APIView):
             qs = qs.filter(periode_id=request.query_params['periode'])
         if request.query_params.get('student'):
             qs = qs.filter(student_id=request.query_params['student'])
-        return Response(BulletinSerializer(qs, many=True).data)
+        return Response(BulletinSerializer(qs, many=True, context={'request': request}).data)
 
 
 class GenerateBulletinView(APIView):

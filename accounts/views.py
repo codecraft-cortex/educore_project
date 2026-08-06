@@ -319,7 +319,7 @@ class UserDetailView(APIView):
         ).exists():
             return None
         try:
-            return CustomUser.objects.get(pk=pk)
+            return CustomUser.objects.get(pk=pk, is_active=True)
         except CustomUser.DoesNotExist:
             return None
 

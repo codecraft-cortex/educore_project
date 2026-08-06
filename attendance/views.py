@@ -38,7 +38,9 @@ class AttendanceSessionListView(APIView):
         if date_to:
             qs = qs.filter(date__lte=date_to)
 
-        return Response(AttendanceSessionSerializer(qs[:50], many=True).data)
+        return Response(
+            AttendanceSessionSerializer(qs[:50], many=True, context={'request': request}).data
+        )
 
 
 class BulkAttendanceView(APIView):
@@ -127,7 +129,7 @@ class BulkAttendanceView(APIView):
             "message":  f"{len(saved)} présence(s) enregistrée(s).",
             "saved":    len(saved),
             "skipped":  len(skipped),
-            "session":  AttendanceSessionSerializer(session).data,
+            "session":  AttendanceSessionSerializer(session, context={'request': request}).data,
         }, status=201)
 
 
@@ -164,7 +166,9 @@ class AttendanceDetailView(APIView):
             'total':        all_students.count(),
             'pointed':      len(pointed_ids),
             'is_complete':  len(pointed_ids) >= all_students.count(),
-            'attendances':  AttendanceSerializer(qs, many=True).data,
+            'attendances':  AttendanceSerializer(
+                qs, many=True, context={'request': request}
+            ).data,
             'not_pointed':  StudentListSerializer(
                 all_students.exclude(id__in=pointed_ids), many=True
             ).data,

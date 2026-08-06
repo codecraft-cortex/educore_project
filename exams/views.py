@@ -86,7 +86,9 @@ class ExamSessionDetailView(AdminWriteTeacherReadMixin, APIView):
         if not obj: return Response({"error": "Session introuvable."}, status=404)
         data = ExamSessionSerializer(obj).data
         data['epreuves'] = EpreuveSerializer(
-            obj.epreuves.select_related('matiere', 'classe', 'salle', 'surveillant'), many=True
+            obj.epreuves.select_related('matiere', 'classe', 'salle', 'surveillant'),
+            many=True,
+            context={'request': request},
         ).data
         return Response(data)
 
@@ -116,7 +118,7 @@ class EpreuveListCreateView(APIView):
         if request.query_params.get('session'): qs = qs.filter(session_id=request.query_params['session'])
         if request.query_params.get('classe'):  qs = qs.filter(classe_id=request.query_params['classe'])
         if request.query_params.get('date'):    qs = qs.filter(date=request.query_params['date'])
-        return Response(EpreuveSerializer(qs, many=True).data)
+        return Response(EpreuveSerializer(qs, many=True, context={'request': request}).data)
 
     def post(self, request):
         s = EpreuveSerializer(data=request.data, context={'request': request})
@@ -135,7 +137,7 @@ class EpreuveDetailView(APIView):
     def get(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Épreuve introuvable."}, status=404)
-        return Response(EpreuveSerializer(obj).data)
+        return Response(EpreuveSerializer(obj, context={'request': request}).data)
 
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
@@ -188,7 +190,7 @@ class EmploiDuTempsListCreateView(AdminWriteTeacherReadMixin, APIView):
         qs = qs.filter(annee_scolaire=annee, is_active=True)
         if request.query_params.get('classe'): qs = qs.filter(classe_id=request.query_params['classe'])
         if request.query_params.get('jour') is not None: qs = qs.filter(jour=request.query_params['jour'])
-        return Response(EmploiDuTempsSerializer(qs, many=True).data)
+        return Response(EmploiDuTempsSerializer(qs, many=True, context={'request': request}).data)
 
     def post(self, request):
         s = EmploiDuTempsSerializer(data=request.data, context={'request': request})
@@ -207,7 +209,7 @@ class EmploiDuTempsDetailView(AdminWriteTeacherReadMixin, APIView):
     def get(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Créneau introuvable."}, status=404)
-        return Response(EmploiDuTempsSerializer(obj).data)
+        return Response(EmploiDuTempsSerializer(obj, context={'request': request}).data)
 
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
