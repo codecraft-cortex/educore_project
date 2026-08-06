@@ -1,17 +1,21 @@
 """
 EduCore – Permissions personnalisées
 Rôles école lus depuis request.active_role (JWT), pas CustomUser.role.
+
+Lancement :
+  admin       — gestion complète
+  accountant  — finances / stocks / RH lecture
+  teacher     — académique, notes, présences
+  surveillant — présences (et lecture classes / élèves)
 """
 from rest_framework.permissions import BasePermission, SAFE_METHODS, IsAuthenticated
 
+from accounts.models import UserSchool
+
 
 def _is_platform_admin(user):
-    """Super utilisateur plateforme (cross-tenant support)."""
-    return bool(
-        getattr(user, 'is_superuser', False)
-        or getattr(user, 'role', None) == 'super_admin'
-        or getattr(user, 'is_platform_admin', False)
-    )
+    """Super administrateur EduCore (role=super_admin uniquement)."""
+    return bool(getattr(user, 'role', None) == 'super_admin')
 
 
 def active_role(request):
@@ -22,31 +26,24 @@ def active_role(request):
 def user_belongs_to_request_school(user, request):
     """
     True si l'utilisateur peut opérer sur le tenant attaché à la requête.
-    Les super_admin plateforme peuvent accéder à n'importe quelle école
-    lorsqu'un school_id est présent dans le JWT.
+    Superadmin plateforme : uniquement si JWT porte déjà un school_id (entrée support).
     """
     school = getattr(request, 'school', None)
     if school is None:
         return False
-    if _is_platform_admin(user):
+    if _is_platform_admin(user) and active_role(request) is not None:
         return True
-    from accounts.models import UserSchool
     return UserSchool.objects.filter(
         user=user, school=school, is_active=True,
     ).exists()
 
 
 def _role_allowed(request, user, allowed_roles):
-    """
-    Les super_admin / is_superuser plateforme ont accès cross-tenant complet.
-    Sinon le rôle école JWT (active_role) s'applique.
-    """
-    if _is_platform_admin(user):
-        return True
+    """Le rôle école JWT (active_role) s'applique — least privilege."""
     role = active_role(request)
-    if role is not None:
-        return role in allowed_roles
-    return False
+    if role is None:
+        return False
+    return role in allowed_roles
 
 
 class IsSameSchool(BasePermission):
@@ -78,7 +75,25 @@ class IsAccountant(BasePermission):
         user = request.user
         if not user.is_authenticated:
             return False
-        if not _role_allowed(request, user, ('admin', 'accountant')):
+        if not _role_allowed(
+            request, user, ('admin', 'accountant'),
+        ):
+            return False
+        return user_belongs_to_request_school(user, request)
+
+
+class IsStaffReader(BasePermission):
+    """Lecture : tout membre actif de l'école (y compris readonly)."""
+    message = "Accès refusé : droits insuffisants."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user.is_authenticated:
+            return False
+        if not _role_allowed(
+            request, user,
+            ('admin', 'accountant', 'teacher', 'surveillant', 'readonly'),
+        ):
             return False
         return user_belongs_to_request_school(user, request)
 
@@ -90,7 +105,50 @@ class IsTeacherOrAbove(BasePermission):
         user = request.user
         if not user.is_authenticated:
             return False
-        if not _role_allowed(request, user, ('admin', 'accountant', 'teacher')):
+        if not _role_allowed(
+            request, user, ('admin', 'accountant', 'teacher'),
+        ):
+            return False
+        return user_belongs_to_request_school(user, request)
+
+
+class IsAdminOrTeacher(BasePermission):
+    """Admin ou enseignant — saisie académique (notes, etc.)."""
+    message = "Accès refusé : droits enseignant ou administrateur requis."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user.is_authenticated:
+            return False
+        if not _role_allowed(request, user, ('admin', 'teacher')):
+            return False
+        return user_belongs_to_request_school(user, request)
+
+
+class IsAttendanceStaff(BasePermission):
+    """Admin, enseignant ou surveillant — pointage des présences."""
+    message = "Accès refusé : droits de pointage requis."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user.is_authenticated:
+            return False
+        if not _role_allowed(
+            request, user, ('admin', 'teacher', 'surveillant'),
+        ):
+            return False
+        return user_belongs_to_request_school(user, request)
+
+
+class IsStudentOrParent(BasePermission):
+    """Portail élève / parent — rôle JWT student ou parent."""
+    message = "Accès refusé : portail élève ou parent requis."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user.is_authenticated:
+            return False
+        if not _role_allowed(request, user, ('student', 'parent')):
             return False
         return user_belongs_to_request_school(user, request)
 
@@ -98,10 +156,34 @@ class IsTeacherOrAbove(BasePermission):
 class AdminWriteTeacherReadMixin:
     """
     Lecture : enseignant+.
-    Écriture (POST/PUT/PATCH/DELETE) : admin école uniquement.
+    Écriture (POST/PUT/PATCH/DELETE) : admin école.
     """
 
     def get_permissions(self):
         if self.request.method in SAFE_METHODS:
-            return [IsAuthenticated(), IsTeacherOrAbove()]
+            return [IsAuthenticated(), IsStaffReader()]
+        return [IsAuthenticated(), IsSchoolAdmin()]
+
+
+class AdminWriteAttendanceReadMixin:
+    """
+    Lecture : admin / enseignant / surveillant / readonly.
+    Écriture : admin école.
+    """
+
+    def get_permissions(self):
+        if self.request.method in SAFE_METHODS:
+            return [IsAuthenticated(), IsStaffReader()]
+        return [IsAuthenticated(), IsSchoolAdmin()]
+
+
+class AdminWriteAccountantReadMixin:
+    """
+    Lecture : comptable+ (admin / comptable).
+    Écriture : admin uniquement.
+    """
+
+    def get_permissions(self):
+        if self.request.method in SAFE_METHODS:
+            return [IsAuthenticated(), IsAccountant()]
         return [IsAuthenticated(), IsSchoolAdmin()]

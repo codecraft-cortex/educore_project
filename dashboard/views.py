@@ -33,7 +33,10 @@ class DashboardView(APIView):
             return Response({"error": "Aucune école détectée."}, status=400)
 
         from core.permissions import active_role, _is_platform_admin
-        role = active_role(request) or user.role
+        # Rôle école = JWT active_role uniquement (pas CustomUser.role)
+        role = active_role(request) or (
+            'super_admin' if getattr(user, 'role', None) == 'super_admin' else None
+        )
 
         if _is_platform_admin(user) or role == 'admin':
             data = get_admin_dashboard(school)
@@ -41,6 +44,9 @@ class DashboardView(APIView):
             data = get_accountant_dashboard(school)
         elif role == 'teacher':
             data = get_teacher_dashboard(school, user)
+        elif role == 'surveillant':
+            data = get_teacher_dashboard(school, user)
+            data['role'] = 'surveillant'
         else:
             # Lecture seule → version légère
             data = get_admin_dashboard(school)
@@ -140,7 +146,7 @@ class AlertesView(APIView):
         from django.db.models import Sum
 
         school    = request.school
-        tx_qs     = Transaction.objects.for_school(school).filter(status='confirmed')
+        tx_qs     = Transaction.objects.for_school(school).confirmed_payments()
         nb_eleves = Student.objects.for_school(school).filter(is_active=True).count()
 
         sub_info     = _get_subscription_alert(school)

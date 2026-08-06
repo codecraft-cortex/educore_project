@@ -1,74 +1,67 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { Building2, ChevronRight } from 'lucide-react';
 import logo from '../assets/EduCore_Logo_Transparent.png';
-import api from '../services/api';
+import LanguageSelector from '../components/LanguageSelector';
+import { useLanguagePreference } from '../hooks/useLanguagePreference';
+import { homePathForRole } from '../utils/portal';
 import './Login.css';
 
 const SelectSchool = () => {
   const { t } = useTranslation();
+  const { languageCode, setLanguage } = useLanguagePreference();
   const { affiliations, selectSchool, user, logout } = useAuth();
   const [error, setError] = useState('');
-  const [loadingId, setLoadingId] = useState(null);
-  const [schools, setSchools] = useState([]);
-  const [loadingList, setLoadingList] = useState(true);
+  const [loadingKey, setLoadingKey] = useState(null);
+  const [schoolId, setSchoolId] = useState('');
+  const [role, setRole] = useState('');
   const navigate = useNavigate();
 
-  const isPlatformAdmin =
-    user?.is_platform_admin || user?.is_superuser || user?.role === 'super_admin';
+  const schools = affiliations || [];
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoadingList(true);
-      try {
-        if (isPlatformAdmin) {
-          const { data } = await api.get('/superadmin/schools/', {
-            params: { page_size: 100, status: 'all' },
-          });
-          const results = data?.results ?? (Array.isArray(data) ? data : []);
-          if (!cancelled) {
-            setSchools(
-              results.map((s) => ({
-                school_id: s.id,
-                name: s.name,
-                role: 'admin',
-                role_display: t('roles.platformAdmin'),
-              })),
-            );
-          }
-        } else if (!cancelled) {
-          setSchools(affiliations || []);
-        }
-      } catch {
-        if (!cancelled) setSchools(affiliations || []);
-      } finally {
-        if (!cancelled) setLoadingList(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isPlatformAdmin, affiliations, t]);
+  const selectedAff = useMemo(
+    () => schools.find((a) => String(a.school_id) === String(schoolId)),
+    [schools, schoolId],
+  );
 
-  const roleLabel = (role) => t(`roles.${role}`, { defaultValue: role });
+  const rolesForSchool = selectedAff?.roles?.length
+    ? selectedAff.roles
+    : selectedAff?.role
+      ? [{ role: selectedAff.role, role_display: selectedAff.role_display }]
+      : [];
 
-  const handleSelect = async (schoolId) => {
+  const roleLabel = (r) => t(`roles.${r}`, { defaultValue: r });
+
+  const handleSchoolChange = (e) => {
+    const id = e.target.value;
+    setSchoolId(id);
+    const aff = schools.find((a) => String(a.school_id) === String(id));
+    const first = aff?.roles?.[0]?.role || aff?.role || '';
+    setRole(aff?.roles?.length === 1 ? first : '');
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!schoolId || !role) {
+      setError(t('selectSchool.needSchoolAndRole'));
+      return;
+    }
     setError('');
-    setLoadingId(schoolId);
+    setLoadingKey(`${schoolId}:${role}`);
     try {
-      await selectSchool(schoolId);
-      navigate('/dashboard', { replace: true });
+      await selectSchool(Number(schoolId), role);
+      navigate(homePathForRole(role), { replace: true });
     } catch (err) {
       setError(
+        err.response?.data?.role?.[0] ||
         err.response?.data?.school_id?.[0] ||
         err.response?.data?.error ||
         t('errors.selectSchoolFailed'),
       );
     } finally {
-      setLoadingId(null);
+      setLoadingKey(null);
     }
   };
 
@@ -80,78 +73,89 @@ const SelectSchool = () => {
       <div className="login-orb login-orb-2" aria-hidden="true" />
       <div className="login-form-container glass-card" style={{ maxWidth: 440, width: '100%', margin: 24 }}>
         <div className="login-form-header">
-          <img src={logo} alt="EduCore" style={{ height: 40, marginBottom: 12 }} />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+            <LanguageSelector
+              compact
+              value={languageCode}
+              onChange={setLanguage}
+              label={t('common.language')}
+            />
+          </div>
+          <Link to="/" aria-label={t('landing.brandHome')}>
+            <img src={logo} alt="EduCore" style={{ height: 40, marginBottom: 12 }} />
+          </Link>
           <h2 className="login-form-title">{t('selectSchool.title')}</h2>
           <p className="login-form-sub">
             {t('selectSchool.greeting', { name: displayName })}
           </p>
           <p className="login-form-sub" style={{ marginTop: 8 }}>
-            {isPlatformAdmin ? t('selectSchool.platformNote') : t('selectSchool.affiliationNote')}
+            {t('selectSchool.affiliationNote')}
           </p>
         </div>
 
         {error && <div className="login-error">{error}</div>}
 
-        {loadingList ? (
-          <p className="login-form-sub">{t('selectSchool.loadingSchools')}</p>
-        ) : (
-          <ul style={{ listStyle: 'none', padding: 0, margin: '16px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {schools.map((a) => (
-              <li key={a.school_id}>
-                <button
-                  type="button"
-                  className="login-submit"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    textAlign: 'left',
-                    background: 'rgba(255,255,255,0.08)',
-                    color: 'inherit',
-                  }}
-                  disabled={loadingId !== null}
-                  onClick={() => handleSelect(a.school_id)}
-                >
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <Building2 size={20} />
-                    <span>
-                      <strong style={{ display: 'block' }}>{a.name}</strong>
-                      <small style={{ opacity: 0.7 }}>
-                        {a.role_display || roleLabel(a.role)}
-                      </small>
-                    </span>
-                  </span>
-                  {loadingId === a.school_id ? (
-                    <span className="login-spinner" />
-                  ) : (
-                    <ChevronRight size={18} />
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <form onSubmit={handleSubmit} className="login-form">
+          <label className="login-label" htmlFor="sel-school">
+            {t('selectSchool.schoolLabel')}
+          </label>
+          <div className="login-input-wrap">
+            <Building2 size={16} className="login-input-icon" aria-hidden="true" />
+            <select
+              id="sel-school"
+              className="login-input"
+              value={schoolId}
+              onChange={handleSchoolChange}
+              required
+            >
+              <option value="">{t('selectSchool.chooseSchool')}</option>
+              {schools.map((a) => (
+                <option key={a.school_id} value={a.school_id}>{a.name}</option>
+              ))}
+            </select>
+          </div>
 
-        {!loadingList && schools.length === 0 && (
+          <label className="login-label" htmlFor="sel-role" style={{ marginTop: 12 }}>
+            {t('selectSchool.roleLabel')}
+          </label>
+          <select
+            id="sel-role"
+            className="login-input"
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+            disabled={!schoolId}
+            required
+          >
+            <option value="">{t('selectSchool.chooseRole')}</option>
+            {rolesForSchool.map((r) => (
+              <option key={r.role} value={r.role}>
+                {r.role_display || roleLabel(r.role)}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="submit"
+            className="login-submit"
+            disabled={Boolean(loadingKey) || !schoolId || !role}
+            style={{ marginTop: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+          >
+            {loadingKey ? <span className="login-spinner" /> : null}
+            {t('selectSchool.continue')}
+            {!loadingKey && <ChevronRight size={18} />}
+          </button>
+        </form>
+
+        {schools.length === 0 && (
           <p className="login-form-sub">{t('selectSchool.empty')}</p>
         )}
-
-        {isPlatformAdmin ? (
-          <button
-            type="button"
-            className="login-submit"
-            style={{ marginBottom: 12 }}
-            onClick={() => navigate('/superadmin', { replace: true })}
-          >
-            {t('selectSchool.goSuperadmin', {
-              defaultValue: 'Console plateforme (superadmin)',
-            })}
-          </button>
-        ) : null}
 
         <button type="button" className="login-forgot" onClick={() => logout().then(() => navigate('/login'))}>
           {t('common.logout')}
         </button>
+        <p className="login-register" style={{ marginTop: 12 }}>
+          <Link to="/">{t('common.backToHome')}</Link>
+        </p>
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from accounts.models import CustomUser
 from core.serializers import TenantScopedFieldsMixin
+from schools.academic_year import resolve_current_year
 from students.models import Classe, Matiere
 from .models import Salle, ExamSession, Epreuve, EmploiDuTemps
 
@@ -29,6 +30,9 @@ class ExamSessionSerializer(serializers.ModelSerializer):
             'nb_epreuves', 'created_at',
         ]
         read_only_fields = ['id', 'created_at']
+        extra_kwargs = {
+            'annee_scolaire': {'required': False, 'allow_blank': True},
+        }
 
     def get_nb_epreuves(self, obj):
         return obj.epreuves.count()
@@ -37,6 +41,14 @@ class ExamSessionSerializer(serializers.ModelSerializer):
         if data.get('date_fin') and data.get('date_debut'):
             if data['date_fin'] < data['date_debut']:
                 raise serializers.ValidationError("La date de fin doit être après la date de début.")
+        # Année scolaire = année courante de l'école si absente / vide
+        year = (data.get('annee_scolaire') or '').strip()
+        if not year:
+            request = self.context.get('request')
+            school = getattr(request, 'school', None) if request else None
+            data['annee_scolaire'] = resolve_current_year(school)
+        else:
+            data['annee_scolaire'] = year
         return data
 
 
@@ -171,7 +183,7 @@ class EmploiDuTempsSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
                 elif self.instance is not None:
                     attrs[field] = getattr(self.instance, field)
                 elif field == 'annee_scolaire':
-                    attrs[field] = getattr(school, 'current_year', '2025-2026')
+                    attrs[field] = resolve_current_year(school)
                 elif field == 'is_active':
                     attrs[field] = True
             candidate = EmploiDuTemps(

@@ -1,7 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GraduationCap, Save, CheckCircle, AlertTriangle } from 'lucide-react';
+import ImportExcelButton from '../../components/ImportExcelButton';
 import api from '../../services/api';
+import {
+  downloadStructureTemplate,
+  importStructureFile,
+} from '../../services/academicService';
+import { formatImportResultMessage } from '../../services/excelImportService';
+import { downloadBlob } from '../../utils/format';
 import {
   fetchClassCatalog,
   fetchClassOffers,
@@ -205,13 +212,36 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
   }
 
   return (
-    <div className="p-6 md:p-8 space-y-8 max-w-4xl">
-      <div>
-        <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
-          <GraduationCap className="w-5 h-5 text-gray-400" />
-          {t('settings.tabClasses')}
-        </h2>
-        <p className="text-sm text-gray-500 mt-1">{t('settings.classesLede')}</p>
+    <div className="p-5 md:p-7 space-y-6 max-w-4xl">
+      <div className="border-b border-slate-100 pb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+            <GraduationCap className="w-5 h-5 text-primary" />
+            {t('settings.tabClasses')}
+          </h2>
+          <p className="text-sm text-slate-500 mt-1">{t('settings.classesLede')}</p>
+        </div>
+        {isAdmin ? (
+          <ImportExcelButton
+            label={t('common.importExcel')}
+            importingLabel={t('common.importing')}
+            templateLabel={t('common.importTemplate')}
+            onImport={async (file) => {
+              try {
+                const result = await importStructureFile(file);
+                alert(formatImportResultMessage(result, t));
+                await load();
+              } catch (err) {
+                const data = err?.response?.data;
+                alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
+              }
+            }}
+            onDownloadTemplate={async () => {
+              const blob = await downloadStructureTemplate();
+              downloadBlob(blob, 'template_import_structure_classes.xlsx');
+            }}
+          />
+        ) : null}
       </div>
 
       {error ? (
@@ -232,16 +262,16 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
+          <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
             {t('settings.educationSystem')}
           </label>
           <select
             value={educationSystem}
             disabled={!isAdmin}
             onChange={(e) => setEducationSystem(e.target.value)}
-            className="block w-full px-3 py-2 border border-gray-300 rounded-lg sm:text-sm disabled:bg-gray-50"
+            className="block w-full px-3 py-2.5 border border-slate-200 rounded-xl bg-white text-sm disabled:bg-slate-50"
           >
             <option value="">{t('common.select')}</option>
             <option value="fr">{t('settings.systemFr')}</option>
@@ -251,14 +281,14 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
         </div>
         {(educationSystem === 'en' || educationSystem === 'bilingual') && (
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
               {t('settings.form4Mode')}
             </label>
             <select
               value={form4Mode}
               disabled={!isAdmin}
               onChange={(e) => setForm4Mode(e.target.value)}
-              className="block w-full px-3 py-2 border border-gray-300 rounded-lg sm:text-sm disabled:bg-gray-50"
+              className="block w-full px-3 py-2.5 border border-slate-200 rounded-xl bg-white text-sm disabled:bg-slate-50"
             >
               <option value="">{t('common.select')}</option>
               <option value="groups">{t('settings.form4Groups')}</option>
@@ -267,14 +297,14 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
           </div>
         )}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
+          <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
             {t('settings.schoolYear')}
           </label>
           <input
             value={year}
             disabled={!isAdmin}
             onChange={(e) => setYear(e.target.value)}
-            className="block w-full px-3 py-2 border border-gray-300 rounded-lg sm:text-sm disabled:bg-gray-50"
+            className="block w-full px-3 py-2.5 border border-slate-200 rounded-xl bg-white text-sm disabled:bg-slate-50"
           />
         </div>
       </div>
@@ -302,41 +332,48 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
                 {sys === 'fr' ? t('settings.systemFr') : t('settings.systemEn')}
               </h3>
               {TRACK_ORDER.filter((tr) => tracks[tr]?.length).map((track) => (
-                <div key={track} className="rounded-xl border border-gray-200 bg-white">
-                  <div className="px-4 py-3 border-b border-gray-100">
-                    <h4 className="font-semibold text-gray-900">
+                <div key={track} className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm shadow-slate-900/5">
+                  <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/80">
+                    <h4 className="font-semibold text-gray-900 text-sm">
                       {t(`settings.track_${track}`, { defaultValue: track })}
                     </h4>
                   </div>
-                  <div className="divide-y divide-gray-50">
+                  <div className="divide-y divide-slate-100">
                     {tracks[track].map((level) => {
                       const items = selectableItems(level);
                       return (
-                        <div key={level.id} className="px-4 py-3">
-                          <p className="text-sm font-medium text-gray-800 mb-2">
+                        <div key={level.id} className="px-4 py-3.5">
+                          <p className="text-sm font-semibold text-gray-800 mb-2.5">
                             {localizedLabel(level, lang)}
-                            <span className="ml-2 text-xs font-normal text-gray-400">
+                            <span className="ml-2 text-[11px] font-medium uppercase tracking-wide text-slate-400">
                               {level.cycle === 'first'
                                 ? t('settings.cycleFirst')
                                 : t('settings.cycleSecond')}
                             </span>
                           </p>
-                          <div className="flex flex-wrap gap-x-4 gap-y-2">
-                            {items.map((item) => (
-                              <label
-                                key={item.key}
-                                className="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer"
-                              >
-                                <input
-                                  type="checkbox"
-                                  disabled={!isAdmin}
-                                  checked={selected.has(item.key)}
-                                  onChange={() => toggle(item.key)}
-                                  className="rounded border-gray-300 text-primary focus:ring-primary"
-                                />
-                                <span>{item.label}</span>
-                              </label>
-                            ))}
+                          <div className="flex flex-wrap gap-2">
+                            {items.map((item) => {
+                              const on = selected.has(item.key);
+                              return (
+                                <label
+                                  key={item.key}
+                                  className={`inline-flex items-center gap-2 text-sm cursor-pointer rounded-full px-3 py-1.5 border transition-colors ${
+                                    on
+                                      ? 'bg-primary/10 border-primary/30 text-primary font-medium'
+                                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                                  } ${!isAdmin ? 'opacity-70 cursor-default' : ''}`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={!isAdmin}
+                                    checked={on}
+                                    onChange={() => toggle(item.key)}
+                                    className="rounded border-slate-300 text-primary focus:ring-primary"
+                                  />
+                                  <span>{item.label}</span>
+                                </label>
+                              );
+                            })}
                           </div>
                         </div>
                       );
@@ -350,17 +387,19 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
       </div>
 
       {isAdmin ? (
-        <button
-          type="button"
-          onClick={handleSaveOffers}
-          disabled={saving || !educationSystem}
-          className={`px-6 py-2.5 rounded-lg font-medium text-sm flex items-center disabled:opacity-50 ${
-            saved ? 'bg-green-500 text-white' : 'bg-primary text-white'
-          }`}
-        >
-          {saved ? <CheckCircle className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
-          {saved ? t('common.saved') : t('settings.saveClassOffers')}
-        </button>
+        <div className="sticky bottom-0 -mx-5 md:-mx-7 px-5 md:px-7 pt-3 pb-1 bg-gradient-to-t from-white via-white to-transparent">
+          <button
+            type="button"
+            onClick={handleSaveOffers}
+            disabled={saving || !educationSystem}
+            className={`w-full sm:w-auto px-5 py-2.5 rounded-xl font-medium text-sm inline-flex items-center justify-center disabled:opacity-50 shadow-sm ${
+              saved ? 'bg-green-500 text-white' : 'bg-primary text-white shadow-primary/25'
+            }`}
+          >
+            {saved ? <CheckCircle className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
+            {saved ? t('common.saved') : t('settings.saveClassOffers')}
+          </button>
+        </div>
       ) : null}
     </div>
   );

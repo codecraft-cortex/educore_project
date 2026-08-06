@@ -8,11 +8,7 @@ const Unauthorized = () => {
   const { t } = useTranslation();
   const { user } = useAuth();
 
-  const isPlatformAdmin =
-    Boolean(user?.is_platform_admin) ||
-    Boolean(user?.is_superuser) ||
-    user?.role === 'super_admin';
-
+  const isPlatformAdmin = user?.role === 'super_admin';
   return (
     <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 px-4 text-center">
       <ShieldAlert className="w-12 h-12 text-amber-500 mb-4" aria-hidden="true" />
@@ -32,6 +28,12 @@ const Unauthorized = () => {
           className="inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
         >
           {t('common.backToDashboard')}
+        </Link>
+        <Link
+          to="/"
+          className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          {t('common.backToHome')}
         </Link>
       </div>
     </div>

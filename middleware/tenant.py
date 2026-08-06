@@ -18,21 +18,29 @@ class TenantMiddleware:
     def __call__(self, request):
         request.school = None
         request.active_role = None
+        request.school_inactive = False
 
         school_id, role = self._claims_from_bearer(request)
         if school_id:
             try:
                 from schools.models import School
-                request.school = (
+                school = (
                     School.objects
                     .select_related('subscription')
-                    .get(pk=school_id, is_active=True)
+                    .get(pk=school_id)
                 )
-                request.active_role = role
-                logger.debug(
-                    f"[Tenant] École JWT : {request.school.name} "
-                    f"(id={school_id}, role={role})"
-                )
+                if not school.is_active:
+                    request.school_inactive = True
+                    logger.warning(
+                        f"[Tenant] École désactivée (JWT) : id={school_id}"
+                    )
+                else:
+                    request.school = school
+                    request.active_role = role
+                    logger.debug(
+                        f"[Tenant] École JWT : {request.school.name} "
+                        f"(id={school_id}, role={role})"
+                    )
             except Exception:
                 logger.warning(f"[Tenant] school_id JWT invalide : {school_id}")
                 request.school = None

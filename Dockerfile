@@ -15,8 +15,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-RUN mkdir -p /var/backups/educore /etc/educore media staticfiles
+RUN mkdir -p /var/backups/educore /etc/educore media staticfiles \
+    && chmod +x /app/deploy/entrypoint.sh
 
 EXPOSE 8000
 
-CMD ["gunicorn", "edupro.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3"]
+ENTRYPOINT ["/app/deploy/entrypoint.sh"]

@@ -1,6 +1,22 @@
 """
 EduCore – Mixins serializers multi-tenant
 """
+from rest_framework import serializers
+
+
+class ImportExcelFileSerializer(serializers.Serializer):
+    """Serializer générique pour l'import Excel (fichier .xlsx / .xls)."""
+    fichier = serializers.FileField()
+
+    def validate_fichier(self, value):
+        ext = value.name.split('.')[-1].lower()
+        if ext not in ('xlsx', 'xls'):
+            raise serializers.ValidationError(
+                'Format non supporté. Utilisez Excel (.xlsx ou .xls).'
+            )
+        if value.size > 5 * 1024 * 1024:
+            raise serializers.ValidationError('Fichier trop volumineux (max 5 Mo).')
+        return value
 
 
 class TenantScopedFieldsMixin:

@@ -6,12 +6,13 @@ from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from datetime import timedelta
-from schools.models import School, Subscription, Referral
+from schools.models import School, Subscription, Referral, SubscriptionPayment
 from students.models import Niveau, Classe, Student
 from finances.models import FeeType, Transaction
 from superadmin.services import (
     get_global_stats,
     get_schools_list,
+    get_platform_payments,
     activate_subscription_manually,
     trigger_backup,
     list_backups,
@@ -23,7 +24,7 @@ User = get_user_model()
 def make_school(name="École Test", subdomain="test"):
     s = School.objects.create(name=name, subdomain=subdomain)
     Subscription.objects.create(
-        school=s, plan='monthly_classic',
+        school=s, plan='classic', duration_months=1,
         end_date=timezone.now() + timedelta(days=30),
         amount_paid=20000,
     )
@@ -150,6 +151,47 @@ class SchoolsListTests(TestCase):
 
 
 # ─────────────────────────────────────────────
+# Paiements plateforme
+# ─────────────────────────────────────────────
+class PlatformPaymentsTests(TestCase):
+
+    def setUp(self):
+        self.school = make_school("École Pay", "ecole-pay")
+        SubscriptionPayment.objects.create(
+            purpose='renewal',
+            school=self.school,
+            plan='classic',
+            duration_months=6,
+            amount=96000,
+            reference='ref-pay-1',
+            status='complete',
+        )
+        SubscriptionPayment.objects.create(
+            purpose='signup',
+            school=self.school,
+            plan='classic',
+            duration_months=1,
+            amount=20000,
+            reference='ref-pay-pending',
+            status='pending',
+        )
+
+    def test_liste_paiements_ecole(self):
+        data = get_platform_payments(school_id=self.school.id)
+        self.assertEqual(data['total'], 2)
+        self.assertEqual(data['results'][0]['school']['name'], 'École Pay')
+
+    def test_filtre_statut(self):
+        data = get_platform_payments(school_id=self.school.id, status='complete')
+        self.assertEqual(data['total'], 1)
+        self.assertEqual(data['results'][0]['amount'], 96000)
+
+    def test_recherche_reference(self):
+        data = get_platform_payments(search='ref-pay-1')
+        self.assertEqual(data['total'], 1)
+
+
+# ─────────────────────────────────────────────
 # Tests Activation Manuelle
 # ─────────────────────────────────────────────
 class ManualActivationTests(TestCase):
@@ -162,11 +204,11 @@ class ManualActivationTests(TestCase):
         # Supprimer l'abonnement existant
         self.school.subscription.delete()
         result = activate_subscription_manually(
-            school=self.school, plan='monthly_classic',
+            school=self.school, plan='classic', duration_months=1,
             duration_days=30, activated_by=self.super_admin,
         )
         self.assertIn('end_date', result)
-        self.assertEqual(result['plan'], 'monthly_classic')
+        self.assertEqual(result['plan'], 'classic')
         self.assertTrue(result['created'])
 
     def test_activation_prolonge_abonnement(self):
@@ -180,7 +222,7 @@ class ManualActivationTests(TestCase):
 
     def test_activation_avec_notes(self):
         activate_subscription_manually(
-            school=self.school, plan='monthly_classic',
+            school=self.school, plan='classic', duration_months=1,
             duration_days=30, activated_by=self.super_admin,
             notes='Test activation manuelle',
         )
@@ -194,7 +236,7 @@ class ManualActivationTests(TestCase):
         sub.save()
 
         result = activate_subscription_manually(
-            school=self.school, plan='monthly_classic',
+            school=self.school, plan='classic', duration_months=1,
             duration_days=30, activated_by=self.super_admin,
         )
         sub.refresh_from_db()
@@ -202,13 +244,16 @@ class ManualActivationTests(TestCase):
         self.assertGreater(sub.end_date, timezone.now())
 
     def test_tous_les_plans_disponibles(self):
-        for plan in ['monthly_classic', 'monthly_loyalty', 'annual_standard', 'annual_promo']:
+        for plan in ['monthly_classic', 'monthly_loyalty', 'annual_standard', 'annual_promo', 'loyalty']:
             school = make_school(f"École {plan}", f"ecole-{plan}")
             result = activate_subscription_manually(
                 school=school, plan=plan,
                 duration_days=30, activated_by=self.super_admin,
             )
             self.assertIn('end_date', result)
+            sub = school.subscription
+            sub.refresh_from_db()
+            self.assertEqual(sub.plan, 'classic')
 
 
 # ─────────────────────────────────────────────

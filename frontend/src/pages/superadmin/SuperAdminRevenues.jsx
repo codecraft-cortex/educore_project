@@ -69,7 +69,7 @@ const SuperAdminRevenues = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="glass-panel p-6">
-          <h2 className="text-white font-bold mb-6">{t('superadmin.revenueChart')}</h2>
+          <h2 className="text-slate-900 font-bold mb-6">{t('superadmin.revenueChart')}</h2>
           {revenueData.length === 0 ? (
             <p className="text-slate-500 text-sm">{t('common.noData')}</p>
           ) : (
@@ -77,14 +77,14 @@ const SuperAdminRevenues = () => {
               <AreaChart data={revenueData}>
                 <XAxis dataKey="mois" stroke="#4b5563" tick={{ fill: '#9ca3af', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis stroke="#4b5563" tick={{ fill: '#9ca3af', fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={(v) => formatCompactMoney(v)} />
-                <Tooltip formatter={(v) => formatMoney(v)} contentStyle={{ background: '#1E2129', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8 }} />
+                <Tooltip formatter={(v) => formatMoney(v)} contentStyle={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, color: "#0f172a" }} />
                 <Area type="monotone" dataKey="revenus" stroke="#6366f1" fill="#6366f133" strokeWidth={2} />
               </AreaChart>
             </ResponsiveContainer>
           )}
         </div>
         <div className="glass-panel p-6">
-          <h2 className="text-white font-bold mb-6">{t('superadmin.planDistribution')}</h2>
+          <h2 className="text-slate-900 font-bold mb-6">{t('superadmin.planDistribution')}</h2>
           {planData.length === 0 ? (
             <p className="text-slate-500 text-sm">{t('common.noData')}</p>
           ) : (
@@ -92,7 +92,7 @@ const SuperAdminRevenues = () => {
               <BarChart data={planData} barSize={44}>
                 <XAxis dataKey="name" stroke="#4b5563" tick={{ fill: '#9ca3af', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis hide />
-                <Tooltip formatter={(v) => formatMoney(v)} contentStyle={{ background: '#1E2129', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8 }} />
+                <Tooltip formatter={(v) => formatMoney(v)} contentStyle={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, color: "#0f172a" }} />
                 <Bar dataKey="value" radius={[6, 6, 0, 0]}>
                   {planData.map((entry) => (
                     <Cell key={entry.name} fill={entry.color} />

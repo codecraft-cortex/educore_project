@@ -2,8 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Save, Check, Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import ImportExcelButton from '../../components/ImportExcelButton';
 import { fetchClassesList, fetchStudentsList } from '../../services/classesService';
-import { bulkSaveNotes, fetchMatieres, fetchNotes, fetchPeriodes } from '../../services/academicService';
+import {
+  bulkSaveNotes,
+  downloadNotesTemplate,
+  fetchMatieres,
+  fetchNotes,
+  fetchPeriodes,
+  importNotesFile,
+} from '../../services/academicService';
+import { formatImportResultMessage } from '../../services/excelImportService';
+import { downloadBlob } from '../../utils/format';
 import { localizedMatiereName } from '../../utils/localizedLabel';
 
 const GradesEntry = () => {
@@ -21,7 +31,7 @@ const GradesEntry = () => {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([fetchClassesList({ active: true }), fetchPeriodes()])
+    Promise.all([fetchClassesList({ active: true }), fetchPeriodes({ type_periode: 'sequence' })])
       .then(([cls, per]) => {
         const classList = Array.isArray(cls) ? cls : cls.results || [];
         const periodeList = Array.isArray(per) ? per : per.results || [];
@@ -124,26 +134,51 @@ const GradesEntry = () => {
     }
   };
 
+  const handleImportNotes = async (file) => {
+    try {
+      const result = await importNotesFile(file);
+      alert(formatImportResultMessage(result, t));
+      await loadGrid();
+    } catch (err) {
+      const data = err?.response?.data;
+      alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
+    }
+  };
+
+  const handleDownloadNotesTemplate = async () => {
+    const blob = await downloadNotesTemplate();
+    downloadBlob(blob, 'template_import_notes.xlsx');
+  };
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center space-x-4">
           <Link to="/academics" className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-50 text-gray-500">
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <h1 className="text-2xl font-bold text-gray-900">{t('academics.gradesPageTitle')}</h1>
         </div>
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={saving || grades.length === 0}
-          className={`px-5 py-2.5 rounded-lg font-medium shadow-sm text-sm flex items-center disabled:opacity-60 ${
-            isSaved ? 'bg-green-500 text-white' : 'bg-primary text-white hover:bg-primary-hover'
-          }`}
-        >
-          {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : isSaved ? <Check className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
-          {isSaved ? t('academics.savedSuccess') : t('academics.saveGrades')}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ImportExcelButton
+            label={t('common.importExcel')}
+            importingLabel={t('common.importing')}
+            templateLabel={t('common.importTemplate')}
+            onImport={handleImportNotes}
+            onDownloadTemplate={handleDownloadNotesTemplate}
+          />
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving || grades.length === 0}
+            className={`px-5 py-2.5 rounded-lg font-medium shadow-sm text-sm flex items-center disabled:opacity-60 ${
+              isSaved ? 'bg-green-500 text-white' : 'bg-primary text-white hover:bg-primary-hover'
+            }`}
+          >
+            {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : isSaved ? <Check className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
+            {isSaved ? t('academics.savedSuccess') : t('academics.saveGrades')}
+          </button>
+        </div>
       </div>
 
       {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}

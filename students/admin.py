@@ -1,5 +1,8 @@
 from django.contrib import admin
-from .models import Niveau, Serie, Classe, Matiere, Student, PeriodeEvaluation, Note, Bulletin
+from .models import (
+    Niveau, Serie, Classe, Matiere, Student, ParentAccess,
+    PeriodeEvaluation, Note, Bulletin, HonorRollAward,
+)
 
 
 @admin.register(Niveau)
@@ -25,10 +28,18 @@ class MatiereAdmin(admin.ModelAdmin):
 
 @admin.register(Student)
 class StudentAdmin(admin.ModelAdmin):
-    list_display  = ['matricule', 'nom', 'prenom', 'classe', 'school', 'status', 'is_active']
+    list_display  = ['matricule', 'nom', 'prenom', 'classe', 'school', 'status', 'is_active', 'user']
     list_filter   = ['school', 'classe', 'status', 'sexe']
     search_fields = ['matricule', 'nom', 'prenom']
     list_per_page = 50
+    raw_id_fields = ['user']
+
+@admin.register(ParentAccess)
+class ParentAccessAdmin(admin.ModelAdmin):
+    list_display = ['user', 'student', 'school', 'created_at']
+    list_filter = ['school']
+    search_fields = ['user__username', 'student__matricule', 'student__nom']
+    raw_id_fields = ['user', 'student']
 
 @admin.register(PeriodeEvaluation)
 class PeriodeAdmin(admin.ModelAdmin):
@@ -47,3 +58,13 @@ class BulletinAdmin(admin.ModelAdmin):
     list_filter   = ['school', 'periode', 'classe']
     search_fields = ['student__nom', 'student__matricule']
     readonly_fields = ['uuid', 'signature_hash', 'generated_at']
+
+@admin.register(HonorRollAward)
+class HonorRollAwardAdmin(admin.ModelAdmin):
+    list_display = [
+        'student', 'classe', 'periode', 'criterion', 'moyenne', 'rang',
+        'issued_at', 'school',
+    ]
+    list_filter = ['school', 'criterion', 'periode', 'classe']
+    search_fields = ['student__nom', 'student__matricule', 'reason']
+    readonly_fields = ['uuid', 'issued_at']

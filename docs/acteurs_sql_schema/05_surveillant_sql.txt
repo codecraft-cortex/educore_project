@@ -1,0 +1,78 @@
+================================================================================
+ACTEUR : SURVEILLANT — Structure base de données
+================================================================================
+Identification
+  accounts_userschool.role = 'surveillant'
+  JWT : school_id + active_role=surveillant
+
+--------------------------------------------------------------------------------
+TABLES ÉCRITES (W) — pointage uniquement
+--------------------------------------------------------------------------------
+
+CREATE TABLE attendance_attendance (
+  id                BIGSERIAL PRIMARY KEY,
+  school_id         BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at        TIMESTAMPTZ NOT NULL,
+  updated_at        TIMESTAMPTZ NOT NULL,
+  student_id        BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  classe_id         BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  recorded_by_id    BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  date              DATE NOT NULL,
+  status            VARCHAR(10) NOT NULL DEFAULT 'present',
+                    CHECK logique : present | absent | late | excused
+  notes             TEXT NOT NULL DEFAULT '',
+  offline_uuid      UUID NULL,          -- sync PWA / hors-ligne
+  is_synced         BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, student_id, date, classe_id)
+);
+
+CREATE INDEX ON attendance_attendance (school_id, date);
+CREATE INDEX ON attendance_attendance (school_id, classe_id, date);
+CREATE INDEX ON attendance_attendance (student_id, date);
+
+CREATE TABLE attendance_attendancesession (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  classe_id        BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  date             DATE NOT NULL,
+  recorded_by_id   BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  is_complete      BOOLEAN NOT NULL DEFAULT FALSE,
+  notes            TEXT NOT NULL DEFAULT '',
+  UNIQUE (school_id, classe_id, date)
+);
+
+--------------------------------------------------------------------------------
+TABLES LUES (R)
+--------------------------------------------------------------------------------
+  students_classe
+    id, school_id, nom, niveau_id, serie_id, section, annee_scolaire,
+    titulaire_id, effectif_max, is_active
+
+  students_student   (liste pour appel — détail API restreint)
+    id, matricule, nom, prenom, sexe, classe_id, is_active, status
+
+  exams_epreuve.surveillant_id  (FK user — affectation possible, pas le rôle
+                                 SQL « surveillant » automatiquement)
+
+--------------------------------------------------------------------------------
+HORS PÉRIMÈTRE
+--------------------------------------------------------------------------------
+  students_note, students_bulletin (génération)
+  finances_*, hr_*, stock_*, exams écriture structure,
+  accounts_userschool gestion users
+
+Flux typique INSERT
+--------------------------------------------------------------------------------
+BEGIN;
+  INSERT INTO attendance_attendancesession
+    (school_id, classe_id, date, recorded_by_id, is_complete, …);
+  INSERT INTO attendance_attendance
+    (school_id, student_id, classe_id, recorded_by_id, date, status, …)
+    -- une ligne par élève de la classe
+COMMIT;
+
+================================================================================
+Fin — surveillant SQL
+================================================================================

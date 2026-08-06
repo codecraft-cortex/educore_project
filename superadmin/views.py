@@ -7,13 +7,16 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
 from .permissions import IsSuperAdmin
-from .serializers import ManualActivationSerializer, BackupSerializer
+from .serializers import ManualActivationSerializer, BackupSerializer, TicketSerializer
 from .services import (
     get_global_stats,
     get_schools_list,
+    get_platform_payments,
     activate_subscription_manually,
     trigger_backup,
     list_backups,
+    send_renewal_reminder,
+    send_due_renewal_reminders,
 )
 
 logger = logging.getLogger('educore')
@@ -63,9 +66,11 @@ class SchoolDetailView(APIView):
         nb_users    = school.memberships.filter(
             is_active=True, user__is_active=True,
         ).count()
-        total_tx    = Transaction.objects.filter(
-            school=school, status='confirmed'
-        ).aggregate(total=Sum('amount'), count=Count('id'))
+        total_tx    = (
+            Transaction.objects.filter(school=school)
+            .confirmed_payments()
+            .aggregate(total=Sum('amount'), count=Count('id'))
+        )
 
         sub = getattr(school, 'subscription', None)
 
@@ -142,10 +147,11 @@ class ManualActivationView(APIView):
             "end_date":     sub.end_date.isoformat() if sub else None,
             "is_active":    sub.is_currently_active if sub else False,
             "plans_disponibles": [
-                {"plan": "monthly_classic", "label": "Mensuel Classique — 20 000 FCFA", "duration": 30},
-                {"plan": "monthly_loyalty", "label": "Mensuel Fidélité — 15 000 FCFA",  "duration": 30},
-                {"plan": "annual_standard", "label": "Annuel Standard — 120 000 FCFA",  "duration": 365},
-                {"plan": "annual_promo",    "label": "Annuel Promo — 100 000 FCFA",     "duration": 365},
+                {"plan": "classic", "duration_months": 1, "label": "Classique 1 mois — 20 000 FCFA", "duration": 30},
+                {"plan": "classic", "duration_months": 3, "label": "Classique 3 mois — 54 000 FCFA", "duration": 90},
+                {"plan": "classic", "duration_months": 6, "label": "Classique 6 mois — 96 000 FCFA", "duration": 180},
+                {"plan": "classic", "duration_months": 9, "label": "Classique 9 mois — 135 000 FCFA", "duration": 270},
+                {"plan": "classic", "duration_months": 12, "label": "Classique 12 mois — 120 000 FCFA", "duration": 365},
             ],
         })
 
@@ -164,11 +170,72 @@ class ManualActivationView(APIView):
         result = activate_subscription_manually(
             school        = school,
             plan          = s.validated_data['plan'],
-            duration_days = s.validated_data['duration_days'],
+            duration_days = s.validated_data.get('duration_days'),
+            duration_months = s.validated_data.get('duration_months'),
             activated_by  = request.user,
             notes         = s.validated_data.get('notes', ''),
         )
         return Response(result, status=200)
+
+
+class RenewalReminderView(APIView):
+    """Rappel de renouvellement — une école ou batch (≤ 7 jours)."""
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def post(self, request, pk=None):
+        if pk is None:
+            result = send_due_renewal_reminders()
+            logger.info(
+                "[SuperAdmin] Rappels auto : %s envoyé(s) par %s",
+                result['count_sent'],
+                request.user.username,
+            )
+            return Response(result)
+
+        from schools.models import School
+        try:
+            school = School.objects.select_related('subscription').prefetch_related(
+                'memberships__user',
+            ).get(pk=pk)
+        except School.DoesNotExist:
+            return Response({"error": "École introuvable."}, status=404)
+
+        force = bool(request.data.get('force', True))
+        result = send_renewal_reminder(
+            school,
+            triggered_by=request.user,
+            force=force,
+        )
+        code = 200 if result['ok'] else 400
+        logger.info(
+            "[SuperAdmin] Rappel renouvellement %s → %s (%s)",
+            school.name,
+            result.get('emailed_to'),
+            request.user.username,
+        )
+        return Response(result, status=code)
+
+
+class PlatformPaymentsView(APIView):
+    """Paiements d'abonnement plateforme (NotchPay) — liste ou filtre école."""
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def get(self, request, pk=None):
+        school_id = pk or request.query_params.get('school_id')
+        if school_id is not None:
+            try:
+                school_id = int(school_id)
+            except (TypeError, ValueError):
+                return Response({"error": "school_id invalide."}, status=400)
+
+        data = get_platform_payments(
+            search=request.query_params.get('search'),
+            school_id=school_id,
+            status=request.query_params.get('status'),
+            page=int(request.query_params.get('page', 1)),
+            page_size=int(request.query_params.get('page_size', 50)),
+        )
+        return Response(data)
 
 
 class BackupView(APIView):
@@ -204,7 +271,9 @@ class GlobalUsersView(APIView):
     def get(self, request):
         from accounts.models import CustomUser
 
-        search = (request.query_params.get('search') or '').strip()
+        from core.security import capped_search
+
+        search = capped_search(request.query_params.get('search'))
         qs = CustomUser.objects.prefetch_related(
             'memberships__school',
         ).order_by('-date_joined')
@@ -302,3 +371,218 @@ class EarlyAdopterView(APIView):
 
         logger.info(f"[SuperAdmin] {msg} par {request.user.username}")
         return Response({"message": msg})
+
+
+class AcademicYearCatalogView(APIView):
+    """CRUD catalogue d'années scolaires plateforme."""
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def get(self, request):
+        from schools.models import AcademicYearCatalog
+        rows = AcademicYearCatalog.objects.all()
+        return Response({
+            'results': [
+                {
+                    'id': c.id,
+                    'label': c.label,
+                    'start_date': c.start_date.isoformat() if c.start_date else None,
+                    'end_date': c.end_date.isoformat() if c.end_date else None,
+                    'is_active': c.is_active,
+                }
+                for c in rows
+            ],
+        })
+
+    def post(self, request):
+        import re
+        from schools.models import AcademicYearCatalog
+        label = (request.data.get('label') or '').strip()
+        if not re.match(r'^\d{4}-\d{4}$', label):
+            return Response(
+                {"error": "Libellé invalide. Format : AAAA-AAAA."},
+                status=400,
+            )
+        c, created = AcademicYearCatalog.objects.get_or_create(
+            label=label,
+            defaults={
+                'is_active': request.data.get('is_active', True),
+                'start_date': request.data.get('start_date') or None,
+                'end_date': request.data.get('end_date') or None,
+            },
+        )
+        if not created:
+            if 'is_active' in request.data:
+                c.is_active = bool(request.data['is_active'])
+            c.save()
+        return Response({
+            'id': c.id,
+            'label': c.label,
+            'is_active': c.is_active,
+            'created': created,
+        }, status=201 if created else 200)
+
+    def patch(self, request):
+        from schools.models import AcademicYearCatalog
+        pk = request.data.get('id')
+        try:
+            c = AcademicYearCatalog.objects.get(pk=pk)
+        except AcademicYearCatalog.DoesNotExist:
+            return Response({"error": "Introuvable."}, status=404)
+        if 'is_active' in request.data:
+            c.is_active = bool(request.data['is_active'])
+        if 'start_date' in request.data:
+            c.start_date = request.data['start_date'] or None
+        if 'end_date' in request.data:
+            c.end_date = request.data['end_date'] or None
+        c.save()
+        return Response({
+            'id': c.id,
+            'label': c.label,
+            'is_active': c.is_active,
+        })
+
+
+class TicketListCreateView(APIView):
+    """Liste et création de tickets support (super admin)."""
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def get(self, request):
+        from .models import Ticket
+
+        qs = Ticket.objects.select_related('school').all()
+        status = request.query_params.get('status')
+        if status in ('open', 'closed'):
+            qs = qs.filter(status=status)
+        school_id = request.query_params.get('school')
+        if school_id:
+            qs = qs.filter(school_id=school_id)
+        return Response(TicketSerializer(qs[:200], many=True).data)
+
+    def post(self, request):
+        s = TicketSerializer(data=request.data)
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        ticket = s.save()
+        return Response(TicketSerializer(ticket).data, status=201)
+
+
+class TicketDetailView(APIView):
+    """Détail / mise à jour d'un ticket."""
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def _get(self, pk):
+        from .models import Ticket
+        try:
+            return Ticket.objects.select_related('school').get(pk=pk)
+        except Ticket.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        ticket = self._get(pk)
+        if not ticket:
+            return Response({"error": "Ticket introuvable."}, status=404)
+        return Response(TicketSerializer(ticket).data)
+
+    def patch(self, request, pk):
+        ticket = self._get(pk)
+        if not ticket:
+            return Response({"error": "Ticket introuvable."}, status=404)
+        allowed = {'subject', 'message', 'status', 'school'}
+        data = {k: v for k, v in request.data.items() if k in allowed}
+        s = TicketSerializer(ticket, data=data, partial=True)
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        ticket = s.save()
+        return Response(TicketSerializer(ticket).data)
+
+    def delete(self, request, pk):
+        ticket = self._get(pk)
+        if not ticket:
+            return Response({"error": "Ticket introuvable."}, status=404)
+        ticket.delete()
+        return Response(status=204)
+
+
+class PasswordResetTicketListView(APIView):
+    """Liste des demandes de reset MDP (super admin)."""
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def get(self, request):
+        from accounts.models import PasswordResetTicket
+        from accounts.serializers import PasswordResetTicketSerializer
+
+        qs = PasswordResetTicket.objects.select_related('user', 'resolved_by').all()
+        status_q = request.query_params.get('status')
+        if status_q in (
+            PasswordResetTicket.STATUS_PENDING,
+            PasswordResetTicket.STATUS_RESOLVED,
+            PasswordResetTicket.STATUS_REJECTED,
+        ):
+            qs = qs.filter(status=status_q)
+        return Response(PasswordResetTicketSerializer(qs[:200], many=True).data)
+
+
+class PasswordResetTicketDetailView(APIView):
+    """Mise à jour statut / note d'une demande reset MDP."""
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+
+    def _get(self, pk):
+        from accounts.models import PasswordResetTicket
+        try:
+            return PasswordResetTicket.objects.select_related(
+                'user', 'resolved_by',
+            ).get(pk=pk)
+        except PasswordResetTicket.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        from accounts.serializers import PasswordResetTicketSerializer
+        ticket = self._get(pk)
+        if not ticket:
+            return Response({"error": "Demande introuvable."}, status=404)
+        return Response(PasswordResetTicketSerializer(ticket).data)
+
+    def patch(self, request, pk):
+        from django.utils import timezone
+        from accounts.models import PasswordResetTicket
+        from accounts.serializers import PasswordResetTicketSerializer
+        from core.email import send_password_reset_done_email
+
+        ticket = self._get(pk)
+        if not ticket:
+            return Response({"error": "Demande introuvable."}, status=404)
+
+        status_val = request.data.get('status')
+        admin_note = request.data.get('admin_note')
+        notify = bool(request.data.get('notify_user'))
+
+        if admin_note is not None:
+            ticket.admin_note = str(admin_note)[:5000]
+
+        if status_val in (
+            PasswordResetTicket.STATUS_PENDING,
+            PasswordResetTicket.STATUS_RESOLVED,
+            PasswordResetTicket.STATUS_REJECTED,
+        ):
+            prev = ticket.status
+            ticket.status = status_val
+            if status_val != PasswordResetTicket.STATUS_PENDING:
+                ticket.resolved_at = timezone.now()
+                ticket.resolved_by = request.user
+            elif prev != PasswordResetTicket.STATUS_PENDING:
+                ticket.resolved_at = None
+                ticket.resolved_by = None
+
+        ticket.save()
+
+        if (
+            notify
+            and ticket.status == PasswordResetTicket.STATUS_RESOLVED
+            and ticket.user_id
+        ):
+            send_password_reset_done_email(
+                to_email=ticket.email or ticket.user.email,
+                username=ticket.user.username,
+            )
+
+        return Response(PasswordResetTicketSerializer(ticket).data)

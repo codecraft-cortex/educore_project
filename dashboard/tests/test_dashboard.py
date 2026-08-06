@@ -26,7 +26,7 @@ User = get_user_model()
 def make_school(name="École Dashboard", subdomain="dashboard"):
     s = School.objects.create(name=name, subdomain=subdomain)
     Subscription.objects.create(
-        school=s, plan='monthly_classic',
+        school=s, plan='classic', duration_months=1,
         end_date=timezone.now() + timedelta(days=30),
     )
     return s
@@ -88,8 +88,10 @@ class AdminDashboardTests(TestCase):
 
     def test_dashboard_contient_sections_requises(self):
         data = get_admin_dashboard(self.school)
-        for key in ['eleves', 'finances', 'presences', 'creances', 'abonnement', 'alertes']:
+        for key in ['eleves', 'finances', 'presences', 'creances', 'abonnement', 'alertes', 'referral']:
             self.assertIn(key, data)
+        self.assertIn('progress', data['referral'])
+        self.assertIn('can_claim', data['referral'])
 
     def test_eleves_total_correct(self):
         data = get_admin_dashboard(self.school)

@@ -2,6 +2,8 @@
 EduCore – Modèles Students complets (étape 5b)
 """
 import uuid
+from decimal import Decimal
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from core.models import TenantModel
 
@@ -208,7 +210,17 @@ class SchoolSubjectOffer(TenantModel):
 class Matiere(TenantModel):
     nom         = models.CharField(max_length=100)
     code        = models.CharField(max_length=20, blank=True)
-    coefficient = models.DecimalField(max_digits=4, decimal_places=2, default=1)
+    coefficient = models.DecimalField(
+        max_digits=4, decimal_places=2, default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(10)],
+        verbose_name="Coefficient (1–10)",
+    )
+    taux_horaire = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        validators=[MinValueValidator(0)],
+        verbose_name="Coût à l'heure (FCFA)",
+        help_text="Tarif horaire pour cette matière dans cette classe (paie collège/privé).",
+    )
     classe      = models.ForeignKey(Classe, on_delete=models.CASCADE, related_name='matieres')
     catalog_subject = models.ForeignKey(
         CatalogSubject, on_delete=models.SET_NULL, null=True, blank=True, related_name='matieres',
@@ -275,6 +287,14 @@ class Student(TenantModel):
     phone_parent     = models.CharField(max_length=20, blank=True)
     email_parent     = models.EmailField(blank=True)
     profession_parent = models.CharField(max_length=100, blank=True)
+    user = models.OneToOneField(
+        'accounts.CustomUser',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='student_profile',
+        verbose_name="Compte portail élève",
+    )
     class Meta:
         verbose_name = "Élève"
         verbose_name_plural = "Élèves"
@@ -288,9 +308,43 @@ class Student(TenantModel):
         from django.db.models import Sum
         try:
             from finances.models import Transaction
-            total = Transaction.objects.for_school(self.school).filter(student=self, status='confirmed').aggregate(total=Sum('amount'))['total'] or 0
+            total = (
+                Transaction.objects.for_school(self.school)
+                .confirmed_payments()
+                .filter(student=self)
+                .aggregate(total=Sum('amount'))['total'] or 0
+            )
             return total
         except: return 0
+
+
+class ParentAccess(TenantModel):
+    """Lien parent ↔ élève pour le portail (lecture seule)."""
+    user = models.ForeignKey(
+        'accounts.CustomUser',
+        on_delete=models.CASCADE,
+        related_name='parent_accesses',
+        verbose_name="Compte parent",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name='parent_accesses',
+        verbose_name="Élève",
+    )
+
+    class Meta:
+        verbose_name = "Accès parent portail"
+        verbose_name_plural = "Accès parents portail"
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'student', 'school'],
+                name='students_parentaccess_user_student_school_uniq',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} → {self.student.nom_complet}"
 
 
 class PeriodeEvaluation(TenantModel):
@@ -333,6 +387,33 @@ class Note(TenantModel):
         return round(self.note_sur_20 * float(self.matiere.coefficient), 2)
 
 
+def appreciation_for_moyenne(moyenne) -> str:
+    """
+    Échelle d'appréciation scolaire : Minable → Excellent (sur 20).
+    Utilisée pour la mention du bulletin et les appréciations par matière.
+    """
+    if moyenne is None:
+        return ''
+    m = float(moyenne)
+    if m >= 18:
+        return 'Excellent'
+    if m >= 16:
+        return 'Très Bien'
+    if m >= 14:
+        return 'Bien'
+    if m >= 12:
+        return 'Assez Bien'
+    if m >= 10:
+        return 'Passable'
+    if m >= 8:
+        return 'Médiocre'
+    if m >= 5:
+        return 'Faible'
+    if m >= 2:
+        return 'Insuffisant'
+    return 'Minable'
+
+
 class Bulletin(TenantModel):
     uuid                  = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     student               = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='bulletins')
@@ -346,6 +427,21 @@ class Bulletin(TenantModel):
     absences_justifiees   = models.PositiveIntegerField(default=0)
     absences_injustifiees = models.PositiveIntegerField(default=0)
     retards               = models.PositiveIntegerField(default=0)
+    DECISION_ADMIS = 'admis'
+    DECISION_REDOUBLE = 'redouble'
+    DECISION_CHOICES = [
+        (DECISION_ADMIS, 'Admis'),
+        (DECISION_REDOUBLE, 'Redouble'),
+        ('', '—'),
+    ]
+    decision = models.CharField(
+        max_length=10,
+        choices=DECISION_CHOICES,
+        blank=True,
+        default='',
+        verbose_name="Décision (annuel)",
+        help_text="Renseigné uniquement pour les bulletins de type annuel.",
+    )
     signe_par             = models.ForeignKey('accounts.CustomUser', on_delete=models.SET_NULL, null=True, blank=True, related_name='bulletins_signes')
     signature_date        = models.DateTimeField(null=True, blank=True)
     signature_hash        = models.CharField(max_length=64, blank=True)
@@ -358,20 +454,68 @@ class Bulletin(TenantModel):
     def __str__(self): return f"Bulletin {self.student.nom_complet} — {self.periode.nom}"
 
     def get_mention(self, moyenne):
-        if moyenne >= 16: return "Très Bien"
-        if moyenne >= 14: return "Bien"
-        if moyenne >= 12: return "Assez Bien"
-        if moyenne >= 10: return "Passable"
-        return "Insuffisant"
+        """Appréciation générale : Minable → Excellent (sur 20)."""
+        return appreciation_for_moyenne(moyenne)
 
     def calculer_moyenne(self):
-        notes = Note.objects.for_school(self.school).filter(student=self.student, periode=self.periode).select_related('matiere')
-        if not notes.exists(): return None
-        total_pond = sum(n.note_ponderee for n in notes)
-        total_coef = sum(float(n.matiere.coefficient) for n in notes)
-        if total_coef == 0: return None
-        moyenne = round(total_pond / total_coef, 2)
-        self.moyenne_generale = moyenne
-        self.mention = self.get_mention(moyenne)
-        self.save(update_fields=['moyenne_generale', 'mention'])
-        return moyenne
+        from students.bulletin_averages import calculer_moyenne_bulletin
+        return calculer_moyenne_bulletin(self)
+
+
+class HonorRollAward(TenantModel):
+    """
+    Certificat de tableau d'honneur — félicitation d'un élève méritant.
+    Critères d'éligibilité (par classe / période) :
+      - top_n : les N premiers (rang)
+      - min_average : moyenne générale ≥ seuil (défaut 12)
+    Le motif (reason) est saisi librement par l'école.
+    """
+    CRITERION_TOP_N = 'top_n'
+    CRITERION_MIN_AVERAGE = 'min_average'
+    CRITERION_CHOICES = [
+        (CRITERION_TOP_N, 'Top N de la classe'),
+        (CRITERION_MIN_AVERAGE, 'Moyenne minimale'),
+    ]
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name='honor_roll_awards',
+    )
+    classe = models.ForeignKey(Classe, on_delete=models.PROTECT, related_name='honor_roll_awards')
+    periode = models.ForeignKey(
+        PeriodeEvaluation, on_delete=models.CASCADE, related_name='honor_roll_awards',
+    )
+    bulletin = models.ForeignKey(
+        Bulletin, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='honor_roll_awards',
+    )
+    criterion = models.CharField(max_length=20, choices=CRITERION_CHOICES)
+    criterion_top_n = models.PositiveIntegerField(default=5)
+    criterion_min_average = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal('12.00'),
+    )
+    reason = models.TextField(
+        verbose_name="Motif / raison",
+        help_text="Texte libre saisi par l'école pour motiver le tableau d'honneur",
+    )
+    moyenne = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    rang = models.PositiveIntegerField(null=True, blank=True)
+    effectif_classe = models.PositiveIntegerField(null=True, blank=True)
+    mention = models.CharField(max_length=50, blank=True)
+    issued_by = models.ForeignKey(
+        'accounts.CustomUser', on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='honor_roll_issued',
+    )
+    issued_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Tableau d'honneur"
+        verbose_name_plural = "Tableaux d'honneur"
+        ordering = ['-issued_at']
+        unique_together = [('school', 'student', 'periode')]
+        indexes = [
+            models.Index(fields=['school', 'classe', 'periode']),
+        ]
+
+    def __str__(self):
+        return f"Honneur {self.student} — {self.periode} ({self.criterion})"

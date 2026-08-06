@@ -82,7 +82,7 @@ const SuperAdminSubscriptions = () => {
             type="button"
             onClick={() => setStatus(tab.id)}
             className={`px-3 py-1.5 rounded-lg text-sm ${
-              status === tab.id ? 'bg-primary text-white' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              status === tab.id ? 'bg-primary text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
             {tab.label}
@@ -94,7 +94,7 @@ const SuperAdminSubscriptions = () => {
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
             <thead>
-              <tr className="text-left text-slate-400 border-b border-white/5">
+              <tr className="text-left text-slate-500 border-b border-slate-100">
                 <th className="px-4 py-3 font-medium">{t('superadmin.colSchool')}</th>
                 <th className="px-4 py-3 font-medium">{t('superadmin.colPlan')}</th>
                 <th className="px-4 py-3 font-medium">{t('superadmin.colExpiry')}</th>
@@ -104,8 +104,8 @@ const SuperAdminSubscriptions = () => {
             </thead>
             <tbody>
               {schools.map((school) => (
-                <tr key={school.id} className="border-b border-white/5 text-slate-200">
-                  <td className="px-4 py-3 font-semibold text-white">{school.name}</td>
+                <tr key={school.id} className="border-b border-slate-100 text-slate-700">
+                  <td className="px-4 py-3 font-semibold text-slate-900">{school.name}</td>
                   <td className="px-4 py-3">{planLabel(school.subscription?.plan)}</td>
                   <td className="px-4 py-3">{formatDate(school.subscription?.end_date)}</td>
                   <td className="px-4 py-3"><StatusBadge school={school} /></td>
@@ -124,10 +124,10 @@ const SuperAdminSubscriptions = () => {
 
       {early?.early_adopters?.length > 0 && (
         <div className="glass-panel p-5">
-          <h2 className="text-white font-bold mb-4">{t('superadmin.earlyList')}</h2>
-          <ul className="space-y-2 text-sm text-slate-300">
+          <h2 className="text-slate-900 font-bold mb-4">{t('superadmin.earlyList')}</h2>
+          <ul className="space-y-2 text-sm text-slate-600">
             {early.early_adopters.map((s) => (
-              <li key={s.id} className="flex justify-between border-b border-white/5 pb-2">
+              <li key={s.id} className="flex justify-between border-b border-slate-100 pb-2">
                 <span>#{s.order} {s.name}</span>
                 <span className="text-slate-500">{s.date}</span>
               </li>

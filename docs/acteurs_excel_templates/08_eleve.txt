@@ -1,0 +1,177 @@
+================================================================================
+ACTEUR : ÉLÈVE (Student)
+================================================================================
+Code métier      : eleve / Student
+Couche           : ÉCOLE — sujet de données (+ portail optionnel)
+Table principale : students_student
+Statut actuel    : Dossier métier toujours central ; portail optionnel via
+                   UserSchool role=student|parent + Student.user / ParentAccess
+                   API : /api/portal/*  UI : /portal/*
+
+--------------------------------------------------------------------------------
+1. POURQUOI C'EST UN ACTEUR
+--------------------------------------------------------------------------------
+L'élève est le pivot du système scolaire EduCore :
+  • Identité scolaire (matricule, dossier, classe)
+  • Notes, bulletins, mentions
+  • Présences / retards / absences
+  • Paiements (scolarité, inscription, tenues…)
+  • Convocations d'examens, emploi du temps de sa classe
+  • Exports / imports Excel, reçus PDF, bulletins PDF
+
+Sans élève, admin / enseignant / comptable / surveillant n'ont pas de
+cible opérationnelle. C'est donc un acteur MÉTIER ; le portail connecté
+est optionnel (lecture notes, présences, paiements, bulletins).
+
+Distinction importante
+----------------------
+  Acteur CONNECTÉ (login)     : super_admin, admin, accountant,
+                                teacher, surveillant, readonly,
+                                student, parent
+                                → accounts_customuser + accounts_userschool
+
+  Acteur MÉTIER (dossier)     : élève
+                                → students_student (+ tables liées)
+                                Contact parent stocké SUR le dossier
+                                (nom_parent, phone_parent, …)
+                                + ParentAccess / Student.user pour le portail
+
+Portail (implémenté — MVP lecture)
+----------------------------------
+  • Rôles UserSchool : student | parent (hors LAUNCH_ROLES)
+  • Liaison admin : POST /api/portal/link/ ou fiche élève « Compte portail »
+  • Consultation : notes, bulletins PDF, paiements confirmés, présences
+
+--------------------------------------------------------------------------------
+2. QUI GÈRE L'ÉLÈVE (RBAC actuel)
+--------------------------------------------------------------------------------
+  Action                         | admin | accountant | teacher | surv | ro
+  -------------------------------+-------+------------+---------+------+----
+  Créer / modifier / désactiver  |  RW   |     —      |    —    |  —   | —
+  Import Excel                   |  W    |     —      |    —    |  —   | —
+  Liste / recherche              |  R    |     R†     |    R    |  R   | —
+  Fiche détail                   |  RW   |     R†     |    R    |  R‡  | —
+  Export Excel/PDF/Word          |  R    |     R†     |    R    |  —   | —
+  Notes                          |  RW   |     R†     |   RW    |  —   | —
+  Bulletins générer/signer       |  W    |     —      |    R    |  —   | —
+  Présences                      |  RW   |     —      |   RW    | RW   | —
+  Paiements (transactions)       |  RW   |     R      |    —    |  —   | —
+  Convocation examen             |  R/W  |     —      |   R/W   |  —   | —
+
+  † API parfois ouverte via IsTeacherOrAbove
+  ‡ Liste oui ; détail API souvent bloqué (IsTeacherOrAbove)
+
+--------------------------------------------------------------------------------
+3. DOMAINE DE DONNÉES DE L'ÉLÈVE
+--------------------------------------------------------------------------------
+
+  3.1 Identité (students_student)
+  -------------------------------
+  matricule*          Identifiant unique par école
+  nom*, prenom*
+  sexe                M | F
+  date_naissance
+  lieu_naissance
+  nationalite         défaut Camerounaise
+  photo               ImageField (optionnel)
+  education_system    fr | en
+  track               general | technical
+  is_redoublant
+  classe              FK → students_classe
+  annee_scolaire      ex: 2025-2026
+  date_inscription
+  status              active | inactive | transferred | graduated
+  is_active
+  champs_custom       JSON (champs école libres)
+
+  Contact parent / tuteur (sur le même enregistrement)
+  ---------------------------------------------------
+  nom_parent
+  phone_parent
+  email_parent
+  profession_parent
+
+  3.2 Scolarité liée
+  ------------------
+  Classe → Niveau → Série
+  Matières de la classe
+  Périodes d'évaluation
+  Notes (student × matiere × periode)
+  Bulletins (moyenne, rang, mention, signature)
+
+  3.3 Vie scolaire
+  ----------------
+  Présences (present|absent|late|excused) par date/classe
+  Sessions d'appel
+  Emploi du temps de la classe
+  Épreuves / convocations
+
+  3.4 Finances
+  ------------
+  Transactions (paiements) liées à l'élève
+  Types de frais de l'école
+  Solde = somme des transactions confirmed (propriété calculée)
+
+--------------------------------------------------------------------------------
+4. CYCLE DE VIE
+--------------------------------------------------------------------------------
+  1. Création manuelle OU import Excel (admin)
+  2. Affectation classe / année scolaire
+  3. Saisie notes (enseignant) + présences (enseignant/surveillant)
+  4. Paiements (admin) → reçus PDF
+  5. Génération / signature bulletin (admin)
+  6. Transfert / graduation / désactivation (status / is_active)
+
+--------------------------------------------------------------------------------
+5. STRUCTURE EXCEL — IMPORT ÉLÈVES ★ EXISTANT
+--------------------------------------------------------------------------------
+Endpoint : POST /api/students/import/     (admin)
+Template : GET  /api/students/import/
+
+Colonnes REQUISES
+  matricule | nom | prenom
+
+Colonnes OPTIONNELLES
+  sexe | date_naissance | lieu_naissance | nationalite | classe
+  nom_parent | phone_parent | email_parent | profession_parent
+
+Paramètres
+  classe_id | annee_scolaire | maj_existants
+
+Exemple
+  2026-001 | DUPONT | Jean | M | 15/03/2008 | Yaoundé | Camerounaise
+  | Tle A | DUPONT Pierre | 699000001 | parent@email.cm | Commerçant
+
+Export headers
+  Matricule, Nom, Prénom, Sexe, Date naissance, Lieu naissance,
+  Nationalité, Classe, Statut, Nom parent, Téléphone parent, Email parent
+
+Extensions futures possibles dans l'Excel
+  education_system | track | is_redoublant | status
+
+--------------------------------------------------------------------------------
+6. STRUCTURES EXCEL LIÉES À L'ÉLÈVE (autres acteurs)
+--------------------------------------------------------------------------------
+  Notes       : matricule* | matiere* | periode* | note* | note_max | appreciation
+  Présences   : date* | classe* | matricule* | status* | notes
+  Paiements   : matricule* | fee_type_name* | amount* | payment_method* | academic_year*
+
+Clé métier universelle dans tous les fichiers : matricule (jamais l'id SQL).
+
+--------------------------------------------------------------------------------
+7. DOCUMENTS OFFICIELS QUI PORTENT L'ÉLÈVE
+--------------------------------------------------------------------------------
+  • Bulletin de notes PDF          (logo école + identité élève)
+  • Reçu de paiement PDF           (élève + montant + QR)
+  • Convocation aux examens PDF
+  • Liste des élèves (export PDF/Excel/Word)
+  • Emploi du temps (classe de l'élève)
+
+--------------------------------------------------------------------------------
+8. FICHIER SQL DÉDIÉ
+--------------------------------------------------------------------------------
+  Voir : docs/acteurs_sql_schema/08_eleve_sql.txt
+
+================================================================================
+Fin — élève (acteur métier)
+================================================================================

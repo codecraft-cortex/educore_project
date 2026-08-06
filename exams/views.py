@@ -7,9 +7,16 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from core.permissions import IsSchoolAdmin, IsTeacherOrAbove, AdminWriteTeacherReadMixin
+from schools.academic_year import resolve_current_year
 from .models import Salle, ExamSession, Epreuve, EmploiDuTemps
 from .serializers import SalleSerializer, ExamSessionSerializer, EpreuveSerializer, EmploiDuTempsSerializer
-from .services import generate_convocation_pdf, check_all_conflicts, export_emploi_du_temps_excel
+from .services import (
+    generate_convocation_pdf,
+    check_all_conflicts,
+    export_emploi_du_temps_excel,
+    export_emploi_du_temps_pdf,
+    export_emploi_du_temps_word,
+)
 
 logger = logging.getLogger('educore')
 
@@ -68,7 +75,7 @@ class ExamSessionListCreateView(AdminWriteTeacherReadMixin, APIView):
         return Response(ExamSessionSerializer(qs, many=True).data)
 
     def post(self, request):
-        s = ExamSessionSerializer(data=request.data)
+        s = ExamSessionSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save(school=request.school)
         return Response(s.data, status=201)
@@ -186,7 +193,7 @@ class EmploiDuTempsListCreateView(AdminWriteTeacherReadMixin, APIView):
 
     def get(self, request):
         qs = EmploiDuTemps.objects.for_school(request.school).select_related('classe', 'matiere', 'enseignant', 'salle')
-        annee = request.query_params.get('annee', request.school.current_year)
+        annee = request.query_params.get('annee') or resolve_current_year(request.school)
         qs = qs.filter(annee_scolaire=annee, is_active=True)
         if request.query_params.get('classe'): qs = qs.filter(classe_id=request.query_params['classe'])
         if request.query_params.get('jour') is not None: qs = qs.filter(jour=request.query_params['jour'])
@@ -229,13 +236,140 @@ class EmploiDuTempsDetailView(AdminWriteTeacherReadMixin, APIView):
 class ExportEmploiDuTempsView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
+    EXPORT_FORMATS = {
+        'excel': (
+            export_emploi_du_temps_excel,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'xlsx',
+        ),
+        'pdf': (
+            export_emploi_du_temps_pdf,
+            'application/pdf',
+            'pdf',
+        ),
+        'word': (
+            export_emploi_du_temps_word,
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'docx',
+        ),
+    }
+
     def get(self, request):
-        annee     = request.query_params.get('annee', request.school.current_year)
+        annee = request.query_params.get('annee') or resolve_current_year(request.school)
         classe_id = request.query_params.get('classe')
-        excel     = export_emploi_du_temps_excel(request.school, annee, classe_id)
-        resp = HttpResponse(
-            excel,
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        fmt = (request.query_params.get('format') or 'excel').lower()
+        if fmt in ('xlsx', 'xls'):
+            fmt = 'excel'
+        if fmt in ('docx', 'doc'):
+            fmt = 'word'
+        if fmt not in self.EXPORT_FORMATS:
+            return Response(
+                {"error": "format invalide. Utilisez excel, pdf ou word."},
+                status=400,
+            )
+
+        exporter, content_type, ext = self.EXPORT_FORMATS[fmt]
+        payload = exporter(request.school, annee, classe_id)
+        resp = HttpResponse(payload, content_type=content_type)
+        resp['Content-Disposition'] = (
+            f'attachment; filename="emploi_du_temps_{annee}.{ext}"'
         )
-        resp['Content-Disposition'] = f'attachment; filename="emploi_du_temps_{annee}.xlsx"'
         return resp
+
+
+def _excel_import_response(result):
+    code = 201 if result.get('success') else 400
+    return Response(result, status=code)
+
+
+def _excel_template_response(excel_bytes, filename):
+    response = HttpResponse(
+        excel_bytes,
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+class ImportSallesView(APIView):
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_salles_from_file
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        return _excel_import_response(import_salles_from_file(
+            s.validated_data['fichier'], request.school, maj_existants=maj,
+        ))
+
+    def get(self, request):
+        from .excel_import import generate_salles_template
+        return _excel_template_response(
+            generate_salles_template(), 'template_import_salles.xlsx',
+        )
+
+
+class ImportEmploiDuTempsView(APIView):
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_edt_from_file
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        return _excel_import_response(import_edt_from_file(
+            s.validated_data['fichier'], request.school, maj_existants=maj,
+        ))
+
+    def get(self, request):
+        from .excel_import import generate_edt_template
+        return _excel_template_response(
+            generate_edt_template(), 'template_import_edt.xlsx',
+        )
+
+
+class ImportExamSessionsView(APIView):
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_sessions_from_file
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        return _excel_import_response(import_sessions_from_file(
+            s.validated_data['fichier'], request.school, maj_existants=maj,
+        ))
+
+    def get(self, request):
+        from .excel_import import generate_sessions_template
+        return _excel_template_response(
+            generate_sessions_template(), 'template_import_sessions_examen.xlsx',
+        )
+
+
+class ImportEpreuvesView(APIView):
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_epreuves_from_file
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        return _excel_import_response(import_epreuves_from_file(
+            s.validated_data['fichier'], request.school, maj_existants=maj,
+        ))
+
+    def get(self, request):
+        from .excel_import import generate_epreuves_template
+        return _excel_template_response(
+            generate_epreuves_template(), 'template_import_epreuves.xlsx',
+        )

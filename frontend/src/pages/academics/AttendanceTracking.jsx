@@ -1,9 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Save, Loader2 } from 'lucide-react';
+import { ArrowLeft, Download, Save, Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { fetchClassesList, fetchStudentsList } from '../../services/classesService';
-import { fetchAttendanceDetail, saveBulkAttendance } from '../../services/academicService';
+import {
+  downloadAttendanceExport,
+  downloadAttendanceTemplate,
+  fetchAttendanceDetail,
+  fetchAttendanceSessions,
+  importAttendanceFile,
+  saveBulkAttendance,
+} from '../../services/academicService';
+import {
+  addOfflineAction,
+  getClassesOffline,
+  getClassRosterOffline,
+} from '../../services/db';
+import ImportExcelButton from '../../components/ImportExcelButton';
+import { formatImportResultMessage } from '../../services/excelImportService';
+import { downloadBlob, formatDate } from '../../utils/format';
 
 const AttendanceTracking = () => {
   const { t } = useTranslation();
@@ -19,20 +34,68 @@ const AttendanceTracking = () => {
   const [classeId, setClasseId] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [rows, setRows] = useState([]);
+  const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportFrom, setExportFrom] = useState(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().split('T')[0];
+  });
+  const [exportTo, setExportTo] = useState(() => new Date().toISOString().split('T')[0]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    fetchClassesList({ active: true })
-      .then((data) => {
+    let cancelled = false;
+    (async () => {
+      try {
+        if (!navigator.onLine) {
+          const cached = await getClassesOffline();
+          if (cancelled) return;
+          setClasses(cached);
+          if (cached[0]) setClasseId(String(cached[0].id));
+          return;
+        }
+        const data = await fetchClassesList({ active: true });
+        if (cancelled) return;
         const list = Array.isArray(data) ? data : data.results || [];
         setClasses(list);
         if (list[0]) setClasseId(String(list[0].id));
-      })
-      .catch(() => setError(t('errors.loadClasses')));
+      } catch {
+        try {
+          const cached = await getClassesOffline();
+          if (cancelled) return;
+          setClasses(cached);
+          if (cached[0]) setClasseId(String(cached[0].id));
+        } catch {
+          if (!cancelled) setError(t('errors.loadClasses'));
+        }
+      }
+    })();
+    return () => { cancelled = true; };
   }, [t]);
+
+  const loadSessions = async () => {
+    if (!navigator.onLine) {
+      setSessions([]);
+      return;
+    }
+    try {
+      const data = await fetchAttendanceSessions({
+        page_size: 20,
+        ...(classeId ? { classe: classeId } : {}),
+      });
+      setSessions(Array.isArray(data) ? data : data.results || []);
+    } catch {
+      setSessions([]);
+    }
+  };
+
+  useEffect(() => {
+    loadSessions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classeId]);
 
   const loadGrid = async () => {
     if (!classeId || !date) return;
@@ -40,6 +103,17 @@ const AttendanceTracking = () => {
     setError('');
     setMessage('');
     try {
+      if (!navigator.onLine) {
+        const roster = await getClassRosterOffline(classeId);
+        if (roster.length === 0) {
+          setError(t('academics.offlineRosterEmpty'));
+          setRows([]);
+        } else {
+          setRows(roster);
+        }
+        return;
+      }
+
       const detail = await fetchAttendanceDetail({ classe: classeId, date });
       const byStudent = new Map();
       (detail.attendances || []).forEach((a) => {
@@ -72,8 +146,19 @@ const AttendanceTracking = () => {
       }
       setRows(students);
     } catch (err) {
-      setError(err.response?.data?.error || t('academics.loadAttendanceFailed'));
-      setRows([]);
+      try {
+        const roster = await getClassRosterOffline(classeId);
+        if (roster.length) {
+          setRows(roster);
+          setError('');
+        } else {
+          setError(err.response?.data?.error || t('academics.loadAttendanceFailed'));
+          setRows([]);
+        }
+      } catch {
+        setError(err.response?.data?.error || t('academics.loadAttendanceFailed'));
+        setRows([]);
+      }
     } finally {
       setLoading(false);
     }
@@ -97,42 +182,103 @@ const AttendanceTracking = () => {
     setSaving(true);
     setError('');
     setMessage('');
+    const payload = {
+      classe_id: Number(classeId),
+      date,
+      attendances: rows.map((r) => ({
+        student_id: r.id,
+        status: r.status,
+        offline_uuid: crypto.randomUUID(),
+      })),
+    };
     try {
-      const result = await saveBulkAttendance({
-        classe_id: Number(classeId),
-        date,
-        attendances: rows.map((r) => ({
-          student_id: r.id,
-          status: r.status,
-        })),
-      });
-      setMessage(result.message || t('academics.attendanceSaved', { count: result.saved }));
-      await loadGrid();
+      if (!navigator.onLine) {
+        await addOfflineAction('BULK_ATTENDANCE', payload);
+        setMessage(t('academics.attendanceQueued'));
+      } else {
+        const result = await saveBulkAttendance(payload);
+        setMessage(result.message || t('academics.attendanceSaved', { count: result.saved }));
+        await loadGrid();
+        await loadSessions();
+      }
     } catch (err) {
-      setError(err.response?.data?.error || t('academics.saveAttendanceFailed'));
+      if (!navigator.onLine) {
+        try {
+          await addOfflineAction('BULK_ATTENDANCE', payload);
+          setMessage(t('academics.attendanceQueued'));
+        } catch {
+          setError(err.response?.data?.error || t('academics.saveAttendanceFailed'));
+        }
+      } else {
+        setError(err.response?.data?.error || t('academics.saveAttendanceFailed'));
+      }
     } finally {
       setSaving(false);
     }
   };
 
+  const handleExport = async () => {
+    if (!navigator.onLine) {
+      setError(t('academics.exportNeedsOnline'));
+      return;
+    }
+    setExporting(true);
+    setError('');
+    try {
+      const blob = await downloadAttendanceExport({
+        ...(classeId ? { classe: classeId } : {}),
+        date_from: exportFrom,
+        date_to: exportTo,
+      });
+      downloadBlob(blob, `presences_${exportFrom}_${exportTo}.xlsx`);
+      setMessage(t('academics.exportDone'));
+    } catch {
+      setError(t('academics.exportFailed'));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center space-x-4">
           <Link to="/academics" className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-50 text-gray-500">
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <h1 className="text-2xl font-bold text-gray-900">{t('academics.attendancePageTitle')}</h1>
         </div>
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={saving || rows.length === 0}
-          className="bg-primary text-white px-5 py-2.5 rounded-lg font-medium hover:bg-primary-hover shadow-sm text-sm flex items-center disabled:opacity-60"
-        >
-          {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-          {t('academics.saveAttendance')}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ImportExcelButton
+            label={t('common.importExcel')}
+            importingLabel={t('common.importing')}
+            templateLabel={t('common.importTemplate')}
+            onImport={async (file) => {
+              try {
+                const result = await importAttendanceFile(file);
+                alert(formatImportResultMessage(result, t));
+                await loadGrid();
+                await loadSessions();
+              } catch (err) {
+                const data = err?.response?.data;
+                alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
+              }
+            }}
+            onDownloadTemplate={async () => {
+              const blob = await downloadAttendanceTemplate();
+              downloadBlob(blob, 'template_import_presences.xlsx');
+            }}
+          />
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving || rows.length === 0}
+            className="bg-primary text-white px-5 py-2.5 rounded-lg font-medium hover:bg-primary-hover shadow-sm text-sm flex items-center disabled:opacity-60"
+          >
+            {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
+            {t('academics.saveAttendance')}
+          </button>
+        </div>
       </div>
 
       {(error || message) && (
@@ -217,6 +363,70 @@ const AttendanceTracking = () => {
             </tbody>
           </table>
         )}
+      </div>
+
+      <div className="glass-light p-4 rounded-xl flex flex-wrap gap-3 items-end">
+        <div>
+          <label className="block text-xs font-medium text-gray-600 mb-1">{t('academics.exportFrom')}</label>
+          <input
+            type="date"
+            value={exportFrom}
+            onChange={(e) => setExportFrom(e.target.value)}
+            className="px-3 py-2 border border-gray-300 rounded-lg text-sm"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-gray-600 mb-1">{t('academics.exportTo')}</label>
+          <input
+            type="date"
+            value={exportTo}
+            onChange={(e) => setExportTo(e.target.value)}
+            className="px-3 py-2 border border-gray-300 rounded-lg text-sm"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={handleExport}
+          disabled={exporting || !exportFrom}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-300 bg-white text-sm font-medium disabled:opacity-60"
+        >
+          {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+          {t('academics.exportExcel')}
+        </button>
+        <p className="text-xs text-gray-500 w-full sm:w-auto sm:ml-auto">
+          {t('academics.exportHint')}
+        </p>
+      </div>
+
+      <div className="glass-light rounded-xl overflow-hidden">
+        <div className="p-4 border-b border-gray-100 font-bold text-gray-900">
+          {t('academics.attendanceHistory')}
+        </div>
+        <ul className="divide-y divide-gray-100 bg-white/60">
+          {sessions.slice(0, 15).map((s) => (
+            <li key={s.id} className="px-4 py-3 text-sm flex flex-wrap justify-between gap-2">
+              <div>
+                <p className="font-medium text-gray-900">
+                  {s.classe_nom || t('common.class')} · {formatDate(s.date)}
+                </p>
+                <p className="text-gray-500">
+                  {s.recorded_by_nom || '—'}
+                  {s.is_complete ? ` · ${t('academics.sessionComplete')}` : ` · ${t('academics.sessionPartial')}`}
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                {s.taux_presence != null
+                  ? t('academics.presenceRate', { rate: Math.round(Number(s.taux_presence)) })
+                  : '—'}
+              </span>
+            </li>
+          ))}
+          {sessions.length === 0 && (
+            <li className="px-4 py-8 text-center text-sm text-gray-400">
+              {t('academics.noAttendanceSessions')}
+            </li>
+          )}
+        </ul>
       </div>
     </div>
   );

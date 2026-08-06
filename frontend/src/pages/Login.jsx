@@ -5,8 +5,11 @@ import { useAuth } from '../context/AuthContext';
 import { Eye, EyeOff, BookOpen, ShieldCheck, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import logo from '../assets/EduCore_Logo_Transparent.png';
+import managementBg from '../assets/management.png';
 import LanguageSelector from '../components/LanguageSelector';
+import CodeCraftCredit from '../components/CodeCraftCredit';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
+import { homePathForRole } from '../utils/portal';
 import './Login.css';
 
 const Login = () => {
@@ -16,6 +19,7 @@ const Login = () => {
   const [username, setUsername] = useState(location.state?.username || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState(location.state?.message || '');
   const [isLoading, setIsLoading] = useState(false);
@@ -33,23 +37,21 @@ const Login = () => {
     setError('');
     setIsLoading(true);
     try {
-      const result = await login(username, password);
+      const result = await login(username, password, rememberMe);
       if (!result.success) {
+        if (result.platformLogin) {
+          navigate('/login/platform', {
+            state: { message: result.message, username },
+          });
+          return;
+        }
         setError(result.message || t('errors.invalidCredentials'));
         return;
       }
       if (result.needsSchoolSelection) {
         navigate('/select-school');
-      } else if (result.activeSchool) {
-        navigate('/dashboard');
-      } else if (
-        result.user?.role === 'super_admin' ||
-        result.user?.is_platform_admin ||
-        result.user?.is_superuser
-      ) {
-        navigate('/superadmin');
       } else {
-        navigate('/dashboard');
+        navigate(homePathForRole(result.activeRole));
       }
     } catch {
       setError(t('errors.invalidCredentials'));
@@ -64,7 +66,10 @@ const Login = () => {
       <div className="login-orb login-orb-2" aria-hidden="true" />
       <div className="login-orb login-orb-3" aria-hidden="true" />
 
-      <div className="login-left">
+      <div
+        className="login-left"
+        style={{ '--login-bg-image': `url(${managementBg})` }}
+      >
         <motion.div
           className="login-left-inner"
           initial={{ opacity: 0, x: -40 }}
@@ -72,7 +77,9 @@ const Login = () => {
           transition={{ duration: 0.7, ease: [0.23, 1, 0.32, 1] }}
         >
           <div className="login-brand">
-            <img src={logo} alt="EduCore" className="login-logo" />
+            <Link to="/" aria-label={t('landing.brandHome')}>
+              <img src={logo} alt="EduCore" className="login-logo" />
+            </Link>
           </div>
 
           <div className="login-hero">
@@ -221,11 +228,15 @@ const Login = () => {
                   name="remember-me"
                   id="remember-me"
                   className="login-toggle-input"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
                 />
                 <span className="login-toggle-slider" />
                 <span className="login-toggle-label">{t('login.rememberMe')}</span>
               </label>
-              <a href="#" className="login-forgot">{t('login.forgotPassword')}</a>
+              <Link to="/forgot-password" className="login-forgot">
+                {t('login.forgotPassword')}
+              </Link>
             </div>
 
             <motion.button
@@ -247,6 +258,13 @@ const Login = () => {
             <Link to="/register">{t('login.seePricing')}</Link>
           </p>
 
+          <div className="login-home-wrap">
+            <Link to="/" className="login-home-box">
+              {t('common.backToHome')}
+            </Link>
+          </div>
+
+          <CodeCraftCredit className="ccc-credit--app" />
           <p className="login-footer-text">
             {t('common.copyright', { year: new Date().getFullYear() })}
           </p>

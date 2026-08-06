@@ -46,6 +46,13 @@ EDUCORE_PUBLIC_KEY_PATH = env('EDUCORE_PUBLIC_KEY_PATH', '/etc/educore/public_ke
 
 # Abonnement
 SUBSCRIPTION_GRACE_PERIOD_DAYS = int(env('SUBSCRIPTION_GRACE_PERIOD_DAYS', '7'))
+# Plan test 100 FCFA (NotchPay) — défaut = DEBUG
+_sandbox_flag = env('SANDBOX_PLAN_ENABLED', None)
+SANDBOX_PLAN_ENABLED = (
+    _sandbox_flag.lower() in ('1', 'true', 'yes')
+    if _sandbox_flag is not None
+    else DEBUG
+)
 
 # Backups PostgreSQL (pg_dump)
 BACKUP_DIR = env('BACKUP_DIR', str(BASE_DIR / 'backups'))
@@ -81,8 +88,9 @@ LOCAL_APPS = [
     'dashboard',
     'superadmin',
     'exams',
-    'hr',
+    'hr.apps.HrConfig',
     'stock',
+    'portal',
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -93,6 +101,7 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 # ─────────────────────────────────────────────
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',     # /static/ si pas servi par Nginx
     'corsheaders.middleware.CorsMiddleware',          # CORS avant tout
     'middleware.tenant.TenantMiddleware',             # Détection école
     'middleware.subscription.SubscriptionMiddleware', # Vérif abonnement
@@ -103,9 +112,50 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'middleware.security_headers.ContentSecurityPolicyMiddleware',
 ]
 
+# Derrière Nginx / reverse proxy TLS + headers prod
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+X_FRAME_OPTIONS = 'DENY'
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    USE_X_FORWARDED_HOST = True
+    SECURE_SSL_REDIRECT = env('SECURE_SSL_REDIRECT', 'True') == 'True'
+    SECURE_HSTS_SECONDS = int(env('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = env('SECURE_HSTS_PRELOAD', 'False') == 'True'
+
 ROOT_URLCONF = 'edupro.urls'
+
+# CSP de base (complété aussi côté Nginx en prod)
+CONTENT_SECURITY_POLICY = env(
+    'CONTENT_SECURITY_POLICY',
+    "default-src 'self'; "
+    "base-uri 'self'; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self'; "
+    "connect-src 'self'",
+)
+
+# Cap recherche API (anti-abus / payloads injection-like)
+SEARCH_MAX_LENGTH = int(env('SEARCH_MAX_LENGTH', '100'))
+
+# Cache (throttling DRF) — locmem par défaut ; Redis via CACHES_URL plus tard
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'educore-default',
+    },
+}
 
 
 # ─────────────────────────────────────────────
@@ -182,6 +232,13 @@ AUTH_PASSWORD_VALIDATORS = [
 # ─────────────────────────────────────────────
 # Django REST Framework
 # ─────────────────────────────────────────────
+def _throttle_rate(env_key, default):
+    """Taux élevés en tests pour ne pas casser la suite existante."""
+    if RUNNING_TESTS:
+        return env(env_key, '10000/min')
+    return env(env_key, default)
+
+
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
@@ -191,7 +248,7 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_FILTER_BACKENDS': (
         'django_filters.rest_framework.DjangoFilterBackend',
-        'rest_framework.filters.SearchFilter',
+        'core.filters.CappedSearchFilter',
         'rest_framework.filters.OrderingFilter',
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
@@ -199,17 +256,48 @@ REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': (
         'rest_framework.renderers.JSONRenderer',
     ),
+    'DEFAULT_THROTTLE_CLASSES': (
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ),
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': _throttle_rate('THROTTLE_ANON', '120/min'),
+        'user': _throttle_rate('THROTTLE_USER', '600/min'),
+        'auth': _throttle_rate('THROTTLE_AUTH', '10/min'),
+        'auth_refresh': _throttle_rate('THROTTLE_AUTH_REFRESH', '30/min'),
+        'password_reset': _throttle_rate('THROTTLE_PASSWORD_RESET', '5/min'),
+        'register': _throttle_rate('THROTTLE_REGISTER', '5/min'),
+        'public_verify': _throttle_rate('THROTTLE_PUBLIC_VERIFY', '20/min'),
+        'referral': _throttle_rate('THROTTLE_REFERRAL', '30/min'),
+        'webhook': _throttle_rate('THROTTLE_WEBHOOK', '120/min'),
+    },
 }
 
 
 # ─────────────────────────────────────────────
-# CORS — autoriser les sous-domaines educore.cm
+# CORS — apex FRONTEND_URL + origines explicites
+# (tenancy JWT, pas de sous-domaines école)
 # ─────────────────────────────────────────────
+FRONTEND_URL = env('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+
+_cors_origins = [
+    o.strip().rstrip('/')
+    for o in env('CORS_ALLOWED_ORIGINS', '').split(',')
+    if o.strip()
+]
+if FRONTEND_URL and FRONTEND_URL not in _cors_origins:
+    _cors_origins.append(FRONTEND_URL)
+
+CORS_ALLOWED_ORIGINS = _cors_origins
 CORS_ALLOWED_ORIGIN_REGEXES = [
-    r'^https://\w[\w\-]*\.educore\.cm$',
-    r'^http://localhost(:\d+)?$',      # développement local
+    r'^https://(www\.)?myeducoreapp\.com$',
+    r'^http://localhost(:\d+)?$',
     r'^http://127\.0\.0\.1(:\d+)?$',
 ]
+# Compat legacy : *.educore.cm uniquement si explicitement activé
+if env('CORS_ALLOW_EDUCORE_SUBDOMAINS', 'False') == 'True':
+    CORS_ALLOWED_ORIGIN_REGEXES.append(r'^https://\w[\w\-]*\.educore\.cm$')
+
 CORS_ALLOW_CREDENTIALS = True
 
 CORS_ALLOW_HEADERS = [
@@ -260,7 +348,16 @@ LOCALE_PATHS  = [BASE_DIR / 'locale']
 # ─────────────────────────────────────────────
 STATIC_URL  = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_DIRS = [BASE_DIR / 'static']
+_static_dir = BASE_DIR / 'static'
+STATICFILES_DIRS = [_static_dir] if _static_dir.is_dir() else []
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
 
 MEDIA_URL  = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -269,23 +366,23 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
 # ─────────────────────────────────────────────
-# Email
+# Email (Brevo SMTP transactionnel)
 # ─────────────────────────────────────────────
 EMAIL_BACKEND       = 'django.core.mail.backends.console.EmailBackend' if DEBUG else 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST          = env('EMAIL_HOST', 'smtp.brevo.com')
+EMAIL_HOST          = env('EMAIL_HOST', 'smtp-relay.brevo.com')
 EMAIL_PORT          = int(env('EMAIL_PORT', '587'))
 EMAIL_USE_TLS       = True
 EMAIL_HOST_USER     = env('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL  = env('DEFAULT_FROM_EMAIL', 'noreply@educore.cm')
+DEFAULT_FROM_EMAIL  = env('DEFAULT_FROM_EMAIL', 'noreply@myeducoreapp.com')
+BREVO_API_KEY       = env('BREVO_API_KEY', '')
+OPS_NOTIFY_EMAIL    = env('OPS_NOTIFY_EMAIL', '')
 
 
-# ─────────────────────────────────────────────
-# CinetPay
-# ─────────────────────────────────────────────
-CINETPAY_API_KEY = env('CINETPAY_API_KEY', '')
-CINETPAY_SITE_ID = env('CINETPAY_SITE_ID', '')
-FRONTEND_URL     = env('FRONTEND_URL', 'http://localhost:3000')
+# NotchPay (abonnements SaaS) — FRONTEND_URL défini plus haut (CORS)
+NOTCHPAY_PUBLIC_KEY = env('NOTCHPAY_PUBLIC_KEY', '')
+NOTCHPAY_HASH_KEY = env('NOTCHPAY_HASH_KEY', '')
+NOTCHPAY_BASE_URL = env('NOTCHPAY_BASE_URL', 'https://api.notchpay.co')
 
 
 # ─────────────────────────────────────────────
@@ -313,5 +410,10 @@ LOGGING = {
     'loggers': {
         'django': {'handlers': ['console'], 'level': 'WARNING', 'propagate': False},
         'educore': {'handlers': ['console'], 'level': 'DEBUG' if DEBUG else 'INFO', 'propagate': False},
+        'educore.security': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
     },
 }

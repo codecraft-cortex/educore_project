@@ -9,7 +9,19 @@
   --rg-sans: 'Inter', 'Segoe UI', sans-serif;
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--rg-canvas);
+  background-color: #dceef8;
+  background-image:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(249, 250, 251, 0.78) 42%,
+      rgba(255, 255, 255, 0.86) 100%
+    ),
+    var(--rg-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
   color: var(--rg-ink);
   font-family: var(--rg-sans);
   font-size: 16px;
@@ -42,17 +54,10 @@
   background: radial-gradient(circle, rgba(16, 185, 129, 0.18), transparent 70%);
 }
 
-.rg-top {
-  position: relative;
+.rg-top.swoosh-nav {
   z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
   width: min(100% - 1.25rem, var(--rg-measure));
-  margin: 0 auto;
-  padding: 1.25rem 0 0.5rem;
-  min-height: 60px;
+  margin: 1rem auto 0;
 }
 
 .rg-top-actions {
@@ -62,23 +67,39 @@
   flex-shrink: 0;
 }
 
+.rg-top .lp-mkt-nav-link {
+  color: #0f172a;
+}
+
+.rg-top .lp-mkt-nav-link:hover,
+.rg-top .lp-mkt-nav-link.is-active {
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+@media (max-width: 779px) {
+  .rg-top .swoosh-nav-inner {
+    flex-wrap: wrap;
+  }
+}
+
 @media (min-width: 900px) {
-  .rg-top {
+  .rg-top.swoosh-nav {
     width: min(100% - 2.5rem, var(--rg-measure));
   }
 }
 
 @media (min-width: 1280px) {
-  .rg-top {
+  .rg-top.swoosh-nav {
     width: min(100% - 3.5rem, var(--rg-measure));
   }
 }
 
 .rg-brand img {
   display: block;
-  height: 52px;
+  height: 48px;
   width: auto;
-  max-width: min(230px, 58vw);
+  max-width: min(210px, 46vw);
   object-fit: contain;
   mix-blend-mode: multiply;
 }
@@ -87,15 +108,17 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 44px;
-  padding: 0 1.25rem;
-  border-radius: 14px;
+  height: 46px;
+  min-width: 132px;
+  padding: 0 1.35rem;
+  border-radius: 999px;
   background: var(--rg-accent);
   color: #fff;
-  font-size: 14.5px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 700;
   text-decoration: none;
-  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.28);
+  white-space: nowrap;
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.32);
 }
 
 .rg-login:hover {
@@ -250,11 +273,22 @@
   flex-direction: column;
   gap: 1rem;
   padding: 1.5rem 1.4rem 1.6rem;
-  border: 1px solid var(--rg-line);
+  border: 1px solid rgba(255, 255, 255, 0.65);
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.06);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 16px 48px rgba(15, 23, 42, 0.12);
+}
+
+.rg-intro {
+  padding: 1rem 1.15rem;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
 }
 
 .rg-form-summary {
@@ -295,7 +329,8 @@
   color: #374151;
 }
 
-.rg-field input {
+.rg-field input,
+.rg-field select {
   height: 48px;
   padding: 0 0.95rem;
   border: 1.5px solid var(--rg-line);
@@ -307,10 +342,76 @@
   color: var(--rg-ink);
 }
 
-.rg-field input:focus {
+.rg-field input:focus,
+.rg-field select:focus {
   outline: 2px solid rgba(37, 99, 235, 0.35);
   outline-offset: 1px;
   border-color: rgba(37, 99, 235, 0.45);
+}
+
+.rg-input-wrap {
+  position: relative;
+}
+
+.rg-input-wrap input {
+  width: 100%;
+  padding-right: 48px;
+}
+
+.rg-eye-btn {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.rg-eye-btn:hover {
+  color: #0f172a;
+}
+
+.rg-phone {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, auto) 1fr;
+  gap: 0.5rem;
+}
+
+.rg-phone.is-fixed-dial {
+  grid-template-columns: auto 1fr;
+}
+
+.rg-phone-dial {
+  min-width: 0;
+  padding-right: 0.5rem;
+  cursor: pointer;
+}
+
+.rg-phone-dial.is-static {
+  display: inline-flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 0.85rem;
+  border: 1.5px solid var(--rg-line);
+  border-radius: 12px;
+  background: #f8fafc;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: #475569;
+  cursor: default;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.rg-phone-national {
+  min-width: 0;
 }
 
 .rg-field input[aria-invalid='true'] {
@@ -385,4 +486,8 @@
 
 .rg-alt a:hover {
   text-decoration: underline;
+}
+
+.rg-pricing {
+  margin: 0 0 1.25rem;
 }

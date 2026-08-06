@@ -57,13 +57,13 @@ class Personnel(TenantModel):
     specialite      = models.CharField(max_length=100, blank=True, verbose_name="Spécialité")
     date_embauche   = models.DateField(null=True, blank=True, verbose_name="Date d'embauche")
 
-    # Lien facultatif avec un compte utilisateur
-    user = models.OneToOneField(
+    # Lien facultatif avec un compte utilisateur (un par école)
+    user = models.ForeignKey(
         'accounts.CustomUser',
         on_delete=models.SET_NULL,
         null=True, blank=True,
-        related_name='personnel_profile',
-        verbose_name="Compte utilisateur lié"
+        related_name='personnel_profiles',
+        verbose_name="Compte utilisateur lié",
     )
 
     is_active = models.BooleanField(default=True)
@@ -72,7 +72,17 @@ class Personnel(TenantModel):
         verbose_name = "Personnel"
         verbose_name_plural = "Personnel"
         ordering = ['nom', 'prenom']
-        unique_together = [('school', 'matricule')]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['school', 'matricule'],
+                name='hr_personnel_school_matricule_uniq',
+            ),
+            models.UniqueConstraint(
+                fields=['school', 'user'],
+                condition=models.Q(user__isnull=False),
+                name='hr_personnel_school_user_uniq',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.nom} {self.prenom} ({self.get_type_personnel_display()})"
@@ -287,3 +297,131 @@ class FichePaie(TenantModel):
     def total_deductions(self):
         """Total des déductions (retenues + cotisations)."""
         return self.retenues + self.cotisations
+
+
+class HeureEnseignee(TenantModel):
+    """
+    Séance d'enseignement matérialisée pour un jour donné.
+    Générée depuis l'EDT ou saisie manuellement, puis confirmée par l'enseignant.
+    Le taux applicable est celui de la Matiere (classe) au moment de la paie.
+    """
+    STATUT_PLANIFIEE = 'planifiee'
+    STATUT_CONFIRMEE = 'confirmee'
+    STATUT_ANNULEE = 'annulee'
+    STATUT_AJUSTEE = 'ajustee'
+    STATUT_CHOICES = [
+        (STATUT_PLANIFIEE, 'Planifiée'),
+        (STATUT_CONFIRMEE, 'Confirmée'),
+        (STATUT_ANNULEE, 'Annulée'),
+        (STATUT_AJUSTEE, 'Ajustée'),
+    ]
+    SOURCE_EDT = 'edt'
+    SOURCE_MANUEL = 'manuel'
+    SOURCE_CHOICES = [
+        (SOURCE_EDT, 'Emploi du temps'),
+        (SOURCE_MANUEL, 'Saisie manuelle'),
+    ]
+
+    enseignant = models.ForeignKey(
+        'accounts.CustomUser', on_delete=models.CASCADE,
+        related_name='heures_enseignees', verbose_name="Enseignant",
+    )
+    matiere = models.ForeignKey(
+        'students.Matiere', on_delete=models.PROTECT,
+        related_name='heures_enseignees', verbose_name="Matière",
+    )
+    date = models.DateField(verbose_name="Date")
+    heure_debut = models.TimeField(verbose_name="Heure de début")
+    heure_fin = models.TimeField(verbose_name="Heure de fin")
+    duree_heures = models.DecimalField(
+        max_digits=6, decimal_places=2,
+        validators=[MinValueValidator(0)],
+        verbose_name="Durée (heures)",
+    )
+    statut = models.CharField(
+        max_length=15, choices=STATUT_CHOICES, default=STATUT_PLANIFIEE,
+    )
+    source = models.CharField(
+        max_length=10, choices=SOURCE_CHOICES, default=SOURCE_EDT,
+    )
+    confirme_par = models.ForeignKey(
+        'accounts.CustomUser', on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='heures_confirmees',
+        verbose_name="Confirmé par",
+    )
+    confirme_le = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name = "Heure enseignée"
+        verbose_name_plural = "Heures enseignées"
+        ordering = ['-date', 'heure_debut']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['school', 'enseignant', 'matiere', 'date', 'heure_debut'],
+                name='hr_heureenseignee_uniq_slot',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['school', 'enseignant', 'date']),
+            models.Index(fields=['school', 'statut', 'date']),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.enseignant_id} — {self.matiere_id} — "
+            f"{self.date} {self.heure_debut}-{self.heure_fin} ({self.duree_heures}h)"
+        )
+
+    def recalculer_duree(self):
+        from datetime import datetime, date as date_cls
+        start = datetime.combine(date_cls.min, self.heure_debut)
+        end = datetime.combine(date_cls.min, self.heure_fin)
+        minutes = (end - start).total_seconds() / 60.0
+        from decimal import Decimal
+        self.duree_heures = Decimal(str(round(minutes / 60.0, 2)))
+        return self.duree_heures
+
+
+class LignePaieHoraire(TenantModel):
+    """Ligne de détail d'une fiche de paie en mode horaire (par matière-classe)."""
+    fiche = models.ForeignKey(
+        FichePaie, on_delete=models.CASCADE,
+        related_name='lignes_horaires', verbose_name="Fiche de paie",
+    )
+    matiere = models.ForeignKey(
+        'students.Matiere', on_delete=models.PROTECT,
+        related_name='lignes_paie', verbose_name="Matière",
+    )
+    classe = models.ForeignKey(
+        'students.Classe', on_delete=models.PROTECT,
+        related_name='lignes_paie', verbose_name="Classe",
+    )
+    heures = models.DecimalField(
+        max_digits=8, decimal_places=2,
+        validators=[MinValueValidator(0)],
+        verbose_name="Heures",
+    )
+    taux_horaire = models.DecimalField(
+        max_digits=12, decimal_places=2,
+        validators=[MinValueValidator(0)],
+        verbose_name="Taux horaire (FCFA)",
+    )
+    montant = models.DecimalField(
+        max_digits=12, decimal_places=2,
+        validators=[MinValueValidator(0)],
+        verbose_name="Montant (FCFA)",
+    )
+
+    class Meta:
+        verbose_name = "Ligne de paie horaire"
+        verbose_name_plural = "Lignes de paie horaire"
+        ordering = ['classe__nom', 'matiere__nom']
+
+    def __str__(self):
+        return f"{self.matiere} — {self.heures}h × {self.taux_horaire} = {self.montant}"
+
+    def save(self, *args, **kwargs):
+        self.montant = (self.heures or 0) * (self.taux_horaire or 0)
+        super().save(*args, **kwargs)

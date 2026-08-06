@@ -4,15 +4,39 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Edit, Phone, Calendar, CreditCard, AlertCircle } from 'lucide-react';
 import { fetchStudentDetail } from '../../services/studentService';
 import api from '../../services/api';
+import {
+  fetchPortalLinkStatus,
+  invitePortalParent,
+  linkPortalAccount,
+  unlinkPortalAccount,
+} from '../../services/portalService';
+import { useAuth } from '../../context/AuthContext';
 import { dateLocaleFromI18n } from '../../utils/format';
 
 const StudentDetail = () => {
   const { t, i18n } = useTranslation();
+  const { effectiveRole } = useAuth();
   const dateLocale = dateLocaleFromI18n(i18n.language);
   const { id } = useParams();
   const navigate = useNavigate();
+  const canManageStudents = effectiveRole !== 'teacher';
+  const canRecordPayment = ['admin', 'accountant'].includes(effectiveRole);
+  const canManagePortal = effectiveRole === 'admin';
   const [student, setStudent] = useState(null);
   const [payments, setPayments] = useState([]);
+  const [portalStatus, setPortalStatus] = useState(null);
+  const [schoolUsers, setSchoolUsers] = useState([]);
+  const [linkUserId, setLinkUserId] = useState('');
+  const [linkRole, setLinkRole] = useState('student');
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [portalMsg, setPortalMsg] = useState('');
+  const [inviteForm, setInviteForm] = useState({
+    email: '',
+    first_name: '',
+    last_name: '',
+    password: '',
+  });
+  const [inviteResult, setInviteResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -38,6 +62,89 @@ const StudentDetail = () => {
     })();
     return () => { cancelled = true; };
   }, [id, t]);
+
+  const loadPortalStatus = async () => {
+    if (!canManagePortal) return;
+    try {
+      const [status, users] = await Promise.all([
+        fetchPortalLinkStatus(id),
+        api.get('/auth/users/').then((r) => r.data).catch(() => []),
+      ]);
+      setPortalStatus(status);
+      setSchoolUsers(Array.isArray(users) ? users : []);
+    } catch {
+      setPortalStatus(null);
+    }
+  };
+
+  useEffect(() => {
+    loadPortalStatus();
+  }, [id, canManagePortal]);
+
+  const handlePortalLink = async (e) => {
+    e.preventDefault();
+    if (!linkUserId) return;
+    setPortalBusy(true);
+    setPortalMsg('');
+    try {
+      await linkPortalAccount({
+        user_id: Number(linkUserId),
+        student_id: Number(id),
+        role: linkRole,
+      });
+      setPortalMsg(t('portal.linkSuccess'));
+      setLinkUserId('');
+      await loadPortalStatus();
+    } catch (err) {
+      setPortalMsg(err.response?.data?.error || t('portal.linkError'));
+    } finally {
+      setPortalBusy(false);
+    }
+  };
+
+  const handlePortalUnlink = async (userId, role) => {
+    setPortalBusy(true);
+    setPortalMsg('');
+    try {
+      await unlinkPortalAccount({
+        user_id: userId,
+        student_id: Number(id),
+        role,
+      });
+      setPortalMsg(t('portal.unlinkSuccess'));
+      await loadPortalStatus();
+    } catch {
+      setPortalMsg(t('portal.linkError'));
+    } finally {
+      setPortalBusy(false);
+    }
+  };
+
+  const handleInviteParent = async (e) => {
+    e.preventDefault();
+    if (!inviteForm.email.trim()) return;
+    setPortalBusy(true);
+    setPortalMsg('');
+    setInviteResult(null);
+    try {
+      const result = await invitePortalParent({
+        student_id: Number(id),
+        email: inviteForm.email.trim(),
+        first_name: inviteForm.first_name.trim(),
+        last_name: inviteForm.last_name.trim(),
+        ...(inviteForm.password ? { password: inviteForm.password } : {}),
+      });
+      setInviteResult(result);
+      setPortalMsg(result.message || t('portal.inviteSuccess'));
+      setInviteForm({ email: '', first_name: '', last_name: '', password: '' });
+      await loadPortalStatus();
+    } catch (err) {
+      const d = err.response?.data;
+      setPortalMsg(d?.error || d?.password?.[0] || t('portal.inviteError'));
+    } finally {
+      setPortalBusy(false);
+    }
+  };
 
   const getStatusLabel = (status) => {
     const key = {
@@ -96,20 +203,24 @@ const StudentDetail = () => {
           </div>
         </div>
         <div className="flex space-x-3">
-          <Link
-            to={`/students/${id}/edit`}
-            className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center"
-          >
-            <Edit className="w-4 h-4 mr-2" />
-            {t('common.edit')}
-          </Link>
-          <Link
-            to={`/finances/new?student=${id}`}
-            className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center"
-          >
-            <CreditCard className="w-4 h-4 mr-2" />
-            {t('students.recordPayment')}
-          </Link>
+          {canManageStudents ? (
+            <Link
+              to={`/students/${id}/edit`}
+              className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 transition-colors shadow-sm text-sm flex items-center"
+            >
+              <Edit className="w-4 h-4 mr-2" />
+              {t('common.edit')}
+            </Link>
+          ) : null}
+          {canRecordPayment ? (
+            <Link
+              to={`/finances/new?student=${id}`}
+              className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center"
+            >
+              <CreditCard className="w-4 h-4 mr-2" />
+              {t('students.recordPayment')}
+            </Link>
+          ) : null}
         </div>
       </div>
 
@@ -120,9 +231,17 @@ const StudentDetail = () => {
             <div className="px-6 pb-6 relative">
               <div className="flex justify-center -mt-12 mb-4">
                 <div className="w-24 h-24 rounded-full bg-white p-1 shadow-md">
-                  <div className="w-full h-full rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-3xl">
-                    {(student.prenom || '?')[0]}{(student.nom || '?')[0]}
-                  </div>
+                  {student.photo ? (
+                    <img
+                      src={student.photo}
+                      alt=""
+                      className="w-full h-full rounded-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-3xl">
+                      {(student.prenom || '?')[0]}{(student.nom || '?')[0]}
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="text-center">
@@ -147,6 +266,9 @@ const StudentDetail = () => {
                 ? new Date(student.date_naissance).toLocaleDateString(dateLocale)
                 : t('common.birthDateMissing')}
             </div>
+            {student.nationalite ? (
+              <p className="text-gray-600">{t('students.nationality')} : {student.nationalite}</p>
+            ) : null}
             <div className="flex items-center text-gray-600">
               <Phone className="w-4 h-4 mr-2 text-gray-400" />
               {student.phone_parent || t('common.parentPhoneMissing')}
@@ -154,11 +276,147 @@ const StudentDetail = () => {
             <p className="text-gray-600">
               {t('common.parent')} : {student.nom_parent || '—'}
             </p>
+            {student.email_parent ? (
+              <p className="text-gray-600">{t('students.parentEmail')} : {student.email_parent}</p>
+            ) : null}
+            {student.profession_parent ? (
+              <p className="text-gray-600">{t('students.parentProfession')} : {student.profession_parent}</p>
+            ) : null}
             <p className="text-gray-600">
               {t('students.balanceCollected')} :{' '}
               <strong>{formatAmount(student.solde)}</strong>
             </p>
           </div>
+
+          {canManagePortal ? (
+            <div className="glass-light rounded-2xl p-6 space-y-3 text-sm">
+              <h3 className="text-base font-bold text-gray-900">{t('portal.adminTitle')}</h3>
+              <p className="text-gray-500 text-xs">{t('portal.adminHint')}</p>
+
+              {portalStatus?.student_user ? (
+                <div className="flex items-center justify-between gap-2 py-1">
+                  <span>
+                    {t('portal.linkedStudent')}: <strong>{portalStatus.student_user.username}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="text-rose-600 text-xs hover:underline"
+                    disabled={portalBusy}
+                    onClick={() => handlePortalUnlink(portalStatus.student_user.id, 'student')}
+                  >
+                    {t('portal.unlink')}
+                  </button>
+                </div>
+              ) : (
+                <p className="text-gray-500">{t('portal.noStudentAccount')}</p>
+              )}
+
+              {(portalStatus?.parents || []).length > 0 ? (
+                <ul className="space-y-1">
+                  {portalStatus.parents.map((p) => (
+                    <li key={p.access_id} className="flex items-center justify-between gap-2">
+                      <span>{t('portal.linkedParent')}: <strong>{p.username}</strong></span>
+                      <button
+                        type="button"
+                        className="text-rose-600 text-xs hover:underline"
+                        disabled={portalBusy}
+                        onClick={() => handlePortalUnlink(p.id, 'parent')}
+                      >
+                        {t('portal.unlink')}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-gray-500">{t('portal.noParentAccount')}</p>
+              )}
+
+              <form onSubmit={handleInviteParent} className="space-y-2 pt-2 border-t border-gray-100">
+                <p className="text-xs font-medium text-gray-700">{t('portal.inviteParentTitle')}</p>
+                <p className="text-xs text-gray-500">{t('portal.inviteParentHint')}</p>
+                <input
+                  type="email"
+                  required
+                  placeholder={t('common.email')}
+                  value={inviteForm.email}
+                  onChange={(e) => setInviteForm((f) => ({ ...f, email: e.target.value }))}
+                  className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    placeholder={t('common.firstName')}
+                    value={inviteForm.first_name}
+                    onChange={(e) => setInviteForm((f) => ({ ...f, first_name: e.target.value }))}
+                    className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                  />
+                  <input
+                    placeholder={t('common.name')}
+                    value={inviteForm.last_name}
+                    onChange={(e) => setInviteForm((f) => ({ ...f, last_name: e.target.value }))}
+                    className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                  />
+                </div>
+                <input
+                  type="password"
+                  placeholder={t('portal.invitePasswordOptional')}
+                  value={inviteForm.password}
+                  onChange={(e) => setInviteForm((f) => ({ ...f, password: e.target.value }))}
+                  className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                />
+                <button
+                  type="submit"
+                  disabled={portalBusy || !inviteForm.email.trim()}
+                  className="w-full bg-primary text-white rounded-lg py-2 text-sm font-medium disabled:opacity-50"
+                >
+                  {t('portal.inviteParent')}
+                </button>
+                {inviteResult?.temporary_password ? (
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1.5">
+                    {t('portal.tempPassword', {
+                      user: inviteResult.user?.username,
+                      password: inviteResult.temporary_password,
+                    })}
+                  </p>
+                ) : null}
+              </form>
+
+              <form onSubmit={handlePortalLink} className="space-y-2 pt-2 border-t border-gray-100">
+                <p className="text-xs font-medium text-gray-700">{t('portal.linkExistingTitle')}</p>
+                <label className="block text-xs text-gray-600" htmlFor="portal-user">
+                  {t('portal.selectUser')}
+                </label>
+                <select
+                  id="portal-user"
+                  value={linkUserId}
+                  onChange={(e) => setLinkUserId(e.target.value)}
+                  className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                >
+                  <option value="">{t('portal.chooseUser')}</option>
+                  {schoolUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.username} ({u.first_name} {u.last_name})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={linkRole}
+                  onChange={(e) => setLinkRole(e.target.value)}
+                  className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                >
+                  <option value="student">{t('roles.student')}</option>
+                  <option value="parent">{t('roles.parent')}</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={portalBusy || !linkUserId}
+                  className="w-full bg-white border border-gray-200 text-gray-800 rounded-lg py-2 text-sm font-medium disabled:opacity-50"
+                >
+                  {t('portal.linkAccount')}
+                </button>
+              </form>
+              {portalMsg ? <p className="text-xs text-gray-600">{portalMsg}</p> : null}
+            </div>
+          ) : null}
         </div>
 
         <div className="lg:col-span-2 glass-light rounded-2xl p-6">

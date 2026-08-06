@@ -25,7 +25,7 @@ User = get_user_model()
 
 def make_school():
     s = School.objects.create(name="Lycée Test 5b", subdomain="lycee-5b")
-    Subscription.objects.create(school=s, plan='monthly_classic', end_date=timezone.now()+timedelta(days=30))
+    Subscription.objects.create(school=s, plan='classic', duration_months=1, end_date=timezone.now()+timedelta(days=30))
     return s
 
 
@@ -39,7 +39,7 @@ def make_structure(school):
     matiere = Matiere.objects.create(school=school, nom='Mathématiques', code='MATH', coefficient=4, classe=classe, enseignant=user)
     matiere2 = Matiere.objects.create(school=school, nom='Physique', code='PHY', coefficient=3, classe=classe)
     matiere3 = Matiere.objects.create(school=school, nom='Français', code='FR', coefficient=2, classe=classe)
-    periode = PeriodeEvaluation.objects.create(school=school, nom='Trimestre 1', type_periode='trimestre', numero=1, annee_scolaire='2025-2026')
+    periode = PeriodeEvaluation.objects.create(school=school, nom='Séquence 1', type_periode='sequence', numero=1, annee_scolaire='2025-2026')
     return niveau, serie, classe, user, matiere, matiere2, matiere3, periode
 
 
@@ -114,11 +114,15 @@ class BulletinTests(TestCase):
 
     def test_mentions(self):
         b = Bulletin(school=self.school, student=self.student, periode=self.periode, classe=self.classe)
-        self.assertEqual(b.get_mention(17.5), "Très Bien")
+        self.assertEqual(b.get_mention(18.0), "Excellent")
+        self.assertEqual(b.get_mention(16.5), "Très Bien")
         self.assertEqual(b.get_mention(14.5), "Bien")
         self.assertEqual(b.get_mention(12.0), "Assez Bien")
         self.assertEqual(b.get_mention(10.0), "Passable")
-        self.assertEqual(b.get_mention(9.9),  "Insuffisant")
+        self.assertEqual(b.get_mention(8.5),  "Médiocre")
+        self.assertEqual(b.get_mention(6.0),  "Faible")
+        self.assertEqual(b.get_mention(3.0),  "Insuffisant")
+        self.assertEqual(b.get_mention(1.0),  "Minable")
 
     def test_rang_premier(self):
         s2 = make_student(self.school, self.classe, '2026-002')
@@ -209,10 +213,10 @@ class ImportExcelTests(TestCase):
         self.assertEqual(Student.objects.for_school(self.school).get(matricule='2026-001').nom, 'NOUVEAU')
 
     def test_colonnes_manquantes(self):
-        f = self._make_excel([['Jean', 'DUPONT']], headers=['prenom', 'nom'])
+        f = self._make_excel([['Jean']], headers=['prenom'])
         r = import_students_from_file(f, self.school)
         self.assertFalse(r['success'])
-        self.assertIn('matricule', r['error'])
+        self.assertIn('nom', r['error'])
 
     def test_csv_rejete(self):
         f = io.BytesIO(b'matricule,nom,prenom\n1,A,B\n')
@@ -222,20 +226,36 @@ class ImportExcelTests(TestCase):
         self.assertIn('Excel', r['error'])
 
     def test_ligne_incomplete_erreur(self):
-        """Une ligne sans matricule ET sans nom doit être comptée en erreur."""
+        """Une ligne sans nom doit être comptée en erreur."""
         f = self._make_excel([['', '', '', 'M', '', '', '', '', '', '', '']])
         r = import_students_from_file(f, self.school)
         self.assertTrue(r['success'])
         self.assertEqual(r['created'], 0)
         self.assertEqual(len(r['errors']), 1)
 
-    def test_ligne_sans_matricule_erreur(self):
-        """Une ligne avec nom/prénom mais sans matricule → erreur."""
+    def test_ligne_sans_matricule_auto(self):
+        """Nom/prénom sans matricule → création avec matricule auto."""
         f = self._make_excel([['', 'DUPONT', 'Jean', 'M', '', '', '', '', '', '', '']])
         r = import_students_from_file(f, self.school)
         self.assertTrue(r['success'])
-        self.assertEqual(r['created'], 0)
-        self.assertEqual(len(r['errors']), 1)
+        self.assertEqual(r['created'], 1)
+        self.assertEqual(len(r['errors']), 0)
+        s = Student.objects.for_school(self.school).get(nom='DUPONT', prenom='Jean')
+        self.assertTrue(s.matricule)
+
+    def test_aliases_anglais(self):
+        """En-têtes anglais reconnus (Last Name / First Name / Student ID)."""
+        f = self._make_excel(
+            [['STU-99', 'Smith', 'Anna', 'F']],
+            headers=['Student ID', 'Last Name', 'First Name', 'Gender'],
+        )
+        r = import_students_from_file(f, self.school)
+        self.assertTrue(r['success'])
+        self.assertEqual(r['created'], 1)
+        s = Student.objects.for_school(self.school).get(matricule='STU-99')
+        self.assertEqual(s.nom, 'SMITH')
+        self.assertEqual(s.prenom, 'Anna')
+        self.assertEqual(s.sexe, 'F')
 
 
 # ─────────────────────────────────────────────

@@ -10,12 +10,17 @@ import {
 } from 'recharts';
 import { fetchSuperAdminStats } from '../../services/superadminService';
 import { formatCompactMoney, formatDate, formatMoney } from '../../utils/format';
+import { displayFirstName } from '../../utils/userDisplay';
+import { getDaypartGreeting } from '../../utils/greeting';
+import { useAuth } from '../../context/AuthContext';
+import EarlySlotsBanner from '../../components/EarlySlotsBanner';
 import {
-  KPICard, PLAN_COLORS, PLAN_KEYS, SaError, SaLoading, SaPageHeader,
+  KPICard, PLAN_COLORS, PLAN_KEYS, SaError, SaLoading, SaPageHeader, CHART_TOOLTIP,
 } from './saShared';
 
 const SuperAdminHome = () => {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -71,16 +76,18 @@ const SuperAdminHome = () => {
   const ecoles = stats?.ecoles || {};
   const revenus = stats?.revenus || {};
   const eleves = stats?.eleves || {};
+  const firstName = displayFirstName(user, t('nav.userFallback'));
+  const greetingTitle = `${getDaypartGreeting(t)}, ${firstName}`;
 
   return (
-    <div className="space-y-6">
+    <div className="sa-dash space-y-6 w-full min-w-0">
       <SaPageHeader
-        title={t('superadmin.title')}
-        subtitle={formatDate(stats?.generated_at)}
+        title={greetingTitle}
+        subtitle={`${t('superadmin.title')} · ${formatDate(stats?.generated_at)}`}
         actions={(
           <Link
             to="/superadmin/schools"
-            className="flex items-center gap-2 bg-primary hover:bg-primary/90 text-white px-4 py-2 rounded-lg text-sm font-medium"
+            className="flex items-center gap-2 bg-primary hover:bg-primary-hover text-white px-4 py-2 rounded-lg text-sm font-medium shadow-md shadow-primary/25"
           >
             <Building2 className="w-4 h-4" />
             {t('nav.saSchools')}
@@ -90,47 +97,51 @@ const SuperAdminHome = () => {
 
       <SaError message={error} />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      {typeof stats?.parrainage?.slots_promo_restants === 'number' ? (
+        <EarlySlotsBanner slotsLeft={stats.parrainage.slots_promo_restants} />
+      ) : null}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 w-full">
         <KPICard
           icon={Building2}
           label={t('superadmin.kpiSchools')}
           value={ecoles.total ?? '—'}
           sub={t('common.newThisMonth', { count: ecoles.nouvelles_mois || 0 })}
-          color="bg-primary"
+          color="bg-red-500"
         />
         <KPICard
           icon={Users}
           label={t('common.students')}
           value={eleves.total ?? '—'}
           sub={`${eleves.moyenne_par_ecole ?? '—'} / ${t('common.school').toLowerCase()}`}
-          color="bg-blue-600"
+          color="bg-amber-500"
         />
         <KPICard
           icon={CheckCircle}
           label={t('superadmin.kpiActiveSubs')}
           value={ecoles.actives ?? '—'}
           sub={`${ecoles.en_grace || 0} ${t('superadmin.chartGrace').toLowerCase()}`}
-          color="bg-green-600"
+          color="bg-emerald-500"
         />
         <KPICard
           icon={TrendingUp}
           label={t('superadmin.kpiRevenue')}
           value={formatCompactMoney(revenus.ce_mois)}
           sub="FCFA"
-          color="bg-amber-600"
+          color="bg-orange-500"
         />
         <KPICard
           icon={Activity}
           label="MRR"
           value={formatCompactMoney(revenus.mrr)}
           sub={`ARR ${formatCompactMoney(revenus.arr)}`}
-          color="bg-purple-600"
+          color="bg-violet-500"
         />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-1 glass-panel p-6">
-          <h2 className="text-white font-bold mb-6">{t('superadmin.revenueChart')}</h2>
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 w-full">
+        <div className="glass-panel p-6 min-w-0">
+          <h2 className="text-slate-900 font-bold mb-6">{t('superadmin.revenueChart')}</h2>
           {revenueData.length === 0 ? (
             <p className="text-slate-500 text-sm">{t('common.noData')}</p>
           ) : (
@@ -138,29 +149,35 @@ const SuperAdminHome = () => {
               <AreaChart data={revenueData}>
                 <defs>
                   <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <XAxis dataKey="mois" stroke="#4b5563" tick={{ fill: '#9ca3af', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis stroke="#4b5563" tick={{ fill: '#9ca3af', fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={(v) => formatCompactMoney(v)} />
-                <Tooltip formatter={(v) => formatMoney(v)} contentStyle={{ background: '#1E2129', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8 }} />
-                <Area type="monotone" dataKey="revenus" stroke="#6366f1" fill="url(#revGrad)" strokeWidth={2} />
+                <XAxis dataKey="mois" stroke="#94a3b8" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis stroke="#94a3b8" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={(v) => formatCompactMoney(v)} />
+                <Tooltip
+                  formatter={(v) => [formatMoney(v), t('superadmin.kpiRevenue')]}
+                  {...CHART_TOOLTIP}
+                />
+                <Area type="monotone" dataKey="revenus" stroke="#f59e0b" fill="url(#revGrad)" strokeWidth={2} />
               </AreaChart>
             </ResponsiveContainer>
           )}
         </div>
 
-        <div className="glass-panel p-6">
-          <h2 className="text-white font-bold mb-6">{t('superadmin.subscriptionChart')}</h2>
+        <div className="glass-panel p-6 min-w-0">
+          <h2 className="text-slate-900 font-bold mb-6">{t('superadmin.subscriptionChart')}</h2>
           <ResponsiveContainer width="100%" height={160}>
             <PieChart>
-              <Pie data={subStatusData} cx="50%" cy="50%" innerRadius={45} outerRadius={70} dataKey="value" strokeWidth={2} stroke="#16191F">
+              <Pie data={subStatusData} cx="50%" cy="50%" innerRadius={45} outerRadius={70} dataKey="value" strokeWidth={2} stroke="#ffffff">
                 {subStatusData.map((entry) => (
                   <Cell key={entry.name} fill={entry.color} />
                 ))}
               </Pie>
-              <Tooltip contentStyle={{ background: '#1E2129', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8 }} />
+              <Tooltip
+                formatter={(v, name) => [v, name]}
+                {...CHART_TOOLTIP}
+              />
             </PieChart>
           </ResponsiveContainer>
           <div className="mt-2 space-y-2">
@@ -168,24 +185,27 @@ const SuperAdminHome = () => {
               <div key={item.name} className="flex items-center justify-between text-sm">
                 <div className="flex items-center">
                   <span className="w-2.5 h-2.5 rounded-full mr-2" style={{ background: item.color }} />
-                  <span className="text-gray-400">{item.name}</span>
+                  <span className="text-slate-500">{item.name}</span>
                 </div>
-                <span className="font-bold text-white">{item.value}</span>
+                <span className="font-bold text-slate-900">{item.value}</span>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="glass-panel p-6">
-          <h2 className="text-white font-bold mb-6">{t('superadmin.planDistribution')}</h2>
+        <div className="glass-panel p-6 min-w-0">
+          <h2 className="text-slate-900 font-bold mb-6">{t('superadmin.planDistribution')}</h2>
           {planData.length === 0 ? (
             <p className="text-slate-500 text-sm">{t('common.noData')}</p>
           ) : (
             <ResponsiveContainer width="100%" height={160}>
               <BarChart data={planData} barSize={40}>
-                <XAxis dataKey="name" stroke="#4b5563" tick={{ fill: '#9ca3af', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <XAxis dataKey="name" stroke="#94a3b8" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis hide />
-                <Tooltip formatter={(v) => formatMoney(v)} contentStyle={{ background: '#1E2129', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8 }} />
+                <Tooltip
+                  formatter={(v) => [v, t('superadmin.kpiSchools')]}
+                  {...CHART_TOOLTIP}
+                />
                 <Bar dataKey="value" radius={[6, 6, 0, 0]}>
                   {planData.map((entry) => (
                     <Cell key={entry.name} fill={entry.color} />
@@ -200,7 +220,7 @@ const SuperAdminHome = () => {
       {(stats?.alertes || []).length > 0 && (
         <div className="glass-panel p-4 space-y-2">
           {stats.alertes.map((a, idx) => (
-            <div key={idx} className="flex items-start gap-2 text-sm text-amber-200">
+            <div key={idx} className="flex items-start gap-2 text-sm text-amber-800">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
               <span>{a.message || a.type}</span>
             </div>

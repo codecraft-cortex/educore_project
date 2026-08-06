@@ -1,0 +1,502 @@
+================================================================================
+                    EduCore — COMPLETE PROJECT DESCRIPTION
+================================================================================
+Document generated : August 2026
+Product            : EduCore (Smart School Management System)
+Publisher / brand  : CodeCraft
+Target market      : schools in Cameroon (Yaoundé and partner institutions)
+Status             : SaaS platform in launch / pilot phase
+
+This file presents EduCore as a whole: vision, architecture, features,
+competitive advantages, business model, and improvement paths for upcoming
+releases.
+
+French version     : DESCRIPTION_COMPLETE_EduCore.txt
+
+
+================================================================================
+1. WHAT IS EDUCORE?
+================================================================================
+
+EduCore is a multi-tenant SaaS school management platform. It brings together
+in one tool what many schools still manage with Excel, paper registers, and
+WhatsApp messages:
+
+  • student records and academic structure (levels, classes, subjects);
+  • grades, PDF report cards, and honor rolls;
+  • attendance / absences;
+  • school finances with traceable, verifiable receipts;
+  • exams and timetables;
+  • human resources (staff, contracts, payroll);
+  • inventory (uniforms, supplies, etc.);
+  • read-only portal for students / parents;
+  • Super Admin console for the platform itself.
+
+Product promise (landing):
+  “Smart School Management System — clear, connected, no lost paperwork.”
+  Students, grades, traced finances, attendance and HR — a multi-tenant
+  platform for modern schools.
+
+Typical public URL: a single apex domain (e.g. myeducoreapp.com).
+School isolation does NOT rely on DNS subdomains: it is carried by the JWT
+after login (school_id + active role).
+
+
+================================================================================
+2. WHO IS IT FOR?
+================================================================================
+
+SCHOOL-side actors (UserSchool affiliations)
+--------------------------------------------
+  admin         Head / Principal / Deputy — extended rights
+  accountant    Bursar / school accountant — finances, stock
+  teacher       Teacher / form teacher — grades, classes, attendance
+  surveillant   Discipline officer / supervisor — attendance, school life
+  readonly      Read-only (utility)
+  student       Student portal (read-only MVP)
+  parent        Parent portal (read-only MVP)
+
+PLATFORM-side actor
+-------------------
+  super_admin   EduCore operator: schools, subscriptions, backups, tickets,
+                SaaS stats (MRR/ARR), password resets, etc.
+
+The same user can belong to several schools and/or hold several roles in the
+same school. After login, if they have multiple affiliations, they pick the
+active school (and role); a switcher lets them change school without logging
+out.
+
+
+================================================================================
+3. VISION & POSITIONING
+================================================================================
+
+Context
+-------
+In many Cameroonian schools, day-to-day management is fragmented: spreadsheets,
+attendance books, handwritten receipts, informal messaging. That makes it hard
+to control collections, produce report cards, track absences, and collaborate
+across leadership, accounting, teachers, and supervision.
+
+EduCore’s answer
+----------------
+One web platform (installable as a PWA), bilingual FR/EN, built for local
+conditions (FCFA, Francophone / Anglophone / bilingual systems, Form 4, etc.),
+with strong financial integrity (hash chain + RSA signatures) as the main
+differentiator.
+
+Stated values
+-------------
+  Reliable       Data security and traceability
+  Efficient      Simplified day-to-day management
+  Collaborative  The whole team connected with clear roles
+  Accessible     Usable anywhere, including offline (PWA)
+
+
+================================================================================
+4. TECHNICAL ARCHITECTURE
+================================================================================
+
+Stack
+-----
+  Layer           Technology
+  --------------  ----------------------------------------------------------
+  API             Django 6, Django REST Framework, SimpleJWT
+  Database        PostgreSQL (SQLite for unit tests)
+  Frontend        React 19, Vite, Tailwind 4, i18n (FR/EN)
+  Offline / PWA   Service Worker + Dexie (IndexedDB) + sync queue
+  PDF             ReportLab (A5 receipts, A4 report cards, exam summons…)
+  Excel           openpyxl / pandas (import-export)
+  SaaS payments   NotchPay (signup / subscription)
+  Email           Brevo SMTP (prod: welcome, renewals, tickets)
+  Deployment      Docker Compose (db + api Gunicorn + web Nginx), TLS
+
+Multi-tenant
+------------
+  • TenantModel: every business record is tied to a School.
+  • JWT middleware: injects the tenant from the token (school_id).
+  • Subscription middleware: access by status (active, grace, expired).
+  • Single public URL; School.subdomain slug is for admin / search, not
+    DNS routing.
+
+Auth (summary)
+--------------
+  1. POST /api/auth/login/ → credentials → list of affiliations.
+  2. One affiliation → JWT with school_id + role immediately.
+  3. Several affiliations → /select-school then
+     POST /api/auth/select-school/.
+  4. School switch: POST /api/auth/switch-school/ (new tokens).
+  5. Platform super_admin may omit school_id.
+
+
+================================================================================
+5. MODULES & DETAILED FEATURES
+================================================================================
+
+5.1 Marketing & public signup
+-----------------------------
+  • Product landing page (plans, values, features).
+  • Video demo page (/demo): overview, students, grades, payments,
+    attendance.
+  • References page (/references) — pilot phase, trust signals.
+  • School registration (/register) + NotchPay payment + callback.
+  • Public receipt verification (/verify/:id) via QR code.
+  • School login and platform login (super admin).
+  • Forgot password (MVP tickets → super admin review).
+
+5.2 School dashboard
+--------------------
+  Role-adaptive dashboard:
+  • Admin        : headcount, finances, attendance, receivables,
+                   subscription alerts.
+  • Accountant   : collections, recent transactions, fee types.
+  • Teacher      : classes / subjects, daily actions, grades.
+  • Surveillant  : focus on attendance / school life.
+  Charts (collections, etc.), global search, notifications,
+  network / offline sync banner.
+
+5.3 Students & academic structure
+---------------------------------
+  • Catalog of levels / variants / subjects (FR, EN, bilingual systems).
+  • Class and subject offers per school and academic year.
+  • Streams, classes, teacher ↔ subject assignments.
+  • Student profiles: registration number, identity, parents/guardians,
+    photo, repeating year, education system, track (general / technical),
+    custom fields.
+  • CRUD, search, filters, pagination.
+  • Excel import / Excel / PDF / Word export by permission.
+  • Settings: academic year, evaluation periods, class / subject structure,
+    Form 4 (groups A/B/C or Arts/Science).
+
+5.4 Grades, report cards & honor roll
+-------------------------------------
+  • Configurable evaluation periods.
+  • Single and bulk grade entry (coefficients).
+  • Automatic weighted averages, ranks, mentions.
+  • PDF report cards (A4) with school branding (logo) and head’s electronic
+    signature (SHA-256 fingerprint).
+  • Honor roll.
+
+5.5 Attendance
+--------------
+  • Roll-call sessions by class / date.
+  • Statuses: present, absent, late, excused.
+  • Bulk entry + history / attendance rate.
+  • Offline sync possible (PWA) for field use.
+
+5.6 Exams & timetable
+---------------------
+  • Rooms, exam sessions, papers.
+  • Timetable (slots) with conflict detection
+    (room, supervisor, class).
+  • PDF summons; timetable Excel export.
+  • Calendar / visual grid on the frontend.
+
+5.7 School finances (key differentiator)
+----------------------------------------
+  • Fee types (tuition, boarding, exams, etc.).
+  • APPEND-ONLY transactions (no silent edits).
+  • SHA-256 hash chain: each transaction points to the previous one.
+  • RSA-2048 signature (PSS + SHA-256) of each hash.
+  • Cancellation = corrective transaction (negative amount / chain continues).
+  • A5 PDF receipts with QR code → public verification.
+  • Admin endpoint to verify the school’s full chain.
+  • Payment methods: cash, mobile money, bank, cheque, etc.
+  • Recurring fee generation (management command).
+  • Excel import of payments (documented templates).
+
+  Hash formula (principle):
+    hash_n = SHA256(
+      previous_hash + id + student_id + amount + timestamp + receipt_number
+    )
+    then RSA signature of hash_n.
+
+5.8 Human resources
+-------------------
+  • Staff profiles, optional link to a user account.
+  • Contracts (expiry manageable via cron command).
+  • Staff absences.
+  • Payroll: monthly / hourly modes, rates, hours, payslips.
+  • HR dashboard.
+
+5.9 Stock
+---------
+  • Items (categories: supplies, uniforms, etc.).
+  • Movements: in, out, return.
+  • Low-stock alerts.
+  • Option to link a stock sale to a student finance transaction.
+
+5.10 Student / parent portal (read-only MVP)
+--------------------------------------------
+  Routes /portal/* :
+  • Dashboard
+  • Grades
+  • Attendance
+  • Confirmed payments
+  • Report cards (PDF)
+  Account ↔ student linking via admin (portal/link API or student profile).
+
+5.11 School settings
+--------------------
+  • User profile, school info (logo, theme, contacts).
+  • School users & roles.
+  • Active academic year, periods, classes, subjects, fee types.
+  • UI language FR/EN; accessibility (UI scale).
+  • Subscription: status, renewal, referrals.
+
+5.12 Platform Super Admin
+-------------------------
+  /superadmin/* :
+  • Home / SaaS KPIs (active schools, MRR, ARR…)
+  • Schools (create, activate/deactivate)
+  • Subscriptions & renewals
+  • Platform users
+  • NotchPay transactions / payments
+  • Revenue & reports
+  • PostgreSQL backups (pg_dump)
+  • Support tickets
+  • Password-reset requests
+  • Platform settings / academic year catalog
+
+5.13 Cross-cutting experience
+-----------------------------
+  • Installable PWA + offline mode (action queue, sync when back online).
+  • Global search (students, classes, subjects, exams, finance, HR…).
+  • Excel export / import menus by domain.
+  • Internationalization FR / EN.
+  • Responsive mobile / desktop.
+
+
+================================================================================
+6. BUSINESS MODEL & PRICING (Cameroon, FCFA / XAF)
+================================================================================
+
+Classic plan (signup / renewal)
+-------------------------------
+  Duration  Price       Approx. saving vs monthly
+  --------  ----------  ---------------------------
+  1 month   20,000      —
+  3 months  54,000      −10 %
+  6 months  96,000      −20 %
+  9 months  135,000     −25 %
+  12 months 120,000     −50 % (most chosen offer)
+
+Loyalty
+-------
+  15,000 FCFA / month if renewed on time
+  (otherwise classic rate for that month, per business rules)
+
+Bonuses & acquisition
+---------------------
+  • 2 months free on the first subscription (on top of paid duration).
+  • Early adopters: first 20 schools — promotional annual rate.
+  • Referral: 3 referred schools → unlock an annual benefit
+    (e.g. annual at 100,000 FCFA for life instead of 120,000, per current
+    landing rules).
+  • Sandbox plan (debug) for NotchPay tests at a symbolic amount.
+
+Included in every plan (common foundation)
+------------------------------------------
+  • Students, grades, report cards & attendance
+  • Finances & HR
+  • Offline mode (PWA)
+  • WhatsApp & email support
+  • Full module access (no paid module fragmentation on the current base)
+
+Platform payment: NotchPay (Mobile Money / cards depending on config).
+
+
+================================================================================
+7. EDUCORE ADVANTAGES
+================================================================================
+
+For school leadership
+---------------------
+  • Single view of the school (headcount, finances, absences).
+  • Role-based access control (fewer leaks / errors).
+  • Official documents (report cards, receipts) branded and consistent.
+  • Multi-school for school groups (one account, several sites).
+
+For accounting
+--------------
+  • Collections structured by fee type and by student.
+  • Signed PDF receipts + public QR verification (parent trust).
+  • Tamper-resistant cryptographic chain (auditability).
+  • Traceable cancellations (no silent deletion).
+
+For teachers & supervision
+--------------------------
+  • Grade and attendance entry without scattered spreadsheets.
+  • Timetable and exams with conflict detection.
+  • Work offline then sync.
+
+For parents / students
+----------------------
+  • Read portal: grades, report cards, attendance, payments.
+  • Verify a scanned receipt (QR) without an admin account.
+
+For the EduCore operator
+------------------------
+  • Full SaaS console (schools, subscriptions, revenue, backups).
+  • Documented Docker + Nginx deployment.
+  • Strong tenant isolation on the API.
+
+Technical differentiators
+-------------------------
+  1. SHA-256 + RSA-2048 financial traceability (rare in the local school
+     market).
+  2. PWA / offline suited to network outages.
+  3. JWT multi-tenant on a single URL (simple ops, no DNS per school).
+  4. Support for FR / EN / bilingual education systems.
+  5. Excel import documented by actor / domain.
+
+
+================================================================================
+8. SECURITY & OPERATIONAL COMPLIANCE
+================================================================================
+
+  • JWT authentication (access + refresh), blacklist on logout.
+  • DRF permissions by role and same school (IsSameSchool, etc.).
+  • Strict data isolation by school_id.
+  • Subscription: grace period then block when expired.
+  • Finances: append-only + RSA signatures; keys kept outside the repo.
+  • Production: DEBUG=False, strong SECRET_KEY, HTTPS / HSTS, CSRF,
+    auth / public verify throttling, controlled CORS.
+  • pg_dump backups from the super admin console.
+  • Transactional email (Brevo) for subscription cycles and tickets.
+  • Password reset via ticket mode (human super admin review) —
+    deliberately controlled process in the MVP.
+
+
+================================================================================
+9. SOFTWARE STRUCTURE (BACKEND APPS)
+================================================================================
+
+  App            Role
+  -------------  ----------------------------------------------------------
+  core           Tenant, permissions, utilities (email, excel, media…)
+  schools        Schools, subscriptions, referrals, SaaS payments
+  accounts       Users, UserSchool, JWT, reset tickets
+  students       Academic structure, students, grades, report cards
+  finances       Fee types, transactions, receipts, crypto chain
+  attendance     Attendance & roll-call sessions
+  exams          Sessions, papers, rooms, timetable
+  hr             Staff, contracts, absences, payroll
+  stock          Items & movements
+  dashboard      School KPIs by role
+  portal         Student/parent portal API
+  superadmin     Platform ops, stats, backups
+  middleware     JWT tenant + subscription
+
+
+================================================================================
+10. EXISTING DOCUMENTATION IN THE REPO
+================================================================================
+
+  README.md                              Quick start & stack overview
+  DEPLOY.md                              Production deploy / Docker / Nginx
+  README_ETAPE5.md                       Financial RSA traceability detail
+  docs/acteurs_*                         Role matrices, Excel, SQL schemas
+  docs/sujets_donnees/                   Business entity inventory
+  docs/scripts_videos_demo.md            Marketing video scripts
+  DESCRIPTION_COMPLETE_EduCore.txt       French version of this document
+  DESCRIPTION_COMPLETE_EduCore_EN.txt    This document
+
+
+================================================================================
+11. FUTURE IMPROVEMENTS (UPCOMING RELEASES)
+================================================================================
+
+The items below are realistic directions, aligned with the current code and
+product docs (MVP, UI placeholders, documented extensions).
+They are not a contractual delivery commitment.
+
+11.1 Short term (strengthen the MVP)
+------------------------------------
+  • Internal school messaging (UI placeholder already present:
+    “coming soon”) — leadership announcements → staff / parents.
+  • Self-service password reset (secure email link) in addition to or
+    replacing the “ticket + super admin review” flow.
+  • Richer push / email notifications: fee due dates, absences, published
+    report cards, subscription ending.
+  • Stronger student/parent portal: receipt download, multi-period history,
+    student picker for multi-child parents, language preferences.
+  • Teacher filters “my classes only” (already noted as a future improvement
+    in teacher docs).
+  • Finalize / publish demo videos and school references
+    (written authorizations).
+  • Local Cameroonian languages (UI already notes: “coming later”
+    beyond FR/EN).
+
+11.2 Medium term (business value)
+---------------------------------
+  • Online parent payment of school fees (Mobile Money via NotchPay or
+    equivalent), with automatic write into the financial chain.
+  • Transactional SMS / WhatsApp (payment reminders, same-day absences).
+  • Advanced discipline / school-life dashboard (sanctions, detentions,
+    digital correspondence book).
+  • Advanced document generation: attestations, enrollment certificates,
+    exam lists, student ID cards.
+  • HR: teacher hour planning, CNPS / regulatory payroll exports,
+    electronic contract signatures.
+  • Stock: barcode inventory, multi-warehouse thresholds, tighter canteen /
+    uniform links.
+  • BI reporting: accounting exports, aging receivables, pass rates by
+    subject, year-over-year comparisons.
+  • Excel import extended to all domains (templates already mapped in
+    docs/acteurs_excel_templates/).
+
+11.3 Long term (scale & ecosystem)
+----------------------------------
+  • Native mobile app (or strengthened PWA) for roll-call and grade entry
+    in the field.
+  • Multi-country / multi-currency billing (beyond XAF display).
+  • Marketplace of optional modules (canteen, transport, library).
+  • Documented public API for integrations (external accounting, LMS,
+    ministry systems).
+  • High availability: DB replicas, job queues (Celery/Redis), monitoring
+    (Sentry, uptime), automatic offsite backups.
+  • Stronger compliance: global audit log, 2FA for admin / accountant,
+    data retention policies.
+  • Assisted intelligence: payment anomaly detection, dropout alerts
+    (absences + grades), timetable suggestions.
+
+11.4 Indicative product roadmap (suggested order)
+-------------------------------------------------
+  Wave A — Trust & adoption
+      Light messaging, notifications, self-service password,
+      richer parent portal, SMS/WhatsApp for absences & fees.
+
+  Wave B — Digital collections
+      Parent online payment → automatically signed transaction,
+      receivables follow-up, exportable accounting views.
+
+  Wave C — School life & documents
+      Discipline, attestations, student cards, advanced summons.
+
+  Wave D — Scale
+      Field mobile, multi-country, public API, SRE ops.
+
+
+================================================================================
+12. EXECUTIVE SUMMARY
+================================================================================
+
+EduCore is a SaaS school management suite designed for Cameroon:
+multi-school, clear roles, academic + finance + HR + stock modules,
+read-only family portal, and cryptographic financial integrity
+(SHA-256 + RSA) that is uncommon in this segment.
+
+It is sold by subscription (Classic / Loyalty, FCFA), installs as a PWA,
+works offline, and is operated via a Super Admin console.
+
+Natural next releases focus on communication (messaging, SMS/WhatsApp,
+notifications), parent self-service (online payment, richer portal), then
+document and mobile extensions to support pilot school growth.
+
+
+================================================================================
+End of document — EduCore
+Product / support contact: channels shown on the landing page
+(WhatsApp, email). Designed by CodeCraft.
+================================================================================

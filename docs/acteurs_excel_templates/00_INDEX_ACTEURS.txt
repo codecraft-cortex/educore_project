@@ -1,0 +1,148 @@
+================================================================================
+EduCore — INDEX DES ACTEURS & STRUCTURES D'UPLOAD EXCEL
+================================================================================
+Date : 2026-08-03
+Objectif : cartographier chaque acteur (rôles, domaines, données) pour concevoir
+           les fichiers Excel / CSV d'import et d'export.
+
+--------------------------------------------------------------------------------
+1. ACTEURS DU SYSTÈME
+--------------------------------------------------------------------------------
+
+  Couche PLATEFORME
+  -----------------
+  • super_admin     Super Administrateur EduCore
+                    (CustomUser.role = super_admin)
+
+  Couche ÉCOLE (via UserSchool + claim JWT active_role)
+  ----------------------------------------------------
+  • admin           Proviseur / Principal / Censeur
+  • accountant      Intendant / Économe
+  • teacher         Enseignant / Professeur principal
+  • surveillant     Surveillant général / Surveillant
+  • readonly        Lecture seule (utilitaire, hors rôles de lancement)
+
+  Acteur MÉTIER + portail optionnel
+  ---------------------------------
+  • eleve           Élève (table students_student)
+                    Contact parent sur le dossier
+                    Portail optionnel : UserSchool student|parent
+                    → détail : 08_eleve.txt
+
+  Notes importantes
+  -----------------
+  - Un utilisateur peut avoir PLUSIEURS rôles dans la MÊME école
+    (contrainte unique : user + school + role).
+  - Le rôle actif pour l'API vient du JWT (active_role), pas de CustomUser.role
+    (sauf pour super_admin plateforme).
+  - Rôles de lancement (LAUNCH_ROLES) : admin, accountant, teacher, surveillant.
+  - Portail élève/parent (MVP lecture) : notes, présences, paiements, bulletins
+    via /api/portal/* et UI /portal/* (liaison Student.user / ParentAccess).
+
+--------------------------------------------------------------------------------
+2. HIÉRARCHIE DES DONNÉES (commun à tous les uploads école)
+--------------------------------------------------------------------------------
+
+  School
+    ├── UserSchool (user × role)
+    ├── SchoolAcademicYear
+    ├── Niveau → Serie → Classe
+    │                      ├── Student
+    │                      ├── Matiere (enseignants M2M)
+    │                      ├── Note → PeriodeEvaluation
+    │                      ├── Attendance / AttendanceSession
+    │                      ├── Bulletin
+    │                      └── Epreuve / EmploiDuTemps → Salle
+    ├── FeeType → Transaction → Student  (append-only + RSA)
+    ├── Personnel → Contrat → FichePaie
+    │              └── AbsencePersonnel
+    └── ArticleStock → MouvementStock
+
+  Ordre logique recommandé pour peupler une école via Excel :
+    1. Structure (niveaux / séries / classes / salles)
+    2. Utilisateurs & personnel
+    3. Matières + affectation enseignants
+    4. Élèves
+    5. Périodes d'évaluation
+    6. Notes / présences / examens / EDT
+    7. Types de frais + paiements
+    8. Stocks
+
+--------------------------------------------------------------------------------
+3. MATRICE D'ACCÈS (résumé)
+--------------------------------------------------------------------------------
+
+  Domaine                    | super | admin | acct | teach | surv | ro
+  ---------------------------+-------+-------+------+-------+------+----
+  Plateforme (écoles, subs)  |  RW   |  —    |  —   |  —    |  —   | —
+  Profil école / années      |  —*   |  RW   |  R   |  R    |  R   | R
+  Utilisateurs école         |  —*   |  RW   |  —   |  —    |  —   | —
+  Élèves (CRUD + import)     |  —    |  RW   |  R†  |  R    |  R‡  | —
+  Structure classes/matières |  —    |  RW   |  R†  |  R    |  R‡  | —
+  Notes                      |  —    |  RW   |  R†  |  RW   |  —   | —
+  Bulletins (générer/signer) |  —    |  W    |  —   |  R    |  —   | —
+  Présences                  |  —    |  RW   |  —   |  RW   |  RW  | —
+  Examens / EDT              |  —    |  RW   |  R†  |  R/W§ |  —   | —
+  Finances (frais)           |  —    |  RW   |  R   |  —    |  —   | —
+  Paiements (transactions)   |  —    |  RW   |  R   |  —    |  —   | —
+  RH                         |  —    |  RW   |  R   |  —    |  —   | —
+  Stocks                     |  —    |  RW   |  R   |  —    |  —   | —
+  Paramètres                 |  —    |  RW   |  —   |  —    |  —   | —
+
+  *  Super admin via /api/superadmin/ (pas les APIs tenant école).
+  †  API souvent ouverte via IsTeacherOrAbove (inclut accountant) ;
+     UI sidebar ne montre pas forcément le module.
+  ‡  Surveillant : liste élèves/classes ; détail API restreint.
+  §  Enseignant : création d'épreuves possible ; écriture EDT = admin.
+
+  IMPORTANT FINANCES :
+  - Enregistrement / annulation des paiements = ADMIN uniquement.
+  - Comptable = consultation (lecture).
+
+--------------------------------------------------------------------------------
+4. IMPORT / EXPORT EXISTANT AUJOURD'HUI
+--------------------------------------------------------------------------------
+
+  EXISTE
+  ------
+  • Import Excel élèves     POST /api/students/import/     → admin
+  • Template Excel élèves   GET  /api/students/import/     → admin
+  • Export élèves XLSX/PDF  GET  /api/students/export/     → teacher+
+  • Export EDT Excel        GET  /api/exams/emploi-du-temps/export/
+  • Import notes            GET|POST /api/students/notes/import/
+  • Import structure classes GET|POST /api/students/structure/import/
+  • Import matières         GET|POST /api/students/matieres/import/
+  • Import périodes         GET|POST /api/students/periodes/import/
+  • Import utilisateurs     GET|POST /api/auth/users/import/
+  • Import présences        GET|POST /api/attendance/import/
+      (identité : nom+prenom préféré, matricule optionnel)
+  • Import salles           GET|POST /api/exams/salles/import/
+  • Import EDT              GET|POST /api/exams/emploi-du-temps/import/
+  • Import sessions examen  GET|POST /api/exams/sessions/import/
+  • Import épreuves         GET|POST /api/exams/epreuves/import/
+  • Import types de frais   GET|POST /api/finances/fees/import/
+  • Import articles stock   GET|POST /api/stock/articles/import/
+  • Portail élève/parent    /api/portal/* + UI /portal/*
+
+  N'EXISTE PAS ENCORE (à concevoir)
+  ---------------------------------
+  • Import personnel RH / contrats / paie
+  • Import paiements (attention append-only)
+  • Import mouvements de stock
+
+--------------------------------------------------------------------------------
+5. FICHIERS DÉTAILLÉS PAR ACTEUR
+--------------------------------------------------------------------------------
+
+  01_super_admin.txt
+  02_admin.txt
+  03_accountant.txt
+  04_teacher.txt
+  05_surveillant.txt
+  06_readonly.txt
+  07_TEMPLATES_EXCEL_TOUS_DOMAINES.txt   ← structures colonnes proposées
+  08_eleve.txt                           ← acteur métier élève (+ Excel)
+
+================================================================================
+Fin de l'index
+================================================================================

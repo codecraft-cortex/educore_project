@@ -66,7 +66,7 @@ const SuperAdminBackups = () => {
             <select
               value={backupType}
               onChange={(e) => setBackupType(e.target.value)}
-              className="bg-white/5 border border-white/10 text-gray-200 text-sm rounded-lg px-3 py-2"
+              className="bg-white border border-slate-200 text-slate-800 text-sm rounded-lg px-3 py-2"
             >
               {TYPES.map((type) => (
                 <option key={type} value={type}>{type}</option>
@@ -88,9 +88,9 @@ const SuperAdminBackups = () => {
       <SaMsg message={msg} />
 
       {types.length > 0 && (
-        <div className="glass-panel p-4 text-sm text-slate-300 space-y-1">
+        <div className="glass-panel p-4 text-sm text-slate-600 space-y-1">
           {types.map((tp) => (
-            <p key={tp.type}><span className="text-white font-medium">{tp.type}</span> — {tp.description}</p>
+            <p key={tp.type}><span className="text-slate-800 font-medium">{tp.type}</span> — {tp.description}</p>
           ))}
         </div>
       )}
@@ -99,7 +99,7 @@ const SuperAdminBackups = () => {
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
             <thead>
-              <tr className="text-left text-slate-400 border-b border-white/5">
+              <tr className="text-left text-slate-500 border-b border-slate-100">
                 <th className="px-4 py-3 font-medium">{t('superadmin.backupFile')}</th>
                 <th className="px-4 py-3 font-medium">{t('superadmin.backupSize')}</th>
                 <th className="px-4 py-3 font-medium">{t('common.date')}</th>
@@ -107,8 +107,8 @@ const SuperAdminBackups = () => {
             </thead>
             <tbody>
               {backups.map((b) => (
-                <tr key={b.filename} className="border-b border-white/5 text-slate-200">
-                  <td className="px-4 py-3 font-mono text-xs text-white">{b.filename}</td>
+                <tr key={b.filename} className="border-b border-slate-100 text-slate-700">
+                  <td className="px-4 py-3 font-mono text-xs text-slate-800">{b.filename}</td>
                   <td className="px-4 py-3">{Math.round((b.size_bytes || 0) / 1024)} Ko</td>
                   <td className="px-4 py-3">{formatDate(b.created_at)}</td>
                 </tr>

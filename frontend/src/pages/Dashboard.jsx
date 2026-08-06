@@ -4,12 +4,18 @@ import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import {
+  claimReferralBonus,
   fetchDashboard,
   fetchFinanceCharts,
   fetchRecentPayments,
   fetchUpcomingExams,
 } from '../services/dashboardService';
 import { dateLocaleFromI18n } from '../utils/format';
+import { displayFirstName } from '../utils/userDisplay';
+import { getDaypartGreeting } from '../utils/greeting';
+import GlobalSearch from '../components/GlobalSearch';
+import { NotificationBell } from '../components/HeaderInbox';
+import TeacherDashboard from './TeacherDashboard';
 import './Dashboard.css';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis,
@@ -17,8 +23,8 @@ import {
 } from 'recharts';
 import {
   Users, GraduationCap, Building2, Wallet, Clock,
-  Bell, MessageSquare, Plus, ChevronDown,
-  AlertTriangle, RefreshCw, ChevronRight,
+  Plus, ChevronDown,
+  AlertTriangle, RefreshCw, ChevronRight, Gift, Copy, Check,
 } from 'lucide-react';
 
 /** Open palm — reads as a friendly wave next to the greeting */
@@ -121,10 +127,12 @@ const EventBadge = ({ typeKey, label }) => {
 
 const PIE_COLORS = ['#10B981', '#4F46E5', '#EF4444', '#F59E0B'];
 
-const Dashboard = () => {
+const SchoolAdminDashboard = () => {
   const { t, i18n } = useTranslation();
-  const { user } = useAuth();
+  const { user, effectiveRole } = useAuth();
   const locale = dateLocaleFromI18n(i18n.language);
+  const isAccountant = effectiveRole === 'accountant';
+  const canRecordPayment = effectiveRole === 'admin';
 
   const fmtCFA = useCallback(
     (n) => `${new Intl.NumberFormat(locale).format(n ?? 0)} FCFA`,
@@ -171,6 +179,9 @@ const Dashboard = () => {
   const [chartPeriod, setChartPeriod] = useState(6);
   const [showPeriodMenu, setShowPeriodMenu] = useState(false);
   const [error, setError] = useState(null);
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimMsg, setClaimMsg] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     setLoadingDash(true);
@@ -235,7 +246,43 @@ const Dashboard = () => {
   const revenueMois = dash?.finances?.encaisse_ce_mois ?? 0;
   const nbPaiementsAttente = dash?.creances?.eleves_sans_paiement ?? 0;
   const totalCreances = dash?.creances?.total_creances_estimees ?? 0;
-  const alertes = dash?.alertes ?? [];
+  const [alertes, setAlertes] = useState([]);
+  useEffect(() => {
+    setAlertes(dash?.alertes ?? []);
+  }, [dash?.alertes]);
+  const referral = dash?.referral;
+  const referralProgress = referral?.progress;
+  const referralCount = referralProgress?.count ?? 0;
+  const referralTarget = referralProgress?.target ?? 3;
+  const referralPercent = referralProgress?.percent ?? 0;
+  const canClaimBonus = Boolean(referral?.can_claim);
+  const hasReferralBonus = Boolean(referral?.has_bonus || referralProgress?.unlocked);
+  const showReferralPanel = dash?.role === 'admin' && referral;
+
+  const copyReferralCode = async () => {
+    if (!referral?.code) return;
+    try {
+      await navigator.clipboard.writeText(referral.code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleClaimBonus = async () => {
+    setClaimBusy(true);
+    setClaimMsg('');
+    try {
+      const result = await claimReferralBonus();
+      setClaimMsg(result.message || t('dashboard.referralClaimSuccess'));
+      await loadDashboard();
+    } catch (err) {
+      setClaimMsg(err?.response?.data?.error || t('errors.saveFailed'));
+    } finally {
+      setClaimBusy(false);
+    }
+  };
 
   const revenueLabel = t('common.revenue');
 
@@ -254,10 +301,8 @@ const Dashboard = () => {
           value: v,
         }));
 
-  const hour = new Date().getHours();
-  const greetingText =
-    hour < 12 ? t('dashboard.greetingMorning') : hour < 18 ? t('dashboard.greetingAfternoon') : t('dashboard.greetingEvening');
-  const firstName = user?.first_name || user?.name?.split(' ')[0] || 'Admin';
+  const greetingText = getDaypartGreeting(t);
+  const firstName = displayFirstName(user, t('nav.userFallback'));
 
   return (
     <div className="db-root">
@@ -272,23 +317,29 @@ const Dashboard = () => {
           <p>{t('dashboard.subtitle')}</p>
         </div>
         <div className="db-topbar-actions">
-          <div className="db-search-wrap">
-            <svg width="16" height="16" fill="none" stroke="#9CA3AF" strokeWidth="2" viewBox="0 0 24 24">
-              <circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" />
-            </svg>
-            <input placeholder={t('common.search')} className="db-search" />
-          </div>
-          <button className="db-icon-btn" aria-label={t('common.notifications')}>
-            <Bell size={20} />
-            {alertes.length > 0 && <span className="db-badge-dot">{alertes.length}</span>}
-          </button>
-          <button className="db-icon-btn" aria-label={t('common.messages')}>
-            <MessageSquare size={20} />
-          </button>
-          <Link to="/finances/new" className="db-btn-primary">
-            <Plus size={16} /> {t('dashboard.newAction')}
-            <ChevronDown size={14} />
-          </Link>
+          <GlobalSearch
+            className="db-search-wrap"
+            inputClassName="db-search"
+            placeholder={t('common.search')}
+            compact
+          />
+          <NotificationBell
+            buttonClassName="db-icon-btn"
+            iconSize={20}
+            items={alertes}
+            autoFetch={false}
+            onItemsChange={setAlertes}
+          />
+          {canRecordPayment ? (
+            <Link to="/finances/new" className="db-btn-primary">
+              <Plus size={16} /> {t('dashboard.newAction')}
+              <ChevronDown size={14} />
+            </Link>
+          ) : isAccountant ? (
+            <Link to="/finances" className="db-btn-primary">
+              <Wallet size={16} /> {t('nav.finances')}
+            </Link>
+          ) : null}
         </div>
       </div>
 
@@ -302,57 +353,171 @@ const Dashboard = () => {
         </div>
       )}
 
+      {showReferralPanel ? (
+        <motion.div
+          className={`db-referral-card${canClaimBonus || hasReferralBonus ? ' is-ready' : ''}`}
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: [0.23, 1, 0.32, 1] }}
+        >
+          <div className="db-referral-main">
+            <div className="db-referral-icon" aria-hidden="true">
+              <Gift size={20} />
+            </div>
+            <div className="db-referral-copy">
+              <h2>{t('dashboard.referralTitle')}</h2>
+              <p>{t('dashboard.referralLede')}</p>
+              {referral?.code ? (
+                <button
+                  type="button"
+                  className="db-referral-code"
+                  onClick={copyReferralCode}
+                  title={t('common.copy')}
+                >
+                  <code>{referral.code}</code>
+                  {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <div
+            className="db-referral-meter"
+            aria-label={t('common.referralsProgress', {
+              count: referralCount,
+              target: referralTarget,
+            })}
+          >
+            <span className="db-referral-count">
+              {referralCount}
+              <small>/{referralTarget}</small>
+            </span>
+            <div className="db-referral-bar">
+              <span style={{ width: `${Math.min(100, referralPercent)}%` }} />
+            </div>
+          </div>
+          {(canClaimBonus || hasReferralBonus || claimMsg || (!hasReferralBonus && !canClaimBonus)) ? (
+            <div className="db-referral-actions">
+              {!hasReferralBonus && !canClaimBonus ? (
+                <span className="db-referral-msg" style={{ color: '#64748b' }}>
+                  {t('common.referralsRemaining', {
+                    count: referralProgress?.remaining ?? Math.max(0, referralTarget - referralCount),
+                  })}
+                </span>
+              ) : null}
+              {canClaimBonus ? (
+                <button
+                  type="button"
+                  className="db-btn-primary db-referral-cta"
+                  disabled={claimBusy}
+                  onClick={handleClaimBonus}
+                >
+                  <Gift size={16} />
+                  {claimBusy ? t('dashboard.referralClaiming') : t('dashboard.referralClaimCta')}
+                </button>
+              ) : null}
+              {hasReferralBonus ? (
+                <Link
+                  to="/settings?tab=subscription&months=12"
+                  className="db-btn-primary db-referral-cta"
+                >
+                  {t('dashboard.referralEnjoyCta')}
+                  <ChevronRight size={16} />
+                </Link>
+              ) : null}
+              {claimMsg ? <p className="db-referral-msg">{claimMsg}</p> : null}
+            </div>
+          ) : null}
+        </motion.div>
+      ) : null}
+
       <div className="db-kpi-grid">
-        <KpiCard
-          loading={loadingDash}
-          delay={0}
-          icon={<Users size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#6366f1,#7c3aed)"
-          label={t('dashboard.kpiStudents')}
-          value={new Intl.NumberFormat(locale).format(totalStudents)}
-          sub={newStudents > 0 ? t('common.newThisMonth', { count: newStudents }) : '—'}
-          subColor="#6ee7b7"
-        />
-        <KpiCard
-          loading={loadingDash}
-          delay={0.07}
-          icon={<GraduationCap size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#0ea5e9,#06b6d4)"
-          label={t('dashboard.kpiTeachers')}
-          value={totalProfs}
-          sub={totalProfs > 0 ? t('common.teachersCount', { count: totalProfs }) : t('common.noTeacher')}
-          subColor="#94a3b8"
-        />
-        <KpiCard
-          loading={loadingDash}
-          delay={0.14}
-          icon={<Building2 size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#8b5cf6,#a855f7)"
-          label={t('dashboard.kpiClasses')}
-          value={totalClasses}
-          sub={totalClasses > 0 ? t('common.classesActive', { count: totalClasses }) : t('common.noClass')}
-          subColor="#94a3b8"
-        />
-        <KpiCard
-          loading={loadingDash}
-          delay={0.21}
-          icon={<Wallet size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#f59e0b,#fbbf24)"
-          label={t('dashboard.kpiRevenue')}
-          value={fmtCFA(revenueMois)}
-          sub={revenueMois > 0 ? t('common.confirmedPayments') : t('common.noPayment')}
-          subColor="#94a3b8"
-        />
-        <KpiCard
-          loading={loadingDash}
-          delay={0.28}
-          icon={<Clock size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#10b981,#34d399)"
-          label={t('dashboard.kpiPendingPayments')}
-          value={nbPaiementsAttente}
-          sub={totalCreances > 0 ? `⚠ ${fmtCFA(totalCreances)}` : t('common.upToDate')}
-          subColor={totalCreances > 0 ? '#fcd34d' : '#94a3b8'}
-        />
+        {isAccountant ? (
+          <>
+            <KpiCard
+              loading={loadingDash}
+              delay={0}
+              icon={<Wallet size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#f59e0b,#fbbf24)"
+              label={t('dashboard.kpiRevenue')}
+              value={fmtCFA(revenueMois)}
+              sub={revenueMois > 0 ? t('common.confirmedPayments') : t('common.noPayment')}
+              subColor="#94a3b8"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.07}
+              icon={<Clock size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#10b981,#34d399)"
+              label={t('dashboard.kpiPendingPayments')}
+              value={nbPaiementsAttente}
+              sub={totalCreances > 0 ? `⚠ ${fmtCFA(totalCreances)}` : t('common.upToDate')}
+              subColor={totalCreances > 0 ? '#fcd34d' : '#94a3b8'}
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.14}
+              icon={<GraduationCap size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#0ea5e9,#06b6d4)"
+              label={t('dashboard.kpiTeachers')}
+              value={totalProfs}
+              sub={totalProfs > 0 ? t('common.teachersCount', { count: totalProfs }) : t('common.noTeacher')}
+              subColor="#94a3b8"
+            />
+          </>
+        ) : (
+          <>
+            <KpiCard
+              loading={loadingDash}
+              delay={0}
+              icon={<Users size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#6366f1,#7c3aed)"
+              label={t('dashboard.kpiStudents')}
+              value={new Intl.NumberFormat(locale).format(totalStudents)}
+              sub={newStudents > 0 ? t('common.newThisMonth', { count: newStudents }) : '—'}
+              subColor="#6ee7b7"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.07}
+              icon={<GraduationCap size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#0ea5e9,#06b6d4)"
+              label={t('dashboard.kpiTeachers')}
+              value={totalProfs}
+              sub={totalProfs > 0 ? t('common.teachersCount', { count: totalProfs }) : t('common.noTeacher')}
+              subColor="#94a3b8"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.14}
+              icon={<Building2 size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#8b5cf6,#a855f7)"
+              label={t('dashboard.kpiClasses')}
+              value={totalClasses}
+              sub={totalClasses > 0 ? t('common.classesActive', { count: totalClasses }) : t('common.noClass')}
+              subColor="#94a3b8"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.21}
+              icon={<Wallet size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#f59e0b,#fbbf24)"
+              label={t('dashboard.kpiRevenue')}
+              value={fmtCFA(revenueMois)}
+              sub={revenueMois > 0 ? t('common.confirmedPayments') : t('common.noPayment')}
+              subColor="#94a3b8"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.28}
+              icon={<Clock size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#10b981,#34d399)"
+              label={t('dashboard.kpiPendingPayments')}
+              value={nbPaiementsAttente}
+              sub={totalCreances > 0 ? `⚠ ${fmtCFA(totalCreances)}` : t('common.upToDate')}
+              subColor={totalCreances > 0 ? '#fcd34d' : '#94a3b8'}
+            />
+          </>
+        )}
       </div>
 
       <div className="db-main-grid">
@@ -360,7 +525,7 @@ const Dashboard = () => {
           <div className="db-card">
             <div className="db-card-header">
               <h2 className="db-card-title">{t('dashboard.financeOverview')}</h2>
-              <div className="db-period-selector" style={{ position: 'relative' }}>
+              <div className="db-period-selector">
                 <button
                   type="button"
                   className="db-period-btn"
@@ -385,7 +550,7 @@ const Dashboard = () => {
                 )}
               </div>
             </div>
-            <div style={{ height: 260 }}>
+            <div className="db-chart-body" style={{ height: 260 }}>
               {loadingCharts ? (
                 <div className="db-chart-skeleton">
                   <Skeleton h="100%" w="100%" r={12} />
@@ -590,12 +755,14 @@ const Dashboard = () => {
         </div>
       </div>
 
-      <div className="db-footer">
-        <span>{t('common.copyright', { year: new Date().getFullYear() })}</span>
-        <span>{t('common.version', { version: '1.0.0' })}</span>
-      </div>
     </div>
   );
 };
 
-export default Dashboard;
+export default function Dashboard() {
+  const { effectiveRole } = useAuth();
+  if (effectiveRole === 'teacher' || effectiveRole === 'surveillant') {
+    return <TeacherDashboard />;
+  }
+  return <SchoolAdminDashboard />;
+}

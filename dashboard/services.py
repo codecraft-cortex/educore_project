@@ -8,6 +8,8 @@ from django.utils import timezone
 from django.db.models import Sum, Count, Avg, Q
 from django.db.models.functions import TruncMonth, TruncWeek
 
+from schools.academic_year import resolve_current_year
+
 logger = logging.getLogger('educore')
 
 
@@ -21,7 +23,7 @@ def get_admin_dashboard(school):
     now        = timezone.now()
     today      = now.date()
     this_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    annee      = school.current_year
+    annee      = resolve_current_year(school)
 
     from students.models import Student, Classe, Bulletin
     from finances.models import Transaction, FeeType
@@ -37,7 +39,7 @@ def get_admin_dashboard(school):
     ).values('sexe').annotate(count=Count('id'))
 
     # ── Finances ──────────────────────────────
-    tx_qs = Transaction.objects.for_school(school).filter(status='confirmed')
+    tx_qs = Transaction.objects.for_school(school).confirmed_payments()
 
     total_encaisse      = tx_qs.aggregate(t=Sum('amount'))['t'] or 0
     encaisse_ce_mois    = tx_qs.filter(created_at__gte=this_month).aggregate(t=Sum('amount'))['t'] or 0
@@ -101,11 +103,21 @@ def get_admin_dashboard(school):
         school=school, is_active=True, role='teacher', user__is_active=True,
     ).count()
 
+    progress = school.referral_progress
     return {
         "role": "admin",
         "school": school.name,
         "annee_scolaire": annee,
         "generated_at": now.isoformat(),
+
+        "referral": {
+            "code": progress and school.referral_code,
+            "progress": progress,
+            "has_bonus": school.has_referral_bonus,
+            "eligible_promo": school.eligible_for_promo_annual,
+            "can_claim": progress.get("ready_to_claim", False),
+            "can_enjoy": school.has_referral_bonus or progress.get("ready_to_claim", False),
+        },
 
         "eleves": {
             "total":           total_students,
@@ -170,9 +182,9 @@ def get_accountant_dashboard(school):
 
     from finances.models import Transaction, FeeType
 
-    tx_qs = Transaction.objects.for_school(school).filter(status='confirmed')
+    tx_qs = Transaction.objects.for_school(school).confirmed_payments()
 
-    # Transactions récentes
+    # Transactions récentes (paiements nets — hors REVERSAL)
     recentes = list(
         tx_qs.select_related('student', 'fee_type', 'recorded_by')
         .order_by('-created_at')[:10]
@@ -204,9 +216,20 @@ def get_accountant_dashboard(school):
         .filter(is_active=True)
         .values('id', 'name', 'amount')
         .annotate(
-            nb_paiements=Count('transactions'),
-            total_encaisse=Sum('transactions__amount',
-                filter=Q(transactions__status='confirmed'))
+            nb_paiements=Count(
+                'transactions',
+                filter=Q(
+                    transactions__status='confirmed',
+                    transactions__tx_type=Transaction.TX_TYPE_PAYMENT,
+                ),
+            ),
+            total_encaisse=Sum(
+                'transactions__amount',
+                filter=Q(
+                    transactions__status='confirmed',
+                    transactions__tx_type=Transaction.TX_TYPE_PAYMENT,
+                ),
+            ),
         )
         .order_by('-total_encaisse')
     )
@@ -270,17 +293,22 @@ def get_teacher_dashboard(school, user):
     from students.models import Classe, Student, Note, Matiere
     from attendance.models import Attendance, AttendanceSession
 
-    # Classes dont l'enseignant est titulaire
-    mes_classes = Classe.objects.for_school(school).filter(
-        titulaire=user, is_active=True
-    ).annotate(nb_eleves=Count('students'))
-
     # Matières enseignées (FK legacy ou co-enseignants M2M)
     mes_matieres = Matiere.objects.for_school(school).filter(
         is_active=True,
     ).filter(
         Q(enseignant=user) | Q(enseignants=user)
     ).select_related('classe').distinct()
+
+    # Classes de cet enseignant uniquement : titulaire OU classe d'une matière qu'il enseigne
+    classe_ids_matieres = mes_matieres.values_list('classe_id', flat=True)
+    mes_classes = (
+        Classe.objects.for_school(school)
+        .filter(is_active=True)
+        .filter(Q(titulaire=user) | Q(id__in=classe_ids_matieres))
+        .annotate(nb_eleves=Count('students'))
+        .distinct()
+    )
 
     # Présences aujourd'hui pour ses classes
     presences_aujourd_hui = []
@@ -415,7 +443,11 @@ def _get_subscription_alert(school):
 
 
 def _get_alertes(school, sub_info, creances_data):
-    """Génère la liste des alertes prioritaires."""
+    """Génère la liste des alertes prioritaires (+ notifications in-app)."""
+    from django.db.models import Q
+    from django.utils import timezone
+    from schools.models import SchoolNotification
+
     alertes = []
 
     # Alerte abonnement
@@ -432,7 +464,7 @@ def _get_alertes(school, sub_info, creances_data):
             "type":     "warning",
             "code":     "SUBSCRIPTION_GRACE",
             "title":    f"Abonnement — Période de grâce ({sub_info['grace_days_left']} j)",
-            "message":  "Renouvelez maintenant pour conserver le tarif fidélité.",
+            "message":  "Pensez à renouveler votre abonnement.",
             "priority": 2,
         })
     elif sub_info.get('urgent'):
@@ -454,6 +486,22 @@ def _get_alertes(school, sub_info, creances_data):
             "priority": 4,
         })
 
+    # Notifications in-app (rappels superadmin, etc.)
+    now = timezone.now()
+    for n in SchoolNotification.objects.filter(
+        school=school,
+        is_read=False,
+    ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))[:20]:
+        alertes.append({
+            "type":     n.type,
+            "code":     n.code,
+            "title":    n.title,
+            "message":  n.message,
+            "priority": n.priority,
+            "id":       n.id,
+            "source":   "notification",
+        })
+
     return sorted(alertes, key=lambda x: x['priority'])
 
 
@@ -470,8 +518,10 @@ def get_finance_chart_data(school, periode='month', annees=1):
     now   = timezone.now()
     since = now - timedelta(days=365 * annees)
 
-    tx_qs = Transaction.objects.for_school(school).filter(
-        status='confirmed', created_at__gte=since
+    tx_qs = (
+        Transaction.objects.for_school(school)
+        .confirmed_payments()
+        .filter(created_at__gte=since)
     )
 
     if periode == 'week':

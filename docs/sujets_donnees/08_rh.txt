@@ -1,0 +1,132 @@
+================================================================================
+SUJETS 37–40 — RESSOURCES HUMAINES
+================================================================================
+
+################################################################################
+37 — PERSONNEL
+################################################################################
+Description
+  Membre du staff (enseignant, admin, technique…).
+  Peut être lié à un compte user (user_id) pour sync login.
+  Distinct de UserSchool : un personnel n'a pas forcément de login.
+
+SQL
+----
+CREATE TABLE hr_personnel (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  matricule        VARCHAR(50) NOT NULL,
+  nom              VARCHAR(100) NOT NULL,
+  prenom           VARCHAR(100) NOT NULL,
+  sexe             VARCHAR(1) NOT NULL DEFAULT 'M',
+  date_naissance   DATE NULL,
+  lieu_naissance   VARCHAR(100) NOT NULL DEFAULT '',
+  nationalite      VARCHAR(50) NOT NULL DEFAULT 'Camerounaise',
+  photo            VARCHAR(100) NULL,
+  telephone        VARCHAR(20) NOT NULL DEFAULT '',
+  email            VARCHAR(254) NOT NULL DEFAULT '',
+  adresse          TEXT NOT NULL DEFAULT '',
+  type_personnel   VARCHAR(20) NOT NULL DEFAULT 'enseignant',
+                   -- enseignant|administratif|technique|direction|surveillance|autre
+  statut           VARCHAR(20) NOT NULL DEFAULT 'actif',
+                   -- actif|conge|suspendu|demission|licencie|retraite
+  poste            VARCHAR(100) NOT NULL DEFAULT '',
+  diplome          VARCHAR(200) NOT NULL DEFAULT '',
+  specialite       VARCHAR(100) NOT NULL DEFAULT '',
+  date_embauche    DATE NULL,
+  user_id          BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  is_active        BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, matricule)
+  -- UNIQUE (school_id, user_id) WHERE user_id IS NOT NULL
+);
+
+################################################################################
+38 — CONTRAT DE TRAVAIL
+################################################################################
+Description
+  CDD/CDI/vacation/stage/temporaire lié à un personnel.
+  Un personnel peut avoir plusieurs contrats successifs.
+
+SQL
+----
+CREATE TABLE hr_contrat (
+  id              BIGSERIAL PRIMARY KEY,
+  school_id       BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at      TIMESTAMPTZ NOT NULL,
+  updated_at      TIMESTAMPTZ NOT NULL,
+  personnel_id    BIGINT NOT NULL REFERENCES hr_personnel(id) ON DELETE CASCADE,
+  type_contrat    VARCHAR(20) NOT NULL DEFAULT 'cdd',
+                  -- cdd|cdi|vacation|stage|temporaire
+  statut          VARCHAR(20) NOT NULL DEFAULT 'actif',  -- actif|expire|resilie
+  date_debut      DATE NOT NULL,
+  date_fin        DATE NULL,
+  salaire_base    NUMERIC(12,2) NOT NULL,
+  primes          NUMERIC(10,2) NOT NULL DEFAULT 0,
+  indemnites      NUMERIC(10,2) NOT NULL DEFAULT 0,
+  description     TEXT NOT NULL DEFAULT '',
+  document        VARCHAR(100) NULL
+);
+
+################################################################################
+39 — ABSENCE DU PERSONNEL
+################################################################################
+Description
+  Congés / absences RH avec circuit d'approbation (approuve_par).
+
+SQL
+----
+CREATE TABLE hr_absencepersonnel (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  personnel_id     BIGINT NOT NULL REFERENCES hr_personnel(id) ON DELETE CASCADE,
+  type_absence     VARCHAR(25) NOT NULL DEFAULT 'conge_annuel',
+                   -- conge_annuel|conge_maladie|conge_maternite|
+                   -- absence_justifiee|absence_injustifiee|mission|formation|autre
+  statut           VARCHAR(15) NOT NULL DEFAULT 'en_attente',
+                   -- en_attente|approuvee|refusee
+  date_debut       DATE NOT NULL,
+  date_fin         DATE NOT NULL,
+  motif            TEXT NOT NULL DEFAULT '',
+  justificatif     VARCHAR(100) NULL,
+  approuve_par_id  BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL
+);
+
+################################################################################
+40 — FICHE DE PAIE
+################################################################################
+Description
+  Paie mensuelle liée à un contrat. Unique (personnel, mois, année)/école.
+
+SQL
+----
+CREATE TABLE hr_fichepaie (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  personnel_id     BIGINT NOT NULL REFERENCES hr_personnel(id) ON DELETE CASCADE,
+  contrat_id       BIGINT NOT NULL REFERENCES hr_contrat(id) ON DELETE PROTECT,
+  mois             INTEGER NOT NULL,   -- 1..12
+  annee            INTEGER NOT NULL,
+  salaire_base     NUMERIC(12,2) NOT NULL,
+  primes           NUMERIC(10,2) NOT NULL DEFAULT 0,
+  indemnites       NUMERIC(10,2) NOT NULL DEFAULT 0,
+  heures_sup       NUMERIC(10,2) NOT NULL DEFAULT 0,
+  retenues         NUMERIC(10,2) NOT NULL DEFAULT 0,
+  cotisations      NUMERIC(10,2) NOT NULL DEFAULT 0,
+  net_a_payer      NUMERIC(12,2) NOT NULL,
+  is_paid          BOOLEAN NOT NULL DEFAULT FALSE,
+  paid_at          TIMESTAMPTZ NULL,
+  payment_method   VARCHAR(20) NOT NULL DEFAULT '',
+                   -- cash|mobile_money|virement|cheque
+  notes            TEXT NOT NULL DEFAULT '',
+  UNIQUE (school_id, personnel_id, mois, annee)
+);
+
+================================================================================
+Fin 08 — RH
+================================================================================

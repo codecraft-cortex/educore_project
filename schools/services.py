@@ -4,7 +4,6 @@ EduCore – Provisioning école + admin créateur
 import logging
 import re
 import unicodedata
-from datetime import timedelta
 
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
@@ -13,6 +12,13 @@ from django.utils.text import slugify
 
 from accounts.models import CustomUser, UserSchool
 from .models import School, Subscription, Referral
+from .pricing import (
+    PLAN_CLASSIC,
+    PLAN_SANDBOX,
+    add_months,
+    get_plan_amount,
+    resolve_plan_alias,
+)
 
 logger = logging.getLogger('educore')
 
@@ -51,6 +57,16 @@ def split_contact_name(contact_name):
     return parts[0], parts[1]
 
 
+def _normalize_plan_duration(plan, duration_months):
+    from .pricing import normalize_duration
+
+    plan, months = resolve_plan_alias(plan, duration_months)
+    if plan not in dict(Subscription.PLAN_CHOICES):
+        plan = PLAN_CLASSIC
+    months = normalize_duration(months or 1, plan)
+    return plan, months
+
+
 @transaction.atomic
 def provision_school_with_admin(
     *,
@@ -60,27 +76,22 @@ def provision_school_with_admin(
     phone='',
     city='',
     country='',
-    plan='monthly_classic',
+    plan=PLAN_CLASSIC,
+    duration_months=1,
     referral_code='',
     username=None,
     password=None,
+    password_hash=None,
     activate_subscription=False,
     duration_days=None,
     notes='',
+    amount_paid=0,
 ):
     """
     Crée une école et affilie le créateur en tant qu'admin (UserSchool.role=admin).
-    Le rôle pourra ensuite être modifié depuis le dashboard école.
+    Fournir `password` (clair) ou `password_hash` (déjà hashé Django).
     """
-    if plan not in dict(Subscription.PLAN_CHOICES):
-        plan = 'monthly_classic'
-
-    if plan == 'annual_promo':
-        early_count = School.objects.filter(is_early_adopter=True).count()
-        if early_count >= 20:
-            raise ValueError(
-                "Les places early adopter pour le plan promotionnel sont épuisées."
-            )
+    plan, duration_months = _normalize_plan_duration(plan, duration_months)
 
     email = (email or '').strip().lower()
     phone = (phone or '').strip()
@@ -94,9 +105,10 @@ def provision_school_with_admin(
     if CustomUser.objects.filter(username=username).exists():
         raise ValueError(f"Le nom d'utilisateur « {username} » est déjà pris.")
 
-    if not password:
+    if not password_hash and not password:
         raise ValueError("Mot de passe requis pour le compte administrateur.")
-    validate_password(password)
+    if password and not password_hash:
+        validate_password(password)
 
     school = School.objects.create(
         name=school_name.strip(),
@@ -115,24 +127,41 @@ def provision_school_with_admin(
             logger.warning("[Register] Parrainage ignoré : %s", msg)
 
     now = timezone.now()
-    days = duration_days
-    if days is None:
-        days = Subscription.DURATIONS.get(plan, 30)
-        if activate_subscription:
-            days += Subscription.BONUS_FREE_DAYS
+    bonus_months = 0
+    if activate_subscription:
+        # Pas de mois offerts sur le plan test 100 FCFA
+        if plan != PLAN_SANDBOX:
+            bonus_months = Subscription.BONUS_FREE_MONTHS
+        total_months = duration_months + bonus_months
+        if duration_days is not None:
+            from datetime import timedelta
+            end_date = now + timedelta(days=duration_days)
+        else:
+            end_date = add_months(now, total_months)
+        school.has_used_trial = True
+        school.save(update_fields=['has_used_trial', 'updated_at'])
+        paid = amount_paid or get_plan_amount(plan, duration_months)
+    else:
+        end_date = now
+        paid = amount_paid
 
     Subscription.objects.create(
         school=school,
         plan=plan,
+        duration_months=duration_months,
         start_date=now,
-        end_date=now + timedelta(days=days) if activate_subscription else now,
+        end_date=end_date,
         is_active=activate_subscription,
-        amount_paid=0,
-        is_first_payment=True,
+        amount_paid=paid,
+        is_first_payment=not activate_subscription,
+        loyalty_active=False,
         notes=notes or (
             'Inscription publique — en attente de paiement / activation.'
             if not activate_subscription
-            else 'Inscription publique — abonnement activé.'
+            else (
+                'Inscription publique — abonnement activé'
+                + (f' (+{bonus_months} mois offerts).' if bonus_months else '.')
+            )
         ),
     )
 
@@ -146,7 +175,10 @@ def provision_school_with_admin(
         role='readonly',
         is_verified=False,
     )
-    user.set_password(password)
+    if password_hash:
+        user.password = password_hash
+    else:
+        user.set_password(password)
     user.save()
 
     membership = UserSchool.objects.create(

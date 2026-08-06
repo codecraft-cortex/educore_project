@@ -78,4 +78,42 @@ class AttendanceBulkTests(TestCase):
         )
         response = self.client.get('/api/attendance/sessions/')
         self.assertEqual(response.status_code, 200)
+
+    def test_surveillant_can_bulk_attendance(self):
+        surv = make_user('surv_att', school=self.school, role='surveillant')
+        client = auth_client(surv, school=self.school, role='surveillant')
+        response = client.post(
+            '/api/attendance/',
+            {
+                'classe_id': self.classe.id,
+                'date': '2026-01-20',
+                'attendances': [
+                    {'student_id': self.student.id, 'status': 'absent'},
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(
+            Attendance.objects.filter(
+                school=self.school, student=self.student, status='absent',
+            ).count(),
+            1,
+        )
+
+    def test_accountant_cannot_bulk_attendance(self):
+        acc = make_user('acc_att', school=self.school, role='accountant')
+        client = auth_client(acc, school=self.school, role='accountant')
+        response = client.post(
+            '/api/attendance/',
+            {
+                'classe_id': self.classe.id,
+                'date': '2026-01-21',
+                'attendances': [
+                    {'student_id': self.student.id, 'status': 'present'},
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, 403)
         self.assertGreaterEqual(len(response.data), 1)

@@ -14,14 +14,18 @@ logger = logging.getLogger('educore')
 
 PUBLIC_PATHS = frozenset([
     '/api/auth/login/',
+    '/api/auth/platform-login/',
     '/api/auth/refresh/',
     '/api/auth/select-school/',
     '/api/auth/switch-school/',
+    '/api/auth/password-reset/',
     '/api/health/',
     '/api/verify/',
     '/api/schools/pricing/',
     '/api/schools/referral/validate/',
     '/api/schools/register/',
+    '/api/payments/notchpay/webhook/',
+    '/api/payments/notchpay/verify/',
     '/admin/',
 ])
 
@@ -32,6 +36,12 @@ class SubscriptionMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        if getattr(request, 'school_inactive', False) and not self._is_public_path(request.path):
+            return JsonResponse({
+                "error":  "Cette école a été désactivée. Contactez EduCore.",
+                "code":   "SCHOOL_DEACTIVATED",
+            }, status=403)
+
         school = getattr(request, 'school', None)
 
         if school is None:
@@ -66,7 +76,7 @@ class SubscriptionMiddleware:
         # ── Période de grâce ──────────────────────
         if sub.is_in_grace_period:
             info = sub.get_renewal_info()
-            renewal_price = info['available_plans']['monthly_loyalty']['price']
+            renewal_price = info['available_plans']['classic_1']['price']
             request.subscription_warning = {
                 "code":             "GRACE_PERIOD",
                 "grace_days_left":  sub.grace_days_remaining,
@@ -74,7 +84,8 @@ class SubscriptionMiddleware:
                 "message": (
                     f"Votre abonnement a expiré. "
                     f"Renouvelez dans les {sub.grace_days_remaining} jour(s) "
-                    f"pour bénéficier du tarif réduit de {renewal_price:,} FCFA.".replace(',', ' ')
+                    f"(à partir de {renewal_price:,} FCFA)."
+                    .replace(',', ' ')
                 ),
             }
 

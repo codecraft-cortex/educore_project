@@ -1,73 +1,58 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion, useReducedMotion } from 'framer-motion';
+import { Eye, EyeOff } from 'lucide-react';
 import logo from '../assets/EduCore_Logo_Transparent.png';
-import CurrencySelector from '../components/CurrencySelector';
+import registerBg from '../assets/SCHOOLE-MANAGEMENT-SYSTEM.png';
 import LanguageSelector from '../components/LanguageSelector';
-import EarlySlotsBanner from '../components/EarlySlotsBanner';
 import MorphingIcon from '../components/MorphingIcon';
-import { CURRENCIES, getPlanPrice } from '../data/currencies';
-import { useCurrencyPreference } from '../hooks/useCurrencyPreference';
+import PhoneField from '../components/PhoneField';
+import PricingSelector, { formatFcfa } from '../components/PricingSelector';
+import SwooshNavBar from '../components/SwooshNavBar';
+import { MarketingNavLinks } from '../components/MarketingShell';
+import { getClassicRow, SANDBOX_PRICE, SIGNUP_DURATIONS } from '../data/currencies';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
-import { formatPlanAmountParts, formatPlanPrice } from '../utils/format';
 import { registerSchool } from '../services/authService';
 import './Register.css';
+import './marketing/MarketingPages.css';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
-
-const PLAN_IDS = [
-  'monthly_classic',
-  'monthly_loyalty',
-  'annual_standard',
-  'annual_promo',
-];
-
-const PLAN_BADGES = {
-  monthly_loyalty: '-25%',
-  annual_promo: 'PROMO',
-};
-
-const WHATSAPP = '237698070143';
 
 function Register() {
   const { t } = useTranslation();
   const reduced = useReducedMotion() ?? false;
-  const navigate = useNavigate();
   const [params] = useSearchParams();
-  const { currencyCode, setCurrency } = useCurrencyPreference();
   const { languageCode, setLanguage } = useLanguagePreference();
 
-  const initialPlan = PLAN_IDS.includes(params.get('plan'))
-    ? params.get('plan')
-    : 'monthly_loyalty';
-  const paramCurrency = params.get('currency');
-  const initialCurrency = CURRENCIES.some((c) => c.code === paramCurrency)
-    ? paramCurrency
-    : null;
+  const paramMonths = Number(params.get('months') || params.get('duration') || 3);
+  const initialMonths = SIGNUP_DURATIONS.includes(paramMonths) ? paramMonths : 3;
   const initialRef = (params.get('ref') || params.get('referral') || '')
     .trim()
     .toUpperCase();
+  const wantSandbox =
+    params.get('plan') === 'sandbox' || params.get('test') === '1';
 
-  const [planId, setPlanId] = useState(initialPlan);
+  const [offer, setOffer] = useState(wantSandbox ? 'sandbox' : 'classic');
+  const [sandboxAvailable, setSandboxAvailable] = useState(
+    Boolean(import.meta.env.DEV) || wantSandbox,
+  );
+  const [durationMonths, setDurationMonths] = useState(initialMonths);
   const [schoolName, setSchoolName] = useState('');
   const [contactName, setContactName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
-  const [country, setCountry] = useState('');
+  const [country, setCountry] = useState('Cameroun');
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showPassword2, setShowPassword2] = useState(false);
   const [referralCode, setReferralCode] = useState(initialRef);
   const [referralStatus, setReferralStatus] = useState(null);
   const [referrerName, setReferrerName] = useState('');
-  const [slotsLeft, setSlotsLeft] = useState(20);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
-
-  useEffect(() => {
-    if (initialCurrency) setCurrency(initialCurrency);
-  }, [initialCurrency, setCurrency]);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,16 +60,13 @@ function Register() {
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((json) => {
         if (cancelled) return;
-        const promo = json?.plans?.find((p) => p.id === 'annual_promo');
-        const left =
-          typeof json?.early_adopter_slots_left === 'number'
-            ? json.early_adopter_slots_left
-            : promo?.slots_left;
-        if (typeof left === 'number') setSlotsLeft(left);
-        if (promo?.available === false) {
-          setPlanId((curr) =>
-            curr === 'annual_promo' ? 'annual_standard' : curr,
-          );
+        const enabled = Boolean(
+          json?.sandbox?.signup_available
+          || json?.plans?.some((p) => p.id === 'sandbox' && p.available),
+        );
+        setSandboxAvailable(enabled);
+        if (!enabled) {
+          setOffer((curr) => (curr === 'sandbox' ? 'classic' : curr));
         }
       })
       .catch(() => {});
@@ -131,42 +113,10 @@ function Register() {
     };
   }, [referralCode]);
 
-  const selectedId = PLAN_IDS.includes(planId) ? planId : PLAN_IDS[0];
-  const selectedLabel = t(`landing.plans.${selectedId}.label`);
-  const selectedDuration = t(`landing.plans.${selectedId}.duration`);
-  const price = getPlanPrice(selectedId, currencyCode);
-  const parts = formatPlanAmountParts(price, currencyCode);
-  const promoUnavailable = slotsLeft <= 0 && selectedId === 'annual_promo';
-
-  const buildWhatsAppUrl = (username) => {
-    const lines = [
-      t('register.waGreeting'),
-      '',
-      t('register.waIntro'),
-      `• ${t('register.waSchool')} : ${schoolName || '—'}`,
-      `• ${t('register.waContact')} : ${contactName || '—'}`,
-      `• ${t('register.waUsername')} : ${username || '—'}`,
-      `• ${t('register.waEmail')} : ${email || '—'}`,
-      `• ${t('register.waPhone')} : ${phone || '—'}`,
-      `• ${t('register.waCity')} : ${city || '—'}`,
-      `• ${t('register.waCountry')} : ${country || '—'}`,
-      `• ${t('register.waPlan')} : ${selectedLabel}`,
-      `• ${t('register.waPrice')} : ${formatPlanPrice(price, currencyCode)} / ${selectedDuration}`,
-      `• ${t('register.waCurrency')} : ${currencyCode}`,
-    ];
-    const code = referralCode.trim().toUpperCase();
-    if (code) {
-      lines.push(
-        `• ${t('register.waReferral')} : ${code}${
-          referrerName ? ` (${referrerName})` : ''
-        }`,
-      );
-    }
-    return `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(lines.join('\n'))}`;
-  };
-
+  const isSandbox = offer === 'sandbox';
+  const row = getClassicRow(durationMonths);
+  const payAmount = isSandbox ? SANDBOX_PRICE : row.price;
   const emailTrim = email.trim();
-  // Any deliverable mailbox — no school-domain requirement
   const emailLooksValid =
     !emailTrim || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim);
 
@@ -177,19 +127,8 @@ function Register() {
     password === password2 &&
     emailLooksValid &&
     (emailTrim.includes('@') || phone.trim().length >= 6) &&
-    !promoUnavailable &&
     referralStatus !== 'bad' &&
     !submitting;
-
-  const cityPh = t(`register.cityByCurrency.${currencyCode}`, {
-    defaultValue: t('register.cityByCurrency.USD'),
-  });
-  const countryPh = t(`register.countryByCurrency.${currencyCode}`, {
-    defaultValue: t('register.countryByCurrency.USD'),
-  });
-  const phonePh = t(`register.phoneByCurrency.${currencyCode}`, {
-    defaultValue: t('register.phoneByCurrency.USD'),
-  });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -204,21 +143,19 @@ function Register() {
         phone: phone.trim(),
         city: city.trim(),
         country: country.trim(),
-        plan: selectedId,
+        plan: isSandbox ? 'sandbox' : 'classic',
+        duration_months: isSandbox ? 1 : durationMonths,
+        currency: 'XAF',
         referral_code: referralCode.trim().toUpperCase(),
         password,
         password2,
       });
-      const username = data?.user?.username || '';
-      window.open(buildWhatsAppUrl(username), '_blank', 'noopener,noreferrer');
-      navigate('/login', {
-        replace: true,
-        state: {
-          registered: true,
-          username,
-          message: t('register.successMessage'),
-        },
-      });
+      const payUrl = data?.authorization_url;
+      if (payUrl) {
+        window.location.href = payUrl;
+        return;
+      }
+      setFormError(t('register.checkoutMissingUrl'));
     } catch (err) {
       const d = err?.response?.data;
       const msg =
@@ -226,6 +163,7 @@ function Register() {
         d?.password?.[0] ||
         d?.email?.[0] ||
         d?.school_name?.[0] ||
+        d?.plan?.[0] ||
         (typeof d === 'object' && d
           ? Object.values(d).flat?.()?.[0]
           : null) ||
@@ -237,14 +175,18 @@ function Register() {
   };
 
   return (
-    <div className="rg">
+    <div
+      className="rg"
+      style={{ '--rg-bg-image': `url(${registerBg})` }}
+    >
       <div className="rg-orb rg-orb-1" aria-hidden="true" />
       <div className="rg-orb rg-orb-2" aria-hidden="true" />
 
-      <header className="rg-top">
+      <SwooshNavBar className="rg-top">
         <Link to="/" className="rg-brand">
           <img src={logo} alt="EduCore" width={196} height={56} />
         </Link>
+        <MarketingNavLinks />
         <div className="rg-top-actions">
           <LanguageSelector
             compact
@@ -256,7 +198,7 @@ function Register() {
             {t('common.login')}
           </Link>
         </div>
-      </header>
+      </SwooshNavBar>
 
       <main className="rg-main">
         <motion.div
@@ -269,67 +211,34 @@ function Register() {
           <p className="rg-lede">{t('register.lede')}</p>
         </motion.div>
 
-        <EarlySlotsBanner slotsLeft={slotsLeft} />
-
-        <CurrencySelector
-          className="rg-currency"
-          value={currencyCode}
-          onChange={setCurrency}
-          label={t('common.displayCurrency')}
+        <PricingSelector
+          className="rg-pricing"
+          selectedMonths={durationMonths}
+          onSelectMonths={setDurationMonths}
+          offer={offer}
+          onOfferChange={setOffer}
+          showSandbox={sandboxAvailable}
+          isFirstSubscription={!isSandbox}
         />
-
-        <div className="rg-plans" role="listbox" aria-label={t('register.choosePlan')}>
-          {PLAN_IDS.map((id) => {
-            const active = id === selectedId;
-            const p = getPlanPrice(id, currencyCode);
-            const amt = formatPlanAmountParts(p, currencyCode);
-            const disabled = id === 'annual_promo' && slotsLeft <= 0;
-            const badge = PLAN_BADGES[id];
-            return (
-              <button
-                key={id}
-                type="button"
-                role="option"
-                aria-selected={active}
-                disabled={disabled}
-                className={`rg-plan${active ? ' is-active' : ''}${
-                  disabled ? ' is-disabled' : ''
-                }`}
-                onClick={() => !disabled && setPlanId(id)}
-              >
-                <span className="rg-plan-top">
-                  <span className="rg-plan-name">
-                    {t(`landing.plans.${id}.label`)}
-                  </span>
-                  {badge ? <span className="rg-plan-badge">{badge}</span> : null}
-                </span>
-                <span className="rg-plan-price">
-                  {amt.prefix
-                    ? `${amt.unit}${amt.amount}`
-                    : `${amt.amount} ${amt.unit}`}
-                </span>
-                <span className="rg-plan-meta">
-                  {disabled
-                    ? t('register.soldOut')
-                    : id === 'annual_promo'
-                      ? t('register.slotsLeft', { count: slotsLeft })
-                      : t(`landing.plans.${id}.duration`)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
 
         <form className="rg-form" onSubmit={handleSubmit}>
           <p className="rg-form-summary">
-            {t('register.selectedPlan')} <strong>{selectedLabel}</strong>
-            {' — '}
+            {t('register.selectedPlan')}{' '}
             <strong>
-              {parts.prefix
-                ? `${parts.unit}${parts.amount}`
-                : `${parts.amount} ${parts.unit}`}
+              {isSandbox
+                ? t('register.sandboxPlan', { defaultValue: 'Test paiement' })
+                : durationMonths === 1
+                  ? t('register.durationOne')
+                  : t('register.durationMonths', { count: durationMonths })}
             </strong>
-            <span className="rg-form-dur"> / {selectedDuration}</span>
+            {' — '}
+            <strong>{formatFcfa(payAmount)}</strong>
+            {!isSandbox && row.saving > 0 ? (
+              <span className="rg-form-dur">
+                {' '}
+                ({t('register.youSave', { amount: formatFcfa(row.saving) })})
+              </span>
+            ) : null}
           </p>
 
           {formError ? (
@@ -365,7 +274,7 @@ function Register() {
               <input
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
-                placeholder={countryPh}
+                placeholder={t('register.countryByCurrency.XAF')}
                 autoComplete="country-name"
               />
             </label>
@@ -377,20 +286,16 @@ function Register() {
               <input
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                placeholder={cityPh}
+                placeholder={t('register.cityByCurrency.XAF')}
                 autoComplete="address-level2"
               />
             </label>
-            <label className="rg-field">
-              <span>{t('register.phone')}</span>
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder={phonePh}
-                autoComplete="tel"
-              />
-            </label>
+            <PhoneField
+              currencyCode="XAF"
+              value={phone}
+              onChange={setPhone}
+              label={t('register.phone')}
+            />
           </div>
 
           <label className="rg-field">
@@ -409,27 +314,63 @@ function Register() {
           <div className="rg-grid">
             <label className="rg-field">
               <span>{t('register.password')}</span>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t('register.passwordPlaceholder')}
-                autoComplete="new-password"
-                required
-                minLength={8}
-              />
+              <div className="rg-input-wrap">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={t('register.passwordPlaceholder')}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                />
+                <button
+                  type="button"
+                  className="rg-eye-btn"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={
+                    showPassword
+                      ? t('login.hidePassword')
+                      : t('login.showPassword')
+                  }
+                >
+                  {showPassword ? (
+                    <EyeOff size={16} aria-hidden="true" />
+                  ) : (
+                    <Eye size={16} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </label>
             <label className="rg-field">
               <span>{t('register.passwordConfirm')}</span>
-              <input
-                type="password"
-                value={password2}
-                onChange={(e) => setPassword2(e.target.value)}
-                placeholder={t('register.passwordConfirmPlaceholder')}
-                autoComplete="new-password"
-                required
-                minLength={8}
-              />
+              <div className="rg-input-wrap">
+                <input
+                  type={showPassword2 ? 'text' : 'password'}
+                  value={password2}
+                  onChange={(e) => setPassword2(e.target.value)}
+                  placeholder={t('register.passwordConfirmPlaceholder')}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                />
+                <button
+                  type="button"
+                  className="rg-eye-btn"
+                  onClick={() => setShowPassword2((v) => !v)}
+                  aria-label={
+                    showPassword2
+                      ? t('login.hidePassword')
+                      : t('login.showPassword')
+                  }
+                >
+                  {showPassword2 ? (
+                    <EyeOff size={16} aria-hidden="true" />
+                  ) : (
+                    <Eye size={16} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </label>
           </div>
           {password2 && password !== password2 ? (
@@ -472,7 +413,9 @@ function Register() {
           </label>
 
           <button type="submit" className="rg-submit" disabled={!canSubmit}>
-            {submitting ? t('register.submitting') : t('register.submit')}
+            {submitting
+              ? t('register.submitting')
+              : t('register.payAmount', { amount: formatFcfa(payAmount) })}
             <MorphingIcon name="arrow" size={20} color="currentColor" />
           </button>
 

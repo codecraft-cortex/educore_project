@@ -1,0 +1,249 @@
+================================================================================
+EduCore — SCHÉMA GLOBAL SQL (toutes tables métier)
+================================================================================
+Types PostgreSQL. Colonnes blank=True Django → souvent NOT NULL DEFAULT ''.
+TenantModel : school_id + created_at + updated_at sur la plupart des tables école.
+
+--------------------------------------------------------------------------------
+MATRICE TABLE × ACTEUR
+--------------------------------------------------------------------------------
+Table                              | super | admin | acct | teach | surv | ro
+-----------------------------------+-------+-------+------+-------+------+----
+accounts_customuser                |  RW   |  R/W* |  R   |  R    |  R   | R
+accounts_userschool                |  R    |  RW   |  R   |  R    |  R   | R
+schools_school                     |  RW   |  RW   |  R   |  R    |  R   | R
+schools_subscription               |  RW   |  R    |  R   |  —    |  —   | —
+schools_referral                   |  RW   |  R    |  —   |  —    |  —   | —
+schools_pendingregistration        |  RW   |  —    |  —   |  —    |  —   | —
+schools_subscriptionpayment        |  RW   |  W†   |  R†  |  —    |  —   | —
+schools_academicyearcatalog        |  RW   |  R    |  R   |  R    |  R   | R
+schools_schoolacademicyear         |  R    |  RW   |  R   |  R    |  R   | R
+schools_schoolnotification         |  RW   |  RW   |  R   |  R    |  R   | R
+students_catalog*                  |  RW   |  R    |  R   |  R    |  —   | —
+students_niveau/serie/classe       |  —    |  RW   |  R‡  |  R    |  R   | —
+students_schoolclassoffer          |  —    |  RW   |  —   |  R    |  —   | —
+students_matiere (+ M2M)           |  —    |  RW   |  R‡  |  R    |  —   | —
+students_schoolsubjectoffer        |  —    |  RW   |  —   |  R    |  —   | —
+students_student                   |  —    |  RW   |  R‡  |  R    |  R   | —
+students_periodeevaluation         |  —    |  RW   |  R‡  |  R    |  —   | —
+students_note                      |  —    |  RW   |  R‡  |  RW   |  —   | —
+students_bulletin                  |  —    |  RW   |  —   |  R    |  —   | —
+attendance_attendance              |  —    |  RW   |  —   |  RW   |  RW  | —
+attendance_attendancesession       |  —    |  RW   |  —   |  RW   |  RW  | —
+exams_salle/session/epreuve/edt    |  —    |  RW   |  R‡  |  R/W§ |  —   | —
+finances_feetype                   |  —    |  RW   |  R   |  —    |  —   | —
+finances_transaction               |  —    |  RW   |  R   |  —    |  —   | —
+hr_*                               |  —    |  RW   |  R   |  —    |  —   | —
+stock_*                            |  —    |  RW   |  R   |  —    |  —   | —
+
+*  admin peut créer users école (CustomUser + UserSchool)
+†  checkout renouvellement
+‡  API IsTeacherOrAbove inclut accountant
+§  épreuves : écriture partielle teacher
+
+--------------------------------------------------------------------------------
+DIAGRAMME RELATIONS (cœur)
+--------------------------------------------------------------------------------
+schools_school
+  │ 1──1 schools_subscription
+  │ 1──* accounts_userschool ──* accounts_customuser
+  │ 1──* students_niveau ──* students_serie ──* students_classe
+  │                              │
+  │                              ├──* students_student
+  │                              ├──* students_matiere ──* students_note
+  │                              │         └── M2M enseignants → customuser
+  │                              ├──* attendance_attendance
+  │                              └──* exams_emploidutemps / exams_epreuve
+  │ 1──* finances_feetype ──* finances_transaction → student
+  │ 1──* hr_personnel ──* hr_contrat ──* hr_fichepaie
+  │                 └──* hr_absencepersonnel
+  └──* stock_articlestock ──* stock_mouvementstock
+
+--------------------------------------------------------------------------------
+DDL CONDENSÉ — COMPTES
+--------------------------------------------------------------------------------
+accounts_customuser(
+  id PK, password, last_login, is_superuser, username UNIQUE,
+  first_name, last_name, email, is_staff, is_active, date_joined,
+  role VARCHAR(20), phone, is_verified
+)
+
+accounts_userschool(
+  id PK, user_id FK, school_id FK, role VARCHAR(20), is_active,
+  created_at, updated_at,
+  UNIQUE(user_id, school_id, role)
+)
+
+--------------------------------------------------------------------------------
+DDL CONDENSÉ — ÉCOLES / SAAS
+--------------------------------------------------------------------------------
+schools_school(
+  id PK, name, subdomain UNIQUE, is_active, address, city, country,
+  phone, email, logo, theme_color, current_year, has_used_trial,
+  education_system, form4_mode, referral_code UNIQUE, referred_by_id FK,
+  referral_count, has_referral_bonus, is_early_adopter, registration_order,
+  created_at, updated_at
+)
+
+schools_subscription(
+  id PK, school_id UNIQUE FK, plan, duration_months, start_date, end_date,
+  is_active, amount_paid, is_first_payment, renewal_count, last_renewed_at,
+  last_renewal_reminder_at, loyalty_active, missed_month, notes,
+  created_at, updated_at
+)
+
+schools_referral(id PK, referrer_id FK, referred_id FK, created_at, is_valid)
+
+schools_pendingregistration(
+  id PK, school_name, contact_name, email, phone, city, country,
+  username, password_hash, plan, duration_months, currency, referral_code,
+  status, expires_at, created_school_id FK, created_at, updated_at
+)
+
+schools_subscriptionpayment(
+  id PK, purpose, pending_registration_id FK, school_id FK, plan,
+  duration_months, currency, amount INT, reference UNIQUE, notch_transaction,
+  authorization_url, status, raw_payload JSONB, processed_at, created_at, updated_at
+)
+
+schools_academicyearcatalog(id PK, label UNIQUE, start_date, end_date, is_active, created_at)
+
+schools_schoolacademicyear(
+  id PK, school_id FK, label, start_date, end_date, source, catalog_id FK,
+  is_current, created_at, updated_at
+)
+
+schools_schoolnotification(
+  id PK, school_id FK, code, type, title, message, priority, is_read,
+  created_by_id FK, created_at, expires_at
+)
+
+--------------------------------------------------------------------------------
+DDL CONDENSÉ — CATALOGUES GLOBAUX
+--------------------------------------------------------------------------------
+students_cataloglevel(id PK, code UNIQUE, system, cycle, track, label, label_en,
+  ordre, group_mode, variant_mode, is_active)
+
+students_catalogvariant(id PK, level_id FK, code, label, bloc, ordre, is_active,
+  UNIQUE(level_id, code))
+
+students_catalogsubject(id PK, code UNIQUE, label, label_en, system, category,
+  ordre, is_active)
+
+students_catalogsubjectbinding(id PK, subject_id FK, level_codes JSON,
+  variant_codes JSON, default_coefficient, is_core, is_active)
+
+--------------------------------------------------------------------------------
+DDL CONDENSÉ — ACADÉMIQUE ÉCOLE
+--------------------------------------------------------------------------------
+students_niveau(id, school_id, nom, ordre, catalog_level_id, …) UNIQUE(school,nom)
+students_serie(id, school_id, nom, description, niveau_id, catalog_variant_id, …)
+students_classe(id, school_id, nom, niveau_id, serie_id, section,
+  catalog_level_id, catalog_variant_id, group_code, annee_scolaire,
+  titulaire_id, effectif_max, is_active, …) UNIQUE(school,nom)
+
+students_schoolclassoffer(id, school_id, annee_scolaire, catalog_level_id,
+  catalog_variant_id, group_code, is_active, classe_id UNIQUE)
+
+students_matiere(id, school_id, nom, code, coefficient, classe_id,
+  catalog_subject_id, enseignant_id, is_active, …) UNIQUE(school,classe,nom)
+
+students_matiere_enseignants(id, matiere_id, customuser_id) UNIQUE(matiere,user)
+
+students_schoolsubjectoffer(id, school_id, catalog_subject_id, is_active, …)
+  UNIQUE(school, catalog_subject)
+
+students_student(id, school_id, matricule, nom, prenom, sexe, date_naissance,
+  lieu_naissance, nationalite, photo, education_system, track, is_redoublant,
+  classe_id, annee_scolaire, date_inscription, status, is_active, champs_custom,
+  nom_parent, phone_parent, email_parent, profession_parent, …)
+  UNIQUE(school, matricule)
+
+students_periodeevaluation(id, school_id, nom, type_periode, numero,
+  annee_scolaire, date_debut, date_fin, is_active, is_closed, …)
+  UNIQUE(school, annee, type, numero)
+
+students_note(id, school_id, student_id, matiere_id, periode_id,
+  note, note_max, appreciation, saisie_par_id, …)
+  UNIQUE(school, student, matiere, periode)
+
+students_bulletin(id, school_id, uuid, student_id, periode_id, classe_id,
+  moyenne_generale, rang, effectif_classe, mention, appreciation_generale,
+  absences_justifiees, absences_injustifiees, retards,
+  signe_par_id, signature_date, signature_hash, pdf_path, generated_at, …)
+  UNIQUE(school, student, periode)
+
+--------------------------------------------------------------------------------
+DDL CONDENSÉ — PRÉSENCES / EXAMENS
+--------------------------------------------------------------------------------
+attendance_attendance(id, school_id, student_id, classe_id, recorded_by_id,
+  date, status, notes, offline_uuid, is_synced, …)
+  UNIQUE(school, student, date, classe)
+
+attendance_attendancesession(id, school_id, classe_id, date, recorded_by_id,
+  is_complete, notes, …) UNIQUE(school, classe, date)
+
+exams_salle(id, school_id, nom, capacite, type_salle, is_active, …) UNIQUE(school,nom)
+exams_examsession(id, school_id, nom, type_examen, annee_scolaire,
+  date_debut, date_fin, description, is_active, is_closed, …)
+exams_epreuve(id, school_id, session_id, matiere_id, classe_id, salle_id,
+  surveillant_id, date, heure_debut, heure_fin, duree_minutes, coefficient,
+  notes_saisies, …)
+exams_emploidutemps(id, school_id, classe_id, matiere_id, enseignant_id,
+  salle_id, jour, heure_debut, heure_fin, annee_scolaire, is_active, …)
+
+--------------------------------------------------------------------------------
+DDL CONDENSÉ — FINANCES / RH / STOCK
+--------------------------------------------------------------------------------
+finances_feetype(id, school_id, name, amount, description, is_active, is_recurring, …)
+  UNIQUE(school, name)
+
+finances_transaction(id, school_id, uuid, receipt_number, offline_uuid,
+  student_id, fee_type_id, amount, payment_method, recorded_by_id,
+  academic_year, notes, status, previous_hash, payload_json, hash, signature,
+  signed_at, cancelled_by_tx_id, …)
+  -- APPEND-ONLY
+
+hr_personnel(id, school_id, matricule, nom, prenom, sexe, date_naissance,
+  lieu_naissance, nationalite, photo, telephone, email, adresse,
+  type_personnel, statut, poste, diplome, specialite, date_embauche,
+  user_id, is_active, …) UNIQUE(school, matricule)
+
+hr_contrat(id, school_id, personnel_id, type_contrat, statut, date_debut,
+  date_fin, salaire_base, primes, indemnites, description, document, …)
+
+hr_absencepersonnel(id, school_id, personnel_id, type_absence, statut,
+  date_debut, date_fin, motif, justificatif, approuve_par_id, …)
+
+hr_fichepaie(id, school_id, personnel_id, contrat_id, mois, annee,
+  salaire_base, primes, indemnites, heures_sup, retenues, cotisations,
+  net_a_payer, is_paid, paid_at, payment_method, notes, …)
+  UNIQUE(school, personnel, mois, annee)
+
+stock_articlestock(id, school_id, nom, reference, categorie, description,
+  quantite_actuelle, seuil_alerte, prix_achat, prix_vente, is_active, …)
+  UNIQUE(school, nom, reference)
+
+stock_mouvementstock(id, school_id, article_id, type_mvt, quantite, date_mvt,
+  motif, enregistre_par_id, transaction_liee_id, …)
+
+--------------------------------------------------------------------------------
+ACTEUR MÉTIER ÉLÈVE (détail dédié)
+--------------------------------------------------------------------------------
+  Voir 08_eleve_sql.txt — students_student + notes, bulletins, présences,
+  paiements, examens (via classe). Pas de UserSchool aujourd'hui.
+
+--------------------------------------------------------------------------------
+ENUMS / CHOICES IMPORTANTS
+--------------------------------------------------------------------------------
+UserSchool.role     : admin | accountant | teacher | surveillant | readonly
+CustomUser.role     : + super_admin (plateforme)
+Attendance.status   : present | absent | late | excused
+Transaction.status  : pending | confirmed | cancelled
+Payment.method      : cash | mobile_money | bank | check
+Student.status      : active | inactive | transferred | graduated
+Fee/Plan SaaS       : classic | loyalty | sandbox (+ duration_months)
+
+================================================================================
+Fichiers détaillés par acteur : 01_… à 06_…
+================================================================================

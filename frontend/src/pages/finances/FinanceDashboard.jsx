@@ -9,6 +9,8 @@ import {
   FileText,
   XCircle,
   Loader2,
+  ShieldCheck,
+  Printer,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -19,23 +21,33 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
+import { useAuth } from '../../context/AuthContext';
+import { getLocalReceipt, listLocalReceipts } from '../../services/db';
+import { printOfflineReceipt } from '../../utils/offlineReceipt';
 import {
   cancelTransaction,
   downloadReceiptPdf,
   fetchFinanceDashboard,
   fetchTransactions,
+  verifyFinanceChain,
 } from '../../services/financeService';
 import { dateLocaleFromI18n, downloadBlob, formatCompactMoney, formatDate, formatMoney } from '../../utils/format';
 
 const FinanceDashboard = () => {
   const { t, i18n } = useTranslation();
+  const { effectiveRole, activeSchool } = useAuth();
   const dateLocale = dateLocaleFromI18n(i18n.language);
+  const canRecordPayment = effectiveRole === 'admin';
+  const canCancel = canRecordPayment;
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [dashboard, setDashboard] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [busyId, setBusyId] = useState(null);
+  const [chainBusy, setChainBusy] = useState(false);
+  const [chainResult, setChainResult] = useState(null);
+  const [offlineReceipts, setOfflineReceipts] = useState([]);
 
   const getStatusLabel = (status) => {
     if (status === 'confirmed') return t('common.confirmed');
@@ -63,6 +75,7 @@ const FinanceDashboard = () => {
 
   useEffect(() => {
     load();
+    void listLocalReceipts({ limit: 10 }).then(setOfflineReceipts).catch(() => setOfflineReceipts([]));
   }, []);
 
   const chartData = useMemo(() => {
@@ -117,6 +130,53 @@ const FinanceDashboard = () => {
     }
   };
 
+  const handlePrintOfflineReceipt = async (offlineUuid) => {
+    setBusyId(offlineUuid);
+    try {
+      const stored = await getLocalReceipt(offlineUuid);
+      if (!stored) return;
+      printOfflineReceipt({
+        schoolName: stored.schoolName || activeSchool?.name || 'École',
+        schoolCountry: stored.schoolCountry || activeSchool?.country || '',
+        schoolCity: stored.schoolCity || activeSchool?.city || '',
+        schoolEmail: stored.schoolEmail || activeSchool?.email || '',
+        schoolPhone: stored.schoolPhone || activeSchool?.phone || '',
+        educationSystem: stored.educationSystem || activeSchool?.education_system || 'fr',
+        logoUrl: stored.logoUrl || activeSchool?.logo_url || '',
+        studentName: stored.studentName,
+        matricule: stored.matricule,
+        className: stored.className || '',
+        amount: formatMoney(stored.amount),
+        feeType: stored.feeType,
+        paymentMethod: stored.paymentMethod,
+        receiptNumber: stored.receiptNumber,
+        session: stored.session || activeSchool?.current_year || '',
+        cashier: stored.cashier || '',
+        offlineUuid,
+        notes: stored.notes,
+        createdAt: stored.createdAt,
+      });
+    } catch {
+      setError(t('finances.popupBlocked'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleVerifyChain = async () => {
+    setChainBusy(true);
+    setChainResult(null);
+    setError('');
+    try {
+      const result = await verifyFinanceChain();
+      setChainResult(result);
+    } catch (err) {
+      setError(err.response?.data?.error || t('finances.chainVerifyFailed'));
+    } finally {
+      setChainBusy(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20 text-gray-500">
@@ -134,18 +194,62 @@ const FinanceDashboard = () => {
             {t('finances.lede', { year: dashboard?.year || '—' })}
           </p>
         </div>
-        <Link
-          to="/finances/new"
-          className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center"
-        >
-          <Plus className="w-4 h-4 mr-2" />
-          {t('finances.newPayment')}
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {canRecordPayment ? (
+            <>
+              <button
+                type="button"
+                onClick={handleVerifyChain}
+                disabled={chainBusy}
+                className="inline-flex items-center px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+              >
+                {chainBusy ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ShieldCheck className="w-4 h-4 mr-2" />}
+                {t('finances.verifyChain')}
+              </button>
+              <Link
+                to="/finances/verify"
+                className="inline-flex items-center px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+              >
+                {t('nav.verification')}
+              </Link>
+              <Link
+                to="/finances/new"
+                className="bg-primary text-white px-4 py-2 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm text-sm flex items-center"
+              >
+                <Plus className="w-4 h-4 mr-2" />
+                {t('finances.newPayment')}
+              </Link>
+            </>
+          ) : (
+            <p className="text-xs text-slate-500 max-w-xs text-right">
+              {t('finances.accountantViewOnly')}
+            </p>
+          )}
+        </div>
       </div>
 
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
       )}
+
+      {chainResult ? (
+        <div className={`rounded-lg border px-4 py-3 text-sm ${
+          chainResult.valid
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            : 'border-amber-200 bg-amber-50 text-amber-900'
+        }`}
+        >
+          <p className="font-semibold">{chainResult.message}</p>
+          <p className="mt-1 opacity-80">
+            {t('finances.chainChecked', { count: chainResult.checked ?? 0 })}
+          </p>
+          {(chainResult.errors || []).slice(0, 3).map((err) => (
+            <p key={`${err.receipt}-${err.error}`} className="mt-1 text-xs">
+              {err.receipt}: {err.error}
+            </p>
+          ))}
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-1 space-y-6">
@@ -212,6 +316,52 @@ const FinanceDashboard = () => {
         </div>
       </div>
 
+      {offlineReceipts.length > 0 && (
+        <div className="glass-light rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-gray-200">
+            <h3 className="text-lg font-bold text-gray-900">{t('finances.offlineReceipts')}</h3>
+            <p className="text-sm text-gray-500 mt-1">{t('finances.offlineReceiptSaved')}</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.reference')}</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.date')}</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.student')}</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{t('common.amount')}</th>
+                  <th className="relative px-6 py-3"><span className="sr-only">{t('common.actions')}</span></th>
+                </tr>
+              </thead>
+              <tbody className="bg-white divide-y divide-gray-200">
+                {offlineReceipts.map((r) => (
+                  <tr key={r.offlineUuid} className="hover:bg-gray-50 transition-colors">
+                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-amber-700">
+                      {r.receiptNumber}
+                      <span className="ml-2 text-xs text-amber-600">({t('finances.offlineRef')})</span>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{formatDate(r.createdAt, dateLocale)}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{r.studentName}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">{formatMoney(r.amount)}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                      <button
+                        type="button"
+                        disabled={busyId === r.offlineUuid}
+                        onClick={() => handlePrintOfflineReceipt(r.offlineUuid)}
+                        className="text-gray-400 hover:text-primary transition-colors"
+                        title={t('finances.printOfflineReceipt')}
+                      >
+                        <Printer className="w-5 h-5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <div className="glass-light rounded-xl overflow-hidden">
         <div className="p-4 border-b border-gray-200 flex flex-col sm:flex-row justify-between items-center gap-4">
           <h3 className="text-lg font-bold text-gray-900">{t('finances.recentTransactions')}</h3>
@@ -265,7 +415,7 @@ const FinanceDashboard = () => {
                       >
                         <FileText className="w-5 h-5" />
                       </button>
-                      {trx.status === 'confirmed' && (
+                      {canCancel && trx.status === 'confirmed' && (
                         <button
                           type="button"
                           disabled={busyId === trx.id}

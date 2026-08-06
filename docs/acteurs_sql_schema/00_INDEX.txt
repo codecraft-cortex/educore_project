@@ -1,0 +1,40 @@
+================================================================================
+EduCore — INDEX STRUCTURE SQL PAR ACTEUR
+================================================================================
+Date : 2026-08-03
+SGBD cible : PostgreSQL (prod) / SQLite (tests)
+
+Principe multi-tenant
+---------------------
+Presque toutes les tables métier portent school_id (FK → schools_school).
+Le rôle actif n'est PAS une colonne sur chaque ligne : il vient de
+accounts_userschool + claim JWT active_role.
+
+Tables d'identité des acteurs
+-----------------------------
+  accounts_customuser     → compte global (super_admin via role)
+  accounts_userschool     → affiliation user × school × role école
+  students_student        → acteur métier ÉLÈVE (dossier, pas login)
+
+Fichiers
+--------
+  00_INDEX.txt                         (ce fichier)
+  01_super_admin_sql.txt               Tables plateforme
+  02_admin_sql.txt                     Toutes tables école (écriture)
+  03_accountant_sql.txt                Finances / RH / Stock
+  04_teacher_sql.txt                   Notes / Présences / Examens
+  05_surveillant_sql.txt               Présences
+  06_readonly_sql.txt                  Lecture minimale
+  07_SCHEMA_GLOBAL_TOUTES_TABLES.txt   DDL condensé de tout le schéma métier
+  08_eleve_sql.txt                     Élève au centre + tables liées
+
+Légende accès
+-------------
+  RW = Create/Read/Update/Delete (ou équivalent métier)
+  R  = Lecture seule
+  W* = Écriture partielle
+  —  = Hors périmètre
+
+================================================================================
+Fin index
+================================================================================

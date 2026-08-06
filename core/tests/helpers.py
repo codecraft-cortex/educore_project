@@ -16,7 +16,8 @@ def make_school(name='École Test', subdomain='ecole-test'):
     school = School.objects.create(name=name, subdomain=subdomain)
     Subscription.objects.create(
         school=school,
-        plan='monthly_classic',
+        plan='classic',
+        duration_months=1,
         end_date=timezone.now() + timedelta(days=30),
     )
     return school

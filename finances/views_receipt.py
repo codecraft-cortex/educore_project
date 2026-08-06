@@ -5,6 +5,7 @@ import logging
 from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 
 from core.permissions import IsAccountant
 from .models import Transaction
@@ -20,8 +21,11 @@ class DownloadReceiptView(APIView):
     def get(self, request, pk):
         try:
             tx = Transaction.objects.for_school(request.school).select_related(
-                'student', 'student__classe',
-                'fee_type', 'school', 'recorded_by'
+                'student', 'student__classe', 'student__classe__niveau',
+                'student__classe__niveau__catalog_level',
+                'student__classe__serie', 'student__classe__catalog_level',
+                'student__classe__catalog_variant',
+                'fee_type', 'school', 'recorded_by',
             ).get(pk=pk)
         except Transaction.DoesNotExist:
             from rest_framework.response import Response
@@ -40,12 +44,17 @@ class DownloadReceiptView(APIView):
 class PublicDownloadReceiptView(APIView):
     """Télécharger un reçu PDF publiquement via UUID (depuis QR code)."""
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'public_verify'
 
     def get(self, request, uuid):
         try:
             tx = Transaction.objects.select_related(
-                'student', 'student__classe',
-                'fee_type', 'school', 'recorded_by'
+                'student', 'student__classe', 'student__classe__niveau',
+                'student__classe__niveau__catalog_level',
+                'student__classe__serie', 'student__classe__catalog_level',
+                'student__classe__catalog_variant',
+                'fee_type', 'school', 'recorded_by',
             ).get(uuid=uuid)
         except Transaction.DoesNotExist:
             from rest_framework.response import Response
@@ -57,4 +66,6 @@ class PublicDownloadReceiptView(APIView):
         response['Content-Disposition'] = (
             f'inline; filename="recu_{tx.receipt_number}.pdf"'
         )
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['Cache-Control'] = 'private, no-store'
         return response

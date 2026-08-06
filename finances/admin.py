@@ -11,10 +11,13 @@ class FeeTypeAdmin(admin.ModelAdmin):
 
 @admin.register(Transaction)
 class TransactionAdmin(admin.ModelAdmin):
-    list_display  = ['receipt_number', 'student', 'fee_type', 'amount', 'payment_method', 'status', 'signed_at']
-    list_filter   = ['school', 'status', 'payment_method']
+    list_display  = ['receipt_number', 'tx_type', 'student', 'fee_type', 'amount', 'payment_method', 'status', 'signed_at']
+    list_filter   = ['school', 'status', 'tx_type', 'payment_method']
     search_fields = ['receipt_number', 'student__nom', 'student__matricule']
-    readonly_fields = ['uuid', 'hash', 'signature', 'previous_hash', 'payload_json', 'signed_at']
+    readonly_fields = [
+        'uuid', 'tx_type', 'reverses_tx', 'cancelled_by_tx',
+        'hash', 'signature', 'previous_hash', 'payload_json', 'signed_at',
+    ]
 
     def has_delete_permission(self, request, obj=None):
         return False  # ⚠️ Jamais supprimer une transaction

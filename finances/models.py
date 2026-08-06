@@ -29,6 +29,16 @@ class FeeType(TenantModel):
 class AppendOnlyTransactionQuerySet(TenantQuerySet):
     """Refuse bulk update/delete — la chaîne financière est append-only."""
 
+    def confirmed_payments(self):
+        """
+        Encaissements nets pour agrégats / soldes / créances.
+
+        Après cancel(), l'original passe en cancelled et le REVERSAL reste
+        confirmed avec un montant négatif. Sommer status=confirmed seul
+        double-soustrait. On ne compte que les paiements confirmés.
+        """
+        return self.filter(status='confirmed', tx_type='payment')
+
     def update(self, **kwargs):
         raise ValueError(
             "Les transactions sont append-only et ne peuvent pas être mises à jour "
@@ -43,8 +53,18 @@ class AppendOnlyTransactionQuerySet(TenantQuerySet):
 
 
 class AppendOnlyTransactionManager(TenantManager):
+    """
+    Manager append-only.
+
+    TenantManager.get_queryset() renvoie TenantQuerySet ; on le surcharge
+    pour exposer AppendOnlyTransactionQuerySet (confirmed_payments, garde-fous).
+    """
+
     def get_queryset(self):
         return AppendOnlyTransactionQuerySet(self.model, using=self._db)
+
+    def confirmed_payments(self):
+        return self.get_queryset().confirmed_payments()
 
 
 class UnrestrictedTransactionManager(TenantManager):
@@ -55,14 +75,30 @@ class UnrestrictedTransactionManager(TenantManager):
 class Transaction(TenantModel):
     """
     Transaction financière — APPEND ONLY.
-    ⚠️  Jamais de UPDATE ou DELETE sur cette table.
-    Les annulations se font via une transaction corrective (montant négatif).
+    ⚠️  Jamais de DELETE. Pas de modification des champs métier une fois confirmée.
+
+    Chaîne globale par école (tous élèves confondus) :
+      previous_hash_n = hash de la TX précédente de l'école (ou GENESIS)
+      hash_n = SHA256(previous_hash + id + student_id + montant + timestamp + recu_numero)
+      signature = RSA-PSS(clé privée serveur, hash_n)
+
+    Vérification auditeur : clé publique + rejeu de toute la chaîne.
+
+    Annulation : nouvelle TX tx_type=REVERSAL qui référence l'originale
+    via reverses_tx — l'originale n'est jamais supprimée.
     """
+
+    TX_TYPE_PAYMENT = 'payment'
+    TX_TYPE_REVERSAL = 'reversal'
+    TX_TYPE_CHOICES = [
+        (TX_TYPE_PAYMENT,  'Paiement'),
+        (TX_TYPE_REVERSAL, 'Reversal (annulation)'),
+    ]
 
     STATUS_CHOICES = [
         ('pending',   'En attente'),    # Saisie hors-ligne, pas encore signée
         ('confirmed', 'Confirmée'),     # Signée par le serveur
-        ('cancelled', 'Annulée'),       # Annulée par transaction corrective
+        ('cancelled', 'Annulée'),       # Annulée par une TX REVERSAL
     ]
 
     PAYMENT_METHOD_CHOICES = [
@@ -76,6 +112,11 @@ class Transaction(TenantModel):
     uuid           = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     receipt_number = models.CharField(max_length=50, unique=True, verbose_name="N° Reçu")
     offline_uuid   = models.UUIDField(null=True, blank=True, help_text="UUID généré hors-ligne pour déduplication")
+    tx_type        = models.CharField(
+        max_length=20, choices=TX_TYPE_CHOICES, default=TX_TYPE_PAYMENT,
+        verbose_name="Type de transaction",
+        help_text="payment = encaissement ; reversal = annulation (réf. reverses_tx)",
+    )
 
     # Données métier
     student        = models.ForeignKey(
@@ -96,19 +137,36 @@ class Transaction(TenantModel):
     notes          = models.TextField(blank=True, verbose_name="Notes")
     status         = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
 
-    # ── Traçabilité (chaîne de hash) ──────────────
-    previous_hash  = models.CharField(max_length=64, verbose_name="Hash précédent")
-    payload_json   = models.TextField(verbose_name="Payload signé (JSON)")
+    # ── Traçabilité (chaîne de hash globale / école) ─
+    previous_hash  = models.CharField(
+        max_length=64, verbose_name="Hash précédent",
+        help_text="Hash de la TX précédente de l'école (chaîne globale), ou GENESIS",
+    )
+    payload_json   = models.TextField(
+        verbose_name="Entrée de hash (payload)",
+        help_text="Chaîne canonique hachée : previous_hash+id+student_id+montant+timestamp+recu",
+    )
     hash           = models.CharField(max_length=64, unique=True, verbose_name="Hash SHA-256")
-    signature      = models.TextField(verbose_name="Signature RSA")
+    signature      = models.TextField(
+        verbose_name="Signature RSA",
+        help_text="Signature RSA-PSS de hash_n avec la clé privée serveur",
+    )
     signed_at      = models.DateTimeField(null=True, blank=True, verbose_name="Signé le")
 
-    # ── Annulation ────────────────────────────────
+    # ── Annulation / REVERSAL ─────────────────────
+    reverses_tx = models.ForeignKey(
+        'self', null=True, blank=True,
+        on_delete=models.PROTECT,
+        related_name='reversals',
+        verbose_name="Annule la transaction",
+        help_text="Renseigné uniquement sur une TX de type REVERSAL",
+    )
     cancelled_by_tx = models.OneToOneField(
         'self', null=True, blank=True,
         on_delete=models.SET_NULL,
         related_name='cancels',
-        verbose_name="Annulée par"
+        verbose_name="Annulée par",
+        help_text="Sur la TX originale : pointe vers la REVERSAL",
     )
 
     objects = AppendOnlyTransactionManager()
@@ -148,6 +206,6 @@ class Transaction(TenantModel):
                 if changed - allowed:
                     raise ValueError(
                         "Une transaction confirmée ne peut pas être modifiée. "
-                        "Créez une transaction corrective."
+                        "Créez une transaction REVERSAL via TransactionService.cancel()."
                     )
         super().save(*args, **kwargs)

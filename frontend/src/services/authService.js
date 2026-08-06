@@ -23,6 +23,25 @@ export const removeSchoolUser = async (id) => {
   return data;
 };
 
+export const setSchoolUserPassword = async (id, payload) => {
+  const { data } = await api.post(`/auth/users/${id}/set-password/`, payload);
+  return data;
+};
+
+export const downloadUsersTemplate = async () => {
+  const { data } = await api.get('/auth/users/import/', { responseType: 'blob' });
+  return data;
+};
+
+export const importUsersFile = async (file) => {
+  const formData = new FormData();
+  formData.append('fichier', file);
+  const { data } = await api.post('/auth/users/import/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+};
+
 export const updateMyProfile = async (payload) => {
   const { data } = await api.patch('/auth/me/', payload);
   return data;
@@ -33,8 +52,32 @@ export const changeMyPassword = async (payload) => {
   return data;
 };
 
+export const requestPasswordReset = async (payload) => {
+  const { data } = await api.post('/auth/password-reset/', payload);
+  return data;
+};
+
+/** @deprecated use requestPasswordReset */
+export const resetPassword = requestPasswordReset;
+
 export const registerSchool = async (payload) => {
   const { data } = await api.post('/schools/register/', payload);
+  return data;
+};
+
+export const checkoutSubscription = async ({ plan, currency, duration_months }) => {
+  const { data } = await api.post('/schools/subscription/checkout/', {
+    plan,
+    currency,
+    ...(duration_months != null ? { duration_months } : {}),
+  });
+  return data;
+};
+
+export const verifyNotchPayPayment = async (reference) => {
+  const { data } = await api.get('/payments/notchpay/verify/', {
+    params: { reference },
+  });
   return data;
 };
 
@@ -43,7 +86,11 @@ export default {
   createSchoolUser,
   updateSchoolUser,
   removeSchoolUser,
+  setSchoolUserPassword,
   updateMyProfile,
   changeMyPassword,
+  resetPassword,
   registerSchool,
+  checkoutSubscription,
+  verifyNotchPayPayment,
 };

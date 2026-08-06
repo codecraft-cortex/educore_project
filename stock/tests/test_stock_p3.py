@@ -73,12 +73,16 @@ class StockIntegrityServiceTests(TestCase):
 class StockAPITests(TestCase):
     def setUp(self):
         self.school = make_school('École Stock API', 'stock-api')
-        self.user = make_user('stock_api', school=self.school, role='accountant')
+        self.admin = make_user('stock_admin', school=self.school, role='admin')
+        self.accountant = make_user('stock_acc_api', school=self.school, role='accountant')
         self.article = ArticleStock.objects.create(
             school=self.school, nom='Cahier', reference='CA-01',
             quantite_actuelle=5,
         )
-        self.client = auth_client(self.user, school=self.school, role='accountant')
+        self.client = auth_client(self.admin, school=self.school, role='admin')
+        self.acc_client = auth_client(
+            self.accountant, school=self.school, role='accountant',
+        )
 
     def test_api_refuse_sortie_excessive(self):
         response = self.client.post(
@@ -99,3 +103,13 @@ class StockAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.article.refresh_from_db()
         self.assertEqual(self.article.quantite_actuelle, 5)
+
+    def test_accountant_can_read_but_not_write(self):
+        read = self.acc_client.get('/api/stock/articles/')
+        self.assertEqual(read.status_code, 200)
+        write = self.acc_client.post(
+            '/api/stock/mouvements/',
+            {'article': self.article.id, 'type_mvt': 'entree', 'quantite': 1},
+            format='json',
+        )
+        self.assertEqual(write.status_code, 403)

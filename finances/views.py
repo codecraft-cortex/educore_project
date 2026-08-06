@@ -1,15 +1,25 @@
 """
 EduCore – Vues Finances
 """
+import calendar
 import logging
+from datetime import date
+
+from django.http import HttpResponse
+from django.db.models import Sum, Count, Q
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 from rest_framework import status
-from django.db.models import Sum, Count, Q
 
 from core.permissions import IsAccountant, IsSchoolAdmin
+from core.serializers import ImportExcelFileSerializer
+from schools.academic_year import resolve_current_year
+from students.models import Student
 from .models import FeeType, Transaction
+from .services import ensure_default_fee_types
+from .excel_import import generate_fee_types_template, import_fee_types_from_file
 from .serializers import (
     FeeTypeSerializer,
     TransactionListSerializer,
@@ -25,9 +35,18 @@ logger = logging.getLogger('educore')
 # Types de frais
 # ─────────────────────────────────────────────
 class FeeTypeListCreateView(APIView):
-    permission_classes = [IsAuthenticated, IsAccountant]
+    """GET : comptable+ ; POST : admin uniquement."""
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsAccountant()]
 
     def get(self, request):
+        # Admin / comptable : amorcer des types de frais si l'école n'en a aucun
+        # (sinon impossible d'enregistrer un paiement).
+        if not FeeType.objects.for_school(request.school).exists():
+            ensure_default_fee_types(request.school)
         qs = FeeType.objects.for_school(request.school)
         active = request.query_params.get('active')
         if active is not None:
@@ -43,7 +62,12 @@ class FeeTypeListCreateView(APIView):
 
 
 class FeeTypeDetailView(APIView):
-    permission_classes = [IsAuthenticated, IsAccountant]
+    """GET : comptable+ ; PATCH/DELETE : admin."""
+
+    def get_permissions(self):
+        if self.request.method in ('PATCH', 'PUT', 'DELETE'):
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsAccountant()]
 
     def _get(self, pk, school):
         try:
@@ -80,11 +104,94 @@ class FeeTypeDetailView(APIView):
         return Response(status=204)
 
 
+class RecurringFeesChecklistView(APIView):
+    """
+    Checklist mensuelle : élèves actifs × frais récurrents.
+    Indique qui a déjà un paiement confirmé sur le mois (pas de création auto de TX).
+    """
+    permission_classes = [IsAuthenticated, IsAccountant]
+
+    def get(self, request):
+        today = date.today()
+        try:
+            year = int(request.query_params.get('year') or today.year)
+            month = int(request.query_params.get('month') or today.month)
+        except (TypeError, ValueError):
+            return Response({"error": "year et month doivent être des entiers."}, status=400)
+        if month < 1 or month > 12 or year < 2000 or year > 2100:
+            return Response({"error": "Période invalide."}, status=400)
+
+        last_day = calendar.monthrange(year, month)[1]
+        period_start = date(year, month, 1)
+        period_end = date(year, month, last_day)
+
+        fees = list(
+            FeeType.objects.for_school(request.school).filter(
+                is_active=True, is_recurring=True,
+            ).order_by('name')
+        )
+        students = list(
+            Student.objects.for_school(request.school).filter(
+                status='active', is_active=True,
+            ).select_related('classe').order_by('nom', 'prenom')
+        )
+
+        paid_pairs = set(
+            Transaction.objects.for_school(request.school)
+            .confirmed_payments()
+            .filter(
+                fee_type_id__in=[f.id for f in fees] or [-1],
+                created_at__date__gte=period_start,
+                created_at__date__lte=period_end,
+            )
+            .values_list('student_id', 'fee_type_id')
+        )
+
+        unpaid = []
+        paid_count = 0
+        for student in students:
+            for fee in fees:
+                is_paid = (student.id, fee.id) in paid_pairs
+                if is_paid:
+                    paid_count += 1
+                else:
+                    unpaid.append({
+                        'student_id': student.id,
+                        'student_name': student.nom_complet,
+                        'matricule': student.matricule,
+                        'classe': student.classe.nom if student.classe_id else None,
+                        'fee_type_id': fee.id,
+                        'fee_type_name': fee.name,
+                        'amount': str(fee.amount),
+                        'is_paid': False,
+                    })
+
+        expected = len(students) * len(fees)
+        return Response({
+            'year': year,
+            'month': month,
+            'period_start': period_start.isoformat(),
+            'period_end': period_end.isoformat(),
+            'recurring_fee_count': len(fees),
+            'student_count': len(students),
+            'expected_count': expected,
+            'paid_count': paid_count,
+            'unpaid_count': len(unpaid),
+            'unpaid': unpaid[:500],
+            'truncated': len(unpaid) > 500,
+        })
+
+
 # ─────────────────────────────────────────────
 # Transactions
 # ─────────────────────────────────────────────
 class TransactionListCreateView(APIView):
-    permission_classes = [IsAuthenticated, IsAccountant]
+    """GET : comptable+ (consultation) ; POST : admin FULL ACCESS uniquement."""
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsAccountant()]
 
     def get(self, request):
         qs = Transaction.objects.for_school(request.school).select_related(
@@ -104,7 +211,7 @@ class TransactionListCreateView(APIView):
         if status_filter:
             qs = qs.filter(status=status_filter)
 
-        year = request.query_params.get('year', request.school.current_year)
+        year = request.query_params.get('year') or resolve_current_year(request.school)
         qs = qs.filter(academic_year=year)
 
         date_from = request.query_params.get('date_from')
@@ -116,7 +223,7 @@ class TransactionListCreateView(APIView):
             qs = qs.filter(created_at__date__lte=date_to)
 
         # Statistiques globales
-        stats = qs.filter(status='confirmed').aggregate(
+        stats = qs.confirmed_payments().aggregate(
             total_amount=Sum('amount'),
             total_count=Count('id'),
         )
@@ -196,7 +303,7 @@ class TransactionDetailView(APIView):
 
 
 class CancelTransactionView(APIView):
-    """Annulation d'une transaction (crée une transaction corrective)."""
+    """Annulation d'une transaction (crée une TX REVERSAL, jamais de DELETE)."""
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
 
     def post(self, request, pk):
@@ -214,7 +321,7 @@ class CancelTransactionView(APIView):
 
         from finances.services import TransactionService
         try:
-            corrective = TransactionService.cancel(
+            reversal = TransactionService.cancel(
                 original_tx  = tx,
                 cancelled_by = request.user,
                 reason       = serializer.validated_data.get('reason', ''),
@@ -222,24 +329,76 @@ class CancelTransactionView(APIView):
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
 
+        tx.refresh_from_db()
         logger.info(f"[Finance] Transaction annulée : {tx.receipt_number} | {request.school.name}")
         return Response({
-            "message":        f"Transaction #{tx.receipt_number} annulée avec succès.",
-            "corrective_tx":  TransactionDetailSerializer(corrective).data,
+            "message":        f"Transaction #{tx.receipt_number} annulée — REVERSAL créé (aucune suppression).",
+            "original_tx":    TransactionDetailSerializer(tx).data,
+            "reversal_tx":    TransactionDetailSerializer(reversal).data,
+            "corrective_tx":  TransactionDetailSerializer(reversal).data,  # alias rétrocompat
         })
 
 
 # ─────────────────────────────────────────────
-# Vérification publique (QR code)
+# Vérification publique (QR code / n° reçu)
 # ─────────────────────────────────────────────
 class PublicVerifyReceiptView(APIView):
+    """GET /api/verify/<uuid>/ — vérification par UUID (QR code)."""
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'public_verify'
 
     def get(self, request, uuid):
         from finances.services import TransactionService
-        result = TransactionService.verify_single(uuid)
-        code   = 200 if result.get('valid') else 404
+        result = TransactionService.verify_single(uuid=uuid, public=True)
+        code = 200 if result.get('valid') else 404
         return Response(result, status=code)
+
+
+class PublicVerifyLookupView(APIView):
+    """
+    GET /api/verify/lookup/?q=<uuid|n° reçu|URL>
+    Module Vérification : saisie manuelle ou scan.
+    """
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'public_verify'
+
+    def get(self, request):
+        from finances.services import TransactionService
+        q = request.query_params.get('q') or request.query_params.get('receipt') or ''
+        result = TransactionService.verify_lookup(q, public=True)
+        code = 200 if result.get('valid') else 404
+        return Response(result, status=code)
+
+
+class PublicKeyView(APIView):
+    """
+    GET /api/verify/public-key/ — clé publique PEM pour audit hors-ligne.
+    """
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'public_verify'
+
+    def get(self, request):
+        from django.conf import settings
+        from django.http import HttpResponse
+        path = getattr(settings, 'EDUCORE_PUBLIC_KEY_PATH', '/etc/educore/public_key.pem')
+        try:
+            with open(path, 'rb') as f:
+                pem = f.read()
+        except FileNotFoundError:
+            return Response(
+                {"error": "Clé publique indisponible sur ce serveur."},
+                status=503,
+            )
+        return HttpResponse(
+            pem,
+            content_type='application/x-pem-file',
+            headers={
+                'Content-Disposition': 'attachment; filename="educore_public_key.pem"',
+            },
+        )
 
 
 class VerifyChainView(APIView):
@@ -259,9 +418,11 @@ class FinanceDashboardView(APIView):
     permission_classes = [IsAuthenticated, IsAccountant]
 
     def get(self, request):
-        year = request.query_params.get('year', request.school.current_year)
-        qs   = Transaction.objects.for_school(request.school).filter(
-            academic_year=year, status='confirmed'
+        year = request.query_params.get('year') or resolve_current_year(request.school)
+        qs   = (
+            Transaction.objects.for_school(request.school)
+            .confirmed_payments()
+            .filter(academic_year=year)
         )
 
         # Total par type de frais
@@ -289,3 +450,30 @@ class FinanceDashboardView(APIView):
                 for item in by_month
             ],
         })
+
+
+class ImportFeeTypesView(APIView):
+    """Import Excel types de frais — admin et comptable."""
+    permission_classes = [IsAuthenticated, IsAccountant]
+
+    def post(self, request):
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        result = import_fee_types_from_file(
+            fichier=s.validated_data['fichier'],
+            school=request.school,
+            maj_existants=maj,
+        )
+        code = 201 if result.get('success') else 400
+        return Response(result, status=code)
+
+    def get(self, request):
+        excel_bytes = generate_fee_types_template()
+        response = HttpResponse(
+            excel_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = 'attachment; filename="template_import_fee_types.xlsx"'
+        return response

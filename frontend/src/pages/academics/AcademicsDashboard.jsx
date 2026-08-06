@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { BookOpen, UserCheck, FileSignature, ClipboardList } from 'lucide-react';
+import { BookOpen, UserCheck, FileSignature, ClipboardList, Award } from 'lucide-react';
 import { fetchAttendanceStats } from '../../services/dashboardService';
 import { fetchBulletins, fetchNotes, fetchPeriodes } from '../../services/academicService';
 import { fetchClassesList } from '../../services/classesService';
@@ -34,10 +34,14 @@ const AcademicsDashboard = () => {
         const periodes = Array.isArray(periodesData) ? periodesData : periodesData?.results ?? [];
         const activePeriode = periodes.find((p) => p.is_active) || periodes[0];
 
-        const present = att?.present ?? att?.presents ?? 0;
-        const absent = att?.absent ?? att?.absents ?? 0;
-        const total = present + absent;
-        const absenceRate = total > 0 ? ((absent / total) * 100).toFixed(1) : null;
+        const g = att?.global ?? att ?? {};
+        const present = g.present ?? g.presents ?? 0;
+        const absent = g.absent ?? g.absents ?? 0;
+        const late = g.late ?? 0;
+        const total = g.total ?? (present + absent + late);
+        const absenceRate = total > 0
+          ? (((absent + late) / total) * 100).toFixed(1)
+          : (g.taux_presence != null ? (100 - Number(g.taux_presence)).toFixed(1) : null);
 
         const notesCount = notesData?.count ?? notesData?.results?.length ?? 0;
         const expectedNotes = Math.max(classes.length * (activePeriode ? 1 : 0), 1);
@@ -131,6 +135,14 @@ const AcademicsDashboard = () => {
           </div>
           <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.reportsTitle')}</h3>
           <p className="text-sm text-gray-500">{t('academics.reportsCardDesc')}</p>
+        </Link>
+
+        <Link to="/academics/honor-roll" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
+          <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+            <Award className="w-6 h-6" />
+          </div>
+          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.honorRollTitle')}</h3>
+          <p className="text-sm text-gray-500">{t('academics.honorRollCardDesc')}</p>
         </Link>
       </div>
     </div>

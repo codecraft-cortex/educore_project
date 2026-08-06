@@ -10,18 +10,87 @@ from datetime import datetime
 logger = logging.getLogger('educore')
 
 # ─────────────────────────────────────────────
-# Colonnes import Excel
+# Colonnes import Excel (doc 07_TEMPLATES…)
+# matricule optionnel → auto-généré si vide
 # ─────────────────────────────────────────────
-COLONNES_REQUISES    = ['matricule', 'nom', 'prenom']
+COLONNES_REQUISES = ['nom', 'prenom']
 COLONNES_OPTIONNELLES = [
-    'sexe', 'date_naissance', 'lieu_naissance', 'nationalite',
+    'matricule', 'sexe', 'date_naissance', 'lieu_naissance', 'nationalite',
     'classe', 'nom_parent', 'phone_parent', 'email_parent', 'profession_parent',
 ]
+STUDENT_COLUMN_ALIASES = {
+    'matricule': [
+        'mat', 'id_eleve', 'student_id', 'registration_number', 'reg_no',
+        'numero', 'n_matricule', 'student_number', 'admission_no', 'numero_eleve',
+    ],
+    'nom': [
+        'name', 'last_name', 'lastname', 'surname', 'family_name', 'nom_eleve',
+        'nom_de_famille',
+    ],
+    'prenom': [
+        'first_name', 'firstname', 'given_name', 'prenoms', 'prenom_eleve',
+    ],
+    'sexe': ['sex', 'gender', 'genre'],
+    'date_naissance': [
+        'birth_date', 'birthday', 'dob', 'date_of_birth', 'naissance',
+    ],
+    'lieu_naissance': ['birth_place', 'place_of_birth', 'lieu_de_naissance'],
+    'nationalite': ['nationality', 'citoyennete'],
+    'classe': ['class', 'class_name', 'nom_classe', 'classroom'],
+    'nom_parent': [
+        'parent_name', 'guardian_name', 'nom_tuteur', 'parent', 'tuteur',
+    ],
+    'phone_parent': [
+        'parent_phone', 'guardian_phone', 'tel_parent', 'telephone_parent',
+        'phone', 'telephone',
+    ],
+    'email_parent': ['parent_email', 'guardian_email', 'mail_parent'],
+    'profession_parent': ['parent_job', 'parent_occupation', 'profession'],
+}
 EXPORT_HEADERS = [
     'Matricule', 'Nom', 'Prénom', 'Sexe', 'Date naissance',
     'Lieu naissance', 'Nationalité', 'Classe', 'Statut',
     'Nom parent', 'Téléphone parent', 'Email parent',
 ]
+
+
+def _export_headers_for_school(school=None):
+    from schools.document_i18n import is_document_english, student_list_labels
+    en = is_document_english(school) if school is not None else False
+    return student_list_labels(en)['headers']
+
+
+def generate_next_student_matricule(school):
+    """
+    Matricule unique école : {année}-{NNN} (ex. 2026-042),
+    d'après school.current_year ou l'année civile.
+    """
+    from students.models import Student
+
+    year = None
+    cy = (getattr(school, 'current_year', None) or '').strip()
+    if cy and '-' in cy:
+        end = cy.split('-')[-1].strip()
+        if end.isdigit() and len(end) == 4:
+            year = int(end)
+    if year is None:
+        year = datetime.now().year
+
+    prefix = f'{year}-'
+    max_n = 0
+    for m in Student.objects.for_school(school).filter(
+        matricule__startswith=prefix,
+    ).values_list('matricule', flat=True):
+        suffix = m[len(prefix):]
+        if suffix.isdigit():
+            max_n = max(max_n, int(suffix))
+
+    for _ in range(10000):
+        max_n += 1
+        candidate = f'{prefix}{max_n:03d}'
+        if not Student.objects.for_school(school).filter(matricule=candidate).exists():
+            return candidate
+    return f'MAT-{int(datetime.now().timestamp()) % 100_000_000}'
 
 
 # ─────────────────────────────────────────────
@@ -31,92 +100,99 @@ def import_students_from_file(fichier, school, classe=None,
                                annee_scolaire='2025-2026', maj_existants=False):
     """
     Importe des élèves depuis un fichier Excel (.xlsx / .xls).
-    Retourne un dict de résultats détaillés.
+    Colonnes reconnues via aliases FR/EN.
+    Matricule vide → génération automatique (comme le formulaire).
     """
-    import pandas as pd
+    from core.excel_utils import (
+        clean_cell,
+        empty_import_result,
+        read_excel_dataframe,
+        validate_required_columns,
+    )
     from students.models import Student, Classe
 
-    ext = fichier.name.split('.')[-1].lower()
-    if ext not in ('xlsx', 'xls'):
-        return {
-            "success": False,
-            "error": "Format non supporté. Utilisez un fichier Excel (.xlsx ou .xls).",
-        }
-    try:
-        df = pd.read_excel(fichier, dtype=str)
-    except Exception as e:
-        return {"success": False, "error": f"Impossible de lire le fichier : {e}"}
+    df, err = read_excel_dataframe(fichier, aliases=STUDENT_COLUMN_ALIASES)
+    if err:
+        return err
 
-    # Normaliser les colonnes
-    df.columns = [c.strip().lower().replace(' ', '_') for c in df.columns]
+    col_err = validate_required_columns(df, COLONNES_REQUISES, COLONNES_OPTIONNELLES)
+    if col_err:
+        return col_err
 
-    # Vérifier les colonnes requises
-    manquantes = [c for c in COLONNES_REQUISES if c not in df.columns]
-    if manquantes:
-        return {
-            "success": False,
-            "error": f"Colonnes manquantes : {', '.join(manquantes)}",
-            "colonnes_requises":  COLONNES_REQUISES,
-            "colonnes_detectees": list(df.columns),
-        }
-
-    results = {"success": True, "total": len(df), "created": 0, "updated": 0, "errors": [], "skipped": 0}
+    results = empty_import_result(len(df))
 
     for index, row in df.iterrows():
         ligne = index + 2
         try:
-            matricule = str(row.get('matricule', '')).strip()
-            nom       = str(row.get('nom', '')).strip().upper()
-            prenom    = str(row.get('prenom', '')).strip().title()
+            matricule = clean_cell(row.get('matricule', ''))
+            nom = clean_cell(row.get('nom', '')).upper()
+            prenom = clean_cell(row.get('prenom', '')).title()
 
-            # Nettoyer les valeurs pandas vides ('nan', 'NaN', 'None')
-            matricule = '' if matricule.lower() in ('nan', 'none', 'nat') else matricule
-            nom       = '' if nom.lower() in ('NAN', 'NONE', 'NAT') else nom
-            prenom    = '' if prenom.lower() in ('nan', 'none', 'nat') else prenom
-
-            if not matricule or not nom or not prenom:
-                results['errors'].append({"ligne": ligne, "error": "Matricule, nom ou prénom manquant."})
+            if not nom or not prenom:
+                results['errors'].append({
+                    'ligne': ligne,
+                    'error': 'Nom ou prénom manquant.',
+                })
                 continue
 
-            # Classe depuis le fichier ou depuis le paramètre
             classe_obj = classe
-            if 'classe' in df.columns and row.get('classe') and str(row['classe']).strip() not in ['', 'nan']:
+            if 'classe' in df.columns and clean_cell(row.get('classe')):
                 try:
-                    classe_obj = Classe.objects.for_school(school).get(nom__iexact=str(row['classe']).strip())
+                    classe_obj = Classe.objects.for_school(school).get(
+                        nom__iexact=clean_cell(row['classe']),
+                    )
                 except Classe.DoesNotExist:
                     pass
 
+            nat = clean_cell(row.get('nationalite', ''))
             data = {
-                'nom':              nom,
-                'prenom':           prenom,
-                'sexe':             _parse_sexe(row.get('sexe', '')),
-                'date_naissance':   _parse_date(row.get('date_naissance', '')),
-                'lieu_naissance':   str(row.get('lieu_naissance', '')).strip(),
-                'nationalite':      str(row.get('nationalite', 'Camerounaise')).strip() or 'Camerounaise',
-                'classe':           classe_obj,
-                'annee_scolaire':   annee_scolaire,
-                'nom_parent':       str(row.get('nom_parent', '')).strip(),
-                'phone_parent':     str(row.get('phone_parent', '')).strip(),
-                'email_parent':     str(row.get('email_parent', '')).strip(),
-                'profession_parent': str(row.get('profession_parent', '')).strip(),
+                'nom': nom,
+                'prenom': prenom,
+                'sexe': _parse_sexe(row.get('sexe', '')),
+                'date_naissance': _parse_date(row.get('date_naissance', '')),
+                'lieu_naissance': clean_cell(row.get('lieu_naissance', '')),
+                'nationalite': nat or 'Camerounaise',
+                'classe': classe_obj,
+                'annee_scolaire': annee_scolaire,
+                'nom_parent': clean_cell(row.get('nom_parent', '')),
+                'phone_parent': clean_cell(row.get('phone_parent', '')),
+                'email_parent': clean_cell(row.get('email_parent', '')),
+                'profession_parent': clean_cell(row.get('profession_parent', '')),
             }
 
-            existing = Student.objects.for_school(school).filter(matricule=matricule).first()
+            existing = None
+            if matricule:
+                existing = Student.objects.for_school(school).filter(
+                    matricule=matricule,
+                ).first()
+            else:
+                # Sans matricule : tenter une correspondance nom+prénom unique
+                matches = list(
+                    Student.objects.for_school(school).filter(
+                        nom__iexact=nom, prenom__iexact=prenom,
+                    )[:2]
+                )
+                if len(matches) == 1:
+                    existing = matches[0]
+                    matricule = existing.matricule
+
             if existing:
                 if maj_existants:
                     for k, v in data.items():
-                        if v:
+                        if v not in (None, ''):
                             setattr(existing, k, v)
                     existing.save()
                     results['updated'] += 1
                 else:
                     results['skipped'] += 1
             else:
+                if not matricule:
+                    matricule = generate_next_student_matricule(school)
                 Student.objects.create(school=school, matricule=matricule, **data)
                 results['created'] += 1
 
         except Exception as e:
-            results['errors'].append({"ligne": ligne, "error": str(e)})
+            results['errors'].append({'ligne': ligne, 'error': str(e)})
 
     logger.info(
         f"[Import] {results['created']} créés, {results['updated']} mis à jour, "
@@ -126,18 +202,23 @@ def import_students_from_file(fichier, school, classe=None,
 
 
 def _parse_sexe(value):
-    v = str(value).strip().upper()
-    if v in ['M', 'MASCULIN', 'GARCON', 'G']: return 'M'
-    if v in ['F', 'FEMININ', 'FILLE']:         return 'F'
+    from core.excel_utils import clean_cell
+    v = clean_cell(value).upper()
+    if v in ['M', 'MASCULIN', 'GARCON', 'GARÇON', 'G', 'MALE', 'BOY']:
+        return 'M'
+    if v in ['F', 'FEMININ', 'FÉMININ', 'FILLE', 'FEMALE', 'GIRL']:
+        return 'F'
     return 'M'
 
 
 def _parse_date(value):
-    if not value or str(value).strip() in ['', 'nan', 'NaT', 'None']:
+    from core.excel_utils import clean_cell
+    s = clean_cell(value)
+    if not s:
         return None
-    for fmt in ['%d/%m/%Y', '%Y-%m-%d', '%d-%m-%Y', '%d.%m.%Y']:
+    for fmt in ['%d/%m/%Y', '%Y-%m-%d', '%d-%m-%Y', '%d.%m.%Y', '%m/%d/%Y']:
         try:
-            return datetime.strptime(str(value).strip(), fmt).date()
+            return datetime.strptime(s, fmt).date()
         except ValueError:
             continue
     return None
@@ -163,27 +244,34 @@ def _student_export_row(student):
     ]
 
 
-def export_students_to_excel(students_qs):
+def export_students_to_excel(students_qs, school=None):
     """Exporte une liste d'élèves vers un fichier Excel formaté."""
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment
+    from schools.document_i18n import is_document_english, student_list_labels
+
+    en = is_document_english(school) if school is not None else False
+    labels = student_list_labels(en)
+    headers = labels['headers']
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Élèves"
+    ws.title = labels['sheet']
 
     header_fill = PatternFill(start_color='1B4FD8', end_color='1B4FD8', fill_type='solid')
     header_font = Font(color='FFFFFF', bold=True)
 
-    for col, header in enumerate(EXPORT_HEADERS, 1):
+    for col, header in enumerate(headers, 1):
         cell = ws.cell(row=1, column=col, value=header)
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal='center')
 
+    from core.security import sanitize_excel_value
+
     for row, student in enumerate(students_qs, 2):
         for col, value in enumerate(_student_export_row(student), 1):
-            ws.cell(row=row, column=col, value=value)
+            ws.cell(row=row, column=col, value=sanitize_excel_value(value))
 
     for col in ws.columns:
         max_len = max(len(str(cell.value or '')) for cell in col)
@@ -194,7 +282,7 @@ def export_students_to_excel(students_qs):
     return buffer.getvalue()
 
 
-def export_students_to_pdf(students_qs, school_name=''):
+def export_students_to_pdf(students_qs, school_name='', school=None):
     """Exporte la liste des élèves en PDF (tableau paysage)."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
@@ -229,7 +317,10 @@ def export_students_to_pdf(students_qs, school_name=''):
         spaceAfter=12,
     )
 
-    headers = EXPORT_HEADERS[:9]  # keep PDF readable
+    story = []
+    from schools.document_i18n import is_document_english, student_list_labels
+    labels = student_list_labels(is_document_english(school) if school is not None else False)
+    headers = labels['headers'][:9]  # keep PDF readable
     data = [headers]
     for student in students_qs:
         data.append(_student_export_row(student)[:9])
@@ -249,31 +340,40 @@ def export_students_to_pdf(students_qs, school_name=''):
         ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
     ]))
 
-    story = [
-        Paragraph(school_name or 'EduCore', title_style),
-        Paragraph('Liste des élèves', subtitle_style),
-        table,
-    ]
+    if school is not None:
+        from schools.document_branding import append_school_header
+        append_school_header(story, school, title_style, subtitle_style, logo_mm=18)
+        story.append(Paragraph(labels['title'], subtitle_style))
+    else:
+        story.extend([
+            Paragraph(school_name or 'EduCore', title_style),
+            Paragraph(labels['title'], subtitle_style),
+        ])
+    story.append(table)
     doc.build(story)
     return buffer.getvalue()
 
 
-def export_students_to_word(students_qs, school_name=''):
+def export_students_to_word(students_qs, school_name='', school=None):
     """Exporte la liste des élèves en document Word (.docx)."""
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Pt, RGBColor
+    from schools.document_i18n import is_document_english, student_list_labels
+
+    labels = student_list_labels(is_document_english(school) if school is not None else False)
+    headers = labels['headers']
 
     document = Document()
     title = document.add_heading(school_name or 'EduCore', level=1)
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    subtitle = document.add_paragraph('Liste des élèves')
+    subtitle = document.add_paragraph(labels['title'])
     subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
-    table = document.add_table(rows=1, cols=len(EXPORT_HEADERS))
+    table = document.add_table(rows=1, cols=len(headers))
     table.style = 'Table Grid'
     header_cells = table.rows[0].cells
-    for i, header in enumerate(EXPORT_HEADERS):
+    for i, header in enumerate(headers):
         header_cells[i].text = header
         for paragraph in header_cells[i].paragraphs:
             for run in paragraph.runs:
@@ -299,152 +399,58 @@ def export_students_to_word(students_qs, school_name=''):
 # ─────────────────────────────────────────────
 def generate_bulletin_pdf(bulletin):
     """Génère un bulletin scolaire PDF complet. Retourne les bytes du PDF."""
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.units import mm
-    from reportlab.lib import colors
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.enums import TA_CENTER
-    from students.models import Note
+    from students.bulletin_pdf import generate_bulletin_pdf as _generate
+    return _generate(bulletin)
 
-    buffer = io.BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=A4,
-          rightMargin=15*mm, leftMargin=15*mm,
-          topMargin=10*mm, bottomMargin=10*mm)
 
-    styles = getSampleStyleSheet()
-    content = []
+def sync_bulletin_absences(bulletin):
+    """
+    Remplit les compteurs d'absences / retards depuis le module attendance
+    pour la fenêtre de la période (si dates renseignées).
+    Pour trimestre / annuel : union des fenêtres des séquences enfants.
+    """
+    from django.db.models import Count, Q
+    from attendance.models import Attendance
+    from students.period_structure import all_sequences, sequences_for_trimestre
 
-    # ── Styles ────────────────────────────────
-    title_s = ParagraphStyle('T', parent=styles['Heading1'], fontSize=13,
-               textColor=colors.HexColor('#1B4FD8'), alignment=TA_CENTER, spaceAfter=2*mm)
-    sub_s   = ParagraphStyle('S', parent=styles['Normal'], fontSize=9,
-               textColor=colors.HexColor('#64748B'), alignment=TA_CENTER, spaceAfter=2*mm)
-    label_s = ParagraphStyle('L', parent=styles['Normal'], fontSize=8,
-               textColor=colors.HexColor('#64748B'))
-    value_s = ParagraphStyle('V', parent=styles['Normal'], fontSize=9, fontName='Helvetica-Bold')
-    small_s = ParagraphStyle('Sm', parent=styles['Normal'], fontSize=7,
-               textColor=colors.HexColor('#94A3B8'), alignment=TA_CENTER)
-
-    school  = bulletin.school
-    student = bulletin.student
     periode = bulletin.periode
+    qs = Attendance.objects.for_school(bulletin.school).filter(student=bulletin.student)
 
-    # ── En-tête ──────────────────────────────
-    if school.logo:
-        from reportlab.platypus import Image
-        try:
-            logo_img = Image(school.logo.path, width=20*mm, height=20*mm, kind='proportional')
-            logo_img.hAlign = 'CENTER'
-            content.append(logo_img)
-            content.append(Spacer(1, 2*mm))
-        except Exception:
-            pass
-    content.append(Paragraph(school.name.upper(), title_s))
-    if school.city:
-        content.append(Paragraph(f"{school.city} • {school.phone or ''}", sub_s))
-    content.append(Spacer(1, 3*mm))
-    content.append(Paragraph(f"BULLETIN DE NOTES — {periode.nom.upper()}",
-        ParagraphStyle('BT', parent=styles['Heading2'], fontSize=11, alignment=TA_CENTER, spaceAfter=3*mm)))
-    content.append(Paragraph(f"Année scolaire : {periode.annee_scolaire}", sub_s))
-    content.append(Spacer(1, 3*mm))
+    date_debut = periode.date_debut
+    date_fin = periode.date_fin
 
-    # ── Infos élève ──────────────────────────
-    infos = [
-        [Paragraph('Nom & Prénom', label_s), Paragraph(student.nom_complet, value_s),
-         Paragraph('Matricule', label_s),    Paragraph(student.matricule, value_s)],
-        [Paragraph('Classe', label_s),       Paragraph(str(bulletin.classe), value_s),
-         Paragraph('Sexe', label_s),         Paragraph(student.get_sexe_display(), value_s)],
-    ]
-    infos_t = Table(infos, colWidths=['20%', '30%', '20%', '30%'])
-    infos_t.setStyle(TableStyle([
-        ('GRID', (0,0), (-1,-1), 0.3, colors.HexColor('#E2E8F0')),
-        ('BACKGROUND', (0,0), (0,-1), colors.HexColor('#F8FAFC')),
-        ('BACKGROUND', (2,0), (2,-1), colors.HexColor('#F8FAFC')),
-        ('PADDING', (0,0), (-1,-1), 4),
-    ]))
-    content.append(infos_t)
-    content.append(Spacer(1, 4*mm))
+    if periode.type_periode == 'trimestre':
+        seq_a, seq_b = sequences_for_trimestre(bulletin.school, periode)
+        starts = [p.date_debut for p in (seq_a, seq_b) if p and p.date_debut]
+        ends = [p.date_fin for p in (seq_a, seq_b) if p and p.date_fin]
+        if starts:
+            date_debut = min(starts)
+        if ends:
+            date_fin = max(ends)
+    elif periode.type_periode == 'annuel':
+        seqs = all_sequences(bulletin.school, periode.annee_scolaire)
+        starts = [p.date_debut for p in seqs if p.date_debut]
+        ends = [p.date_fin for p in seqs if p.date_fin]
+        if starts:
+            date_debut = min(starts)
+        if ends:
+            date_fin = max(ends)
 
-    # ── Tableau des notes ────────────────────
-    notes = Note.objects.for_school(school).filter(
-        student=student, periode=periode
-    ).select_related('matiere').order_by('matiere__nom')
+    if date_debut:
+        qs = qs.filter(date__gte=date_debut)
+    if date_fin:
+        qs = qs.filter(date__lte=date_fin)
 
-    header_row = [
-        Paragraph('Matière', value_s), Paragraph('Coef', value_s),
-        Paragraph('Note/20', value_s), Paragraph('Moy Pondérée', value_s),
-        Paragraph('Appréciation', value_s),
-    ]
-    note_rows = [header_row]
-    for n in notes:
-        note_rows.append([
-            Paragraph(n.matiere.nom, styles['Normal']),
-            Paragraph(str(n.matiere.coefficient), styles['Normal']),
-            Paragraph(f"{n.note_sur_20:.2f}", styles['Normal']),
-            Paragraph(f"{n.note_ponderee:.2f}", styles['Normal']),
-            Paragraph(n.appreciation or '', styles['Normal']),
-        ])
-
-    notes_t = Table(note_rows, colWidths=['35%', '10%', '15%', '15%', '25%'])
-    notes_t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#1B4FD8')),
-        ('TEXTCOLOR',  (0,0), (-1,0), colors.white),
-        ('ROWBACKGROUNDS', (0,1), (-1,-1), [colors.white, colors.HexColor('#F8FAFC')]),
-        ('GRID', (0,0), (-1,-1), 0.3, colors.HexColor('#E2E8F0')),
-        ('PADDING', (0,0), (-1,-1), 4),
-    ]))
-    content.append(notes_t)
-    content.append(Spacer(1, 4*mm))
-
-    # ── Résumé ────────────────────────────────
-    moy = bulletin.moyenne_generale
-    resume_data = [
-        [Paragraph('Moyenne générale', value_s),
-         Paragraph(f"{moy:.2f}/20" if moy else 'N/A', value_s),
-         Paragraph('Mention', value_s),
-         Paragraph(bulletin.mention or 'N/A', value_s)],
-        [Paragraph('Rang', value_s),
-         Paragraph(f"{bulletin.rang}/{bulletin.effectif_classe}" if bulletin.rang else 'N/A', value_s),
-         Paragraph('Absences', value_s),
-         Paragraph(f"{bulletin.absences_justifiees}J / {bulletin.absences_injustifiees}I", value_s)],
-    ]
-    resume_t = Table(resume_data, colWidths=['25%', '25%', '25%', '25%'])
-    resume_t.setStyle(TableStyle([
-        ('BACKGROUND', (0,0), (-1,-1), colors.HexColor('#EEF2FF')),
-        ('GRID', (0,0), (-1,-1), 0.3, colors.HexColor('#C7D2FE')),
-        ('PADDING', (0,0), (-1,-1), 5),
-    ]))
-    content.append(resume_t)
-    content.append(Spacer(1, 4*mm))
-
-    # ── Appréciation ──────────────────────────
-    if bulletin.appreciation_generale:
-        content.append(Paragraph(f"Appréciation : {bulletin.appreciation_generale}", styles['Normal']))
-        content.append(Spacer(1, 3*mm))
-
-    # ── Signature ─────────────────────────────
-    if bulletin.signe_par and bulletin.signature_date:
-        sig_text = (
-            f"Signé électroniquement par {bulletin.signe_par.get_full_name()} "
-            f"le {bulletin.signature_date.strftime('%d/%m/%Y à %H:%M')} — "
-            f"Hash : {bulletin.signature_hash[:32]}..."
-        )
-        content.append(Paragraph(sig_text, small_s))
-    else:
-        sig_data = [[
-            Paragraph('Signature du Directeur', label_s),
-            Paragraph('Signature du Parent/Tuteur', label_s),
-        ]]
-        sig_t = Table(sig_data, colWidths=['50%', '50%'])
-        sig_t.setStyle(TableStyle([
-            ('BOX', (0,0), (-1,-1), 0.5, colors.HexColor('#CBD5E1')),
-            ('PADDING', (0,0), (-1,-1), 20),
-        ]))
-        content.append(sig_t)
-
-    doc.build(content)
-    return buffer.getvalue()
+    counts = qs.aggregate(
+        justifiees=Count('id', filter=Q(status='excused')),
+        injustifiees=Count('id', filter=Q(status='absent')),
+        retards=Count('id', filter=Q(status='late')),
+    )
+    bulletin.absences_justifiees = counts['justifiees'] or 0
+    bulletin.absences_injustifiees = counts['injustifiees'] or 0
+    bulletin.retards = counts['retards'] or 0
+    bulletin.save(update_fields=['absences_justifiees', 'absences_injustifiees', 'retards'])
+    return bulletin
 
 
 # ─────────────────────────────────────────────
@@ -485,35 +491,30 @@ def signer_bulletin(bulletin, directeur):
 # ─────────────────────────────────────────────
 def generate_excel_template():
     """Génère un fichier Excel template avec les colonnes attendues."""
-    import openpyxl
-    from openpyxl.styles import Font, PatternFill, Alignment
+    from core.excel_utils import generate_excel_template as _gen
 
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Import"
-
-    headers = COLONNES_REQUISES + COLONNES_OPTIONNELLES
-    header_fill = PatternFill(start_color='1B4FD8', end_color='1B4FD8', fill_type='solid')
-    header_font = Font(color='FFFFFF', bold=True)
-
-    for col, header in enumerate(headers, 1):
-        cell = ws.cell(row=1, column=col, value=header)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal='center')
-
+    headers = [
+        'matricule', 'nom', 'prenom', 'sexe', 'date_naissance', 'lieu_naissance',
+        'nationalite', 'classe', 'nom_parent', 'phone_parent', 'email_parent',
+        'profession_parent',
+    ]
     sample = [
         '2026-001', 'DUPONT', 'Jean',
         'M', '15/03/2008', 'Yaoundé', 'Camerounaise',
         'Tle A', 'DUPONT Pierre', '699000001', 'parent@email.cm', 'Commerçant',
     ]
-    for col, value in enumerate(sample, 1):
-        ws.cell(row=2, column=col, value=value)
-
-    for col in ws.columns:
-        max_len = max(len(str(cell.value or '')) for cell in col)
-        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 40)
-
-    buffer = io.BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()
+    instructions = [
+        '• matricule (optionnel) — si vide, EduCore attribue un numéro (ex. 2026-042)',
+        '• nom* / prenom* — obligatoires',
+        '• sexe — M ou F (aussi: Masculin/Féminin, Male/Female)',
+        '• date_naissance — JJ/MM/AAAA',
+        '• classe — nom exact de la classe dans l’école (ex. Tle A)',
+        '• En-têtes EN acceptés : Last Name, First Name, Student ID, Class, etc.',
+    ]
+    return _gen(
+        headers,
+        sample,
+        sheet_title='Eleves',
+        instructions=instructions,
+        filename_hint='import_eleves.xlsx',
+    )

@@ -5,7 +5,10 @@ from django.utils import timezone
 from datetime import timedelta
 
 from accounts.models import CustomUser, UserSchool
-from .models import School, Subscription, Referral
+from .models import (
+    PendingRegistration, School, Subscription, SubscriptionPayment, Referral,
+    AcademicYearCatalog, SchoolAcademicYear, SchoolNotification,
+)
 from .services import split_contact_name, _username_from_contact
 
 
@@ -19,7 +22,7 @@ class SubscriptionInline(admin.StackedInline):
         'last_renewed_at', 'loyalty_active', 'missed_month',
     ]
     fields = [
-        'plan', 'start_date', 'end_date', 'is_active', 'amount_paid',
+        'plan', 'duration_months', 'start_date', 'end_date', 'is_active', 'amount_paid',
         'is_first_payment', 'loyalty_active', 'missed_month',
         'status_active', 'status_grace', 'status_expired',
         'days_remaining_display', 'grace_days_display',
@@ -85,7 +88,7 @@ class SchoolAdminForm(forms.ModelForm):
         required=False,
         choices=[('', '—')] + list(Subscription.PLAN_CHOICES),
         label="Plan abonnement (création)",
-        initial='monthly_classic',
+        initial='classic',
     )
 
     class Meta:
@@ -155,7 +158,7 @@ class SchoolAdmin(admin.ModelAdmin):
         email = form.cleaned_data.get('admin_email') or obj.email or ''
         contact = form.cleaned_data.get('admin_contact_name') or ''
         username = form.cleaned_data.get('admin_username') or None
-        plan = form.cleaned_data.get('admin_plan') or 'monthly_classic'
+        plan = form.cleaned_data.get('admin_plan') or 'classic'
 
         validate_password(password)
         if not username:
@@ -175,11 +178,15 @@ class SchoolAdmin(admin.ModelAdmin):
 
         if not hasattr(obj, 'subscription') or not Subscription.objects.filter(school=obj).exists():
             now = timezone.now()
+            from schools.pricing import add_months, PLAN_CLASSIC, PLAN_LOYALTY
+            resolved = plan if plan in (PLAN_CLASSIC, PLAN_LOYALTY) else PLAN_CLASSIC
+            months = 1
             Subscription.objects.create(
                 school=obj,
-                plan=plan,
+                plan=resolved,
+                duration_months=months,
                 start_date=now,
-                end_date=now + timedelta(days=Subscription.DURATIONS.get(plan, 30)),
+                end_date=add_months(now, months),
                 is_active=True,
                 notes=f'Créé via admin par {request.user.username}',
             )
@@ -255,3 +262,54 @@ class ReferralAdmin(admin.ModelAdmin):
     autocomplete_fields = ['referrer', 'referred']
     readonly_fields = ['created_at']
     fields = ['referrer', 'referred', 'is_valid', 'created_at']
+
+
+@admin.register(PendingRegistration)
+class PendingRegistrationAdmin(admin.ModelAdmin):
+    list_display = [
+        'school_name', 'email', 'plan', 'currency', 'status',
+        'expires_at', 'created_school', 'created_at',
+    ]
+    list_filter = ['status', 'plan', 'currency']
+    search_fields = ['school_name', 'email', 'phone', 'username']
+    readonly_fields = ['password_hash', 'created_at', 'updated_at']
+    autocomplete_fields = ['created_school']
+
+
+@admin.register(SubscriptionPayment)
+class SubscriptionPaymentAdmin(admin.ModelAdmin):
+    list_display = [
+        'reference', 'purpose', 'plan', 'amount', 'currency',
+        'status', 'school', 'processed_at', 'created_at',
+    ]
+    list_filter = ['purpose', 'status', 'currency', 'plan']
+    search_fields = ['reference', 'notch_transaction', 'school__name']
+    readonly_fields = [
+        'reference', 'notch_transaction', 'authorization_url',
+        'raw_payload', 'processed_at', 'created_at', 'updated_at',
+    ]
+    autocomplete_fields = ['school', 'pending_registration']
+
+
+@admin.register(AcademicYearCatalog)
+class AcademicYearCatalogAdmin(admin.ModelAdmin):
+    list_display = ['label', 'is_active', 'start_date', 'end_date']
+    list_filter = ['is_active']
+    search_fields = ['label']
+
+
+@admin.register(SchoolAcademicYear)
+class SchoolAcademicYearAdmin(admin.ModelAdmin):
+    list_display = ['school', 'label', 'source', 'is_current']
+    list_filter = ['source', 'is_current']
+    search_fields = ['school__name', 'label']
+    autocomplete_fields = ['school', 'catalog']
+
+
+@admin.register(SchoolNotification)
+class SchoolNotificationAdmin(admin.ModelAdmin):
+    list_display = ['school', 'code', 'type', 'title', 'is_read', 'created_at']
+    list_filter = ['type', 'code', 'is_read']
+    search_fields = ['school__name', 'title', 'message']
+    autocomplete_fields = ['school', 'created_by']
+    readonly_fields = ['created_at']

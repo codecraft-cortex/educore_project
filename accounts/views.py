@@ -6,26 +6,52 @@ import logging
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from core.permissions import IsSchoolAdmin
-from .models import CustomUser, UserSchool
+from core.security import client_ip
+from .models import CustomUser, PasswordResetTicket, UserSchool
 from .serializers import (
+    AdminSetPasswordSerializer,
     ChangePasswordSerializer,
     LoginSerializer,
+    PasswordResetRequestSerializer,
     SelectSchoolSerializer,
     UserCreateSerializer,
     UserSerializer,
 )
-from .tokens import get_tokens_for_user, school_payload, serialize_affiliations
+from .tokens import (
+    affiliation_pair_count,
+    get_tokens_for_user,
+    school_payload,
+    serialize_affiliations,
+)
 
 logger = logging.getLogger('educore')
+security_logger = logging.getLogger('educore.security')
 
 
-def _issue_for_membership(user, membership):
-    return get_tokens_for_user(user, school=membership.school, role=membership.role)
+class AuthScopedThrottle(ScopedRateThrottle):
+    """Throttle scoped (auth / refresh / password_reset)."""
+    scope_attr = 'throttle_scope'
+
+
+def _issue_for_membership(user, membership, remember_me=True):
+    return get_tokens_for_user(
+        user,
+        school=membership.school,
+        role=membership.role,
+        remember_me=remember_me,
+    )
+
+
+def _remember_me_from_request(request, default=True):
+    if 'remember_me' in request.data:
+        return bool(request.data.get('remember_me'))
+    return default
 
 
 def _auth_response(user, tokens=None, school=None, role=None, warning=None, status_code=200):
@@ -42,7 +68,10 @@ def _auth_response(user, tokens=None, school=None, role=None, warning=None, stat
 
 
 class LoginView(APIView):
+    """Login école — pas la console plateforme."""
     permission_classes = [AllowAny]
+    throttle_classes = [AuthScopedThrottle, AnonRateThrottle]
+    throttle_scope = 'auth'
 
     def post(self, request):
         serializer = LoginSerializer(data=request.data, context={'request': request})
@@ -50,70 +79,81 @@ class LoginView(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         user = serializer.validated_data['user']
+        remember_me = _remember_me_from_request(request, default=False)
         affiliations = serialize_affiliations(user)
         warning = getattr(request, 'subscription_warning', None)
-        is_platform = user.is_platform_admin or user.role == 'super_admin'
+        pairs = affiliation_pair_count(affiliations)
 
-        # Plateforme : console sans école, ou admin sur l'unique affiliation
-        if is_platform:
-            if len(affiliations) == 1:
-                membership = user.active_memberships().get(
-                    school_id=affiliations[0]['school_id'],
-                )
-                tokens = get_tokens_for_user(
-                    user, school=membership.school, role='admin',
-                )
-                logger.info(
-                    f"[Auth] Connexion plateforme : {user.username} | "
-                    f"école : {membership.school.name} | rôle : admin"
-                )
-                return _auth_response(
-                    user,
-                    tokens=tokens,
-                    school=membership.school,
-                    role='admin',
-                    warning=warning,
-                )
-            tokens = get_tokens_for_user(user)
-            logger.info(
-                f"[Auth] Connexion plateforme : {user.username}"
-                f"{f' ({len(affiliations)} écoles)' if affiliations else ''}"
+        # Compte plateforme pur → login dédié
+        if user.is_platform_admin and pairs == 0:
+            return Response(
+                {
+                    "error": "Compte plateforme : utilisez la connexion superadmin.",
+                    "platform_login": True,
+                },
+                status=status.HTTP_403_FORBIDDEN,
             )
-            return _auth_response(user, tokens=tokens, warning=warning)
 
-        # Affiliations école → rôle JWT = UserSchool.role
-        if affiliations:
-            if len(affiliations) == 1:
-                membership = user.active_memberships().get(
-                    school_id=affiliations[0]['school_id'],
-                )
-                tokens = _issue_for_membership(user, membership)
-                logger.info(
-                    f"[Auth] Connexion : {user.username} | école : {membership.school.name}"
-                    f" | rôle : {membership.role}"
-                )
-                return _auth_response(
-                    user,
-                    tokens=tokens,
-                    school=membership.school,
-                    role=membership.role,
-                    warning=warning,
-                )
-
-            tokens = get_tokens_for_user(user)
-            logger.info(
-                f"[Auth] Connexion multi-école : {user.username} ({len(affiliations)})"
+        if pairs == 0:
+            return Response(
+                {"error": "Aucune affiliation école active pour ce compte."},
+                status=status.HTTP_403_FORBIDDEN,
             )
-            return _auth_response(user, tokens=tokens, warning=warning)
 
-        return Response(
-            {"error": "Aucune affiliation école active pour ce compte."},
-            status=status.HTTP_403_FORBIDDEN,
+        # Une seule paire (école, rôle) → JWT immédiat
+        if pairs == 1:
+            aff = affiliations[0]
+            role = aff['roles'][0]['role']
+            membership = user.active_memberships().get(
+                school_id=aff['school_id'], role=role,
+            )
+            tokens = _issue_for_membership(user, membership, remember_me=remember_me)
+            logger.info(
+                f"[Auth] Connexion : {user.username} | école : {membership.school.name}"
+                f" | rôle : {membership.role}"
+            )
+            return _auth_response(
+                user,
+                tokens=tokens,
+                school=membership.school,
+                role=membership.role,
+                warning=warning,
+            )
+
+        tokens = get_tokens_for_user(user, remember_me=remember_me)
+        logger.info(
+            f"[Auth] Connexion multi-contexte : {user.username} "
+            f"({len(affiliations)} école(s), {pairs} rôle(s))"
         )
+        return _auth_response(user, tokens=tokens, warning=warning)
+
+
+class PlatformLoginView(APIView):
+    """Login superadmin plateforme uniquement."""
+    permission_classes = [AllowAny]
+    throttle_classes = [AuthScopedThrottle, AnonRateThrottle]
+    throttle_scope = 'auth'
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data, context={'request': request})
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        user = serializer.validated_data['user']
+        if not user.is_platform_admin:
+            return Response(
+                {"error": "Accès réservé au super administrateur EduCore."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        remember_me = _remember_me_from_request(request, default=False)
+        tokens = get_tokens_for_user(user, remember_me=remember_me)
+        logger.info(f"[Auth] Connexion plateforme SA : {user.username}")
+        return _auth_response(user, tokens=tokens)
 
 
 class SelectSchoolView(APIView):
-    """Choisir / changer d'école active → nouveaux JWT avec claims."""
+    """Choisir / changer d'école + rôle actifs → nouveaux JWT."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -123,34 +163,13 @@ class SelectSchoolView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        school_id = serializer.validated_data['school_id']
+        role = serializer.validated_data['role']
         user = request.user
-
         membership = serializer.context.get('membership')
-        if membership is None:
-            membership = UserSchool.objects.filter(
-                user=user, school_id=school_id, is_active=True,
-            ).select_related('school').first()
-
-        # Ops plateforme : rôle admin sur l'école (support / audit), même avec UserSchool
-        if user.is_platform_admin or user.role == 'super_admin':
-            from schools.models import School
-            school = (
-                membership.school
-                if membership is not None
-                else School.objects.select_related('subscription').get(pk=school_id)
-            )
-            tokens = get_tokens_for_user(user, school=school, role='admin')
-            logger.info(
-                f"[Auth] École sélectionnée (plateforme) : {user.username} → "
-                f"{school.name} (admin)"
-            )
-            return _auth_response(
-                user, tokens=tokens, school=school, role='admin',
-            )
+        remember_me = _remember_me_from_request(request, default=True)
 
         if membership is not None:
-            tokens = _issue_for_membership(user, membership)
+            tokens = _issue_for_membership(user, membership, remember_me=remember_me)
             logger.info(
                 f"[Auth] École sélectionnée : {user.username} → "
                 f"{membership.school.name} ({membership.role})"
@@ -162,15 +181,34 @@ class SelectSchoolView(APIView):
                 role=membership.role,
             )
 
+        # Support SA explicite
+        if user.is_platform_admin:
+            from schools.models import School
+            school_id = serializer.context.get('support_school_id')
+            school = School.objects.select_related('subscription').get(pk=school_id)
+            tokens = get_tokens_for_user(
+                user, school=school, role=role, remember_me=remember_me,
+            )
+            security_logger.info(
+                'sa_impersonation user=%s school_id=%s school=%s role=%s ip=%s',
+                user.username, school.id, school.name, role, client_ip(request),
+            )
+            logger.info(
+                f"[Auth] Support SA : {user.username} → {school.name} ({role})"
+            )
+            return _auth_response(user, tokens=tokens, school=school, role=role)
+
         return Response(
-            {"error": "Aucune affiliation active pour cette école."},
+            {"error": "Aucune affiliation active pour cette école / ce rôle."},
             status=status.HTTP_403_FORBIDDEN,
         )
 
 
 class SchoolRefreshView(APIView):
-    """Refresh qui préserve school_id / role depuis le refresh token."""
+    """Refresh qui préserve school_id / role après revalidation membership."""
     permission_classes = [AllowAny]
+    throttle_classes = [AuthScopedThrottle, AnonRateThrottle]
+    throttle_scope = 'auth_refresh'
 
     def post(self, request, *args, **kwargs):
         refresh_raw = request.data.get('refresh')
@@ -183,6 +221,7 @@ class SchoolRefreshView(APIView):
             old = RefreshToken(refresh_raw)
             school_id = old.get('school_id')
             role = old.get('role')
+            remember_me = bool(old.get('remember_me', True))
             user = CustomUser.objects.get(pk=old['user_id'])
             old.blacklist()
         except (TokenError, InvalidToken, CustomUser.DoesNotExist, KeyError):
@@ -191,17 +230,54 @@ class SchoolRefreshView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        school = None
-        if school_id:
-            from schools.models import School
-            try:
-                school = School.objects.select_related('subscription').get(
-                    pk=school_id, is_active=True,
-                )
-            except School.DoesNotExist:
-                role = None
+        if not user.is_active:
+            return Response(
+                {"detail": "Token is invalid or expired", "code": "token_not_valid"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
 
-        tokens = get_tokens_for_user(user, school=school, role=role)
+        # Refresh pré-sélection école : pas de claims tenant
+        if not school_id:
+            tokens = get_tokens_for_user(user, remember_me=remember_me)
+            return Response({
+                'access': tokens['access'],
+                'refresh': tokens['refresh'],
+            })
+
+        if not role:
+            return Response(
+                {"detail": "Token is invalid or expired", "code": "token_not_valid"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        from schools.models import School
+        try:
+            school = School.objects.select_related('subscription').get(
+                pk=school_id, is_active=True,
+            )
+        except School.DoesNotExist:
+            return Response(
+                {"detail": "Token is invalid or expired", "code": "token_not_valid"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        membership_ok = UserSchool.objects.filter(
+            user=user, school=school, role=role, is_active=True,
+        ).exists()
+        # SA support : claims école sans UserSchool
+        if not membership_ok and not user.is_platform_admin:
+            security_logger.info(
+                'refresh_denied_revoked_membership user=%s school_id=%s role=%s ip=%s',
+                user.username, school_id, role, client_ip(request),
+            )
+            return Response(
+                {"detail": "Token is invalid or expired", "code": "token_not_valid"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        tokens = get_tokens_for_user(
+            user, school=school, role=role, remember_me=remember_me,
+        )
         return Response({
             'access': tokens['access'],
             'refresh': tokens['refresh'],
@@ -274,6 +350,68 @@ class ChangePasswordView(APIView):
         return Response({"message": "Mot de passe modifié avec succès."})
 
 
+class PasswordResetRequestView(APIView):
+    """
+    Crée un ticket de reset MDP pour le superadmin (aucun changement de mot de passe).
+    Réponse toujours générique (pas d'énumération de comptes).
+    """
+    permission_classes = [AllowAny]
+    throttle_classes = [AuthScopedThrottle, AnonRateThrottle]
+    throttle_scope = 'password_reset'
+
+    def post(self, request):
+        from core.email import (
+            send_password_reset_ops_notify,
+            send_password_reset_request_ack,
+        )
+
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        identifier = serializer.validated_data['email'].strip()
+        reason = (serializer.validated_data.get('reason') or '').strip()
+        if not reason:
+            reason = 'Mot de passe oublié'
+
+        if '@' in identifier:
+            user = CustomUser.objects.filter(
+                email__iexact=identifier, is_active=True,
+            ).first()
+        else:
+            user = CustomUser.objects.filter(
+                username__iexact=identifier, is_active=True,
+            ).first()
+
+        contact_email = ''
+        if user and user.email:
+            contact_email = user.email
+        elif '@' in identifier:
+            contact_email = identifier
+
+        ticket = PasswordResetTicket.objects.create(
+            identifier=identifier,
+            email=contact_email,
+            reason=reason[:2000],
+            user=user if user and user.has_usable_password() else None,
+        )
+
+        ack_to = contact_email or (user.email if user else '')
+        send_password_reset_request_ack(to_email=ack_to, identifier=identifier)
+        send_password_reset_ops_notify(ticket=ticket)
+        logger.info(
+            '[Auth] Ticket reset MDP #%s pour %s (user=%s)',
+            ticket.pk, identifier, getattr(user, 'username', None),
+        )
+
+        return Response({
+            "message": (
+                "Votre demande a été enregistrée. "
+                "Un administrateur vous contactera avec vos nouveaux identifiants."
+            ),
+        })
+
+
 class UserListCreateView(APIView):
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
 
@@ -287,10 +425,11 @@ class UserListCreateView(APIView):
         data = []
         for u in users:
             row = UserSerializer(u).data
-            m = UserSchool.objects.filter(
+            ms = list(UserSchool.objects.filter(
                 user=u, school=request.school, is_active=True,
-            ).first()
-            row['school_role'] = m.role if m else None
+            ).values_list('role', flat=True))
+            row['school_roles'] = ms
+            row['school_role'] = ms[0] if ms else None
             data.append(row)
         return Response(data)
 
@@ -305,8 +444,11 @@ class UserListCreateView(APIView):
             f"[Auth] Utilisateur créé : {user.username} | école : {request.school.name}"
         )
         row = UserSerializer(user).data
-        m = UserSchool.objects.filter(user=user, school=request.school).first()
-        row['school_role'] = m.role if m else None
+        ms = list(UserSchool.objects.filter(
+            user=user, school=request.school, is_active=True,
+        ).values_list('role', flat=True))
+        row['school_roles'] = ms
+        row['school_role'] = ms[0] if ms else None
         return Response(row, status=status.HTTP_201_CREATED)
 
 
@@ -328,37 +470,64 @@ class UserDetailView(APIView):
         if not user:
             return Response({"error": "Utilisateur introuvable."}, status=404)
         row = UserSerializer(user).data
-        m = UserSchool.objects.filter(
+        ms = list(UserSchool.objects.filter(
             user=user, school=request.school, is_active=True,
-        ).first()
-        row['school_role'] = m.role if m else None
+        ).values_list('role', flat=True))
+        row['school_roles'] = ms
+        row['school_role'] = ms[0] if ms else None
         return Response(row)
 
     def patch(self, request, pk):
         user = self._get_user(pk, request.school)
         if not user:
             return Response({"error": "Utilisateur introuvable."}, status=404)
-        if user.is_superuser or user.role == 'super_admin':
+        if user.role == 'super_admin':
             return Response({"error": "Impossible de modifier ce compte."}, status=403)
 
+        school_roles = request.data.get('school_roles')
         school_role = request.data.get('role') or request.data.get('school_role')
-        data = {k: v for k, v in request.data.items() if k not in ('role', 'school_role')}
+        data = {
+            k: v for k, v in request.data.items()
+            if k not in ('role', 'school_role', 'school_roles')
+        }
         serializer = UserSerializer(user, data=data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=400)
         serializer.validated_data.pop('role', None)
         serializer.save()
 
-        if school_role and school_role in dict(UserSchool.SCHOOL_ROLE_CHOICES):
-            UserSchool.objects.filter(user=user, school=request.school).update(
-                role=school_role,
+        valid = dict(UserSchool.SCHOOL_ROLE_CHOICES)
+        if isinstance(school_roles, list):
+            wanted = {r for r in school_roles if r in valid}
+            existing = {
+                m.role: m
+                for m in UserSchool.objects.filter(user=user, school=request.school)
+            }
+            for role in wanted:
+                if role in existing:
+                    if not existing[role].is_active:
+                        existing[role].is_active = True
+                        existing[role].save(update_fields=['is_active', 'updated_at'])
+                else:
+                    UserSchool.objects.create(
+                        user=user, school=request.school, role=role, is_active=True,
+                    )
+            for role, m in existing.items():
+                if role not in wanted and m.is_active:
+                    m.is_active = False
+                    m.save(update_fields=['is_active', 'updated_at'])
+        elif school_role and school_role in valid:
+            UserSchool.objects.update_or_create(
+                user=user, school=request.school, role=school_role,
+                defaults={'is_active': True},
             )
 
         row = UserSerializer(user).data
-        m = UserSchool.objects.filter(
+        ms = list(UserSchool.objects.filter(
             user=user, school=request.school, is_active=True,
-        ).first()
-        row['school_role'] = m.role if m else None
+        ).values_list('role', flat=True))
+        row['school_roles'] = ms
+        row['school_role'] = ms[0] if ms else None
         return Response(row)
 
     def delete(self, request, pk):
@@ -370,9 +539,71 @@ class UserDetailView(APIView):
                 {"error": "Vous ne pouvez pas désactiver votre propre compte."},
                 status=400,
             )
-        if user.is_superuser or user.role == 'super_admin':
+        if user.role == 'super_admin':
             return Response({"error": "Impossible de modifier ce compte."}, status=403)
 
         UserSchool.objects.filter(user=user, school=request.school).update(is_active=False)
         logger.info(f"[Auth] Affiliation désactivée : {user.username}")
         return Response({"message": f"Utilisateur {user.username} retiré de l'école."})
+
+
+class UserSetPasswordView(APIView):
+    """Admin école : définit un nouveau mot de passe pour un collègue affilié."""
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request, pk):
+        if not UserSchool.objects.filter(
+            user_id=pk, school=request.school, is_active=True,
+        ).exists():
+            return Response({"error": "Utilisateur introuvable."}, status=404)
+        try:
+            user = CustomUser.objects.get(pk=pk, is_active=True)
+        except CustomUser.DoesNotExist:
+            return Response({"error": "Utilisateur introuvable."}, status=404)
+        if user.role == 'super_admin':
+            return Response({"error": "Impossible de modifier ce compte."}, status=403)
+
+        serializer = AdminSetPasswordSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        user.set_password(serializer.validated_data['password'])
+        user.save(update_fields=['password'])
+        logger.info(
+            f"[Auth] MDP réinitialisé par admin : {user.username} "
+            f"| école : {request.school.name} | par : {request.user.username}"
+        )
+        return Response({
+            "message": f"Mot de passe mis à jour pour {user.username}.",
+        })
+
+
+class ImportUsersView(APIView):
+    """Import Excel utilisateurs / affiliations — admin école."""
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_users_from_file
+
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        result = import_users_from_file(
+            fichier=s.validated_data['fichier'],
+            school=request.school,
+        )
+        code = 201 if result.get('success') else 400
+        return Response(result, status=code)
+
+    def get(self, request):
+        from django.http import HttpResponse
+        from .excel_import import generate_users_template
+
+        excel_bytes = generate_users_template()
+        response = HttpResponse(
+            excel_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = 'attachment; filename="template_import_utilisateurs.xlsx"'
+        return response

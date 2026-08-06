@@ -2,12 +2,15 @@
 EduCore – Vues Attendance
 """
 import logging
+from io import BytesIO
+
+from django.db import transaction as db_transaction
+from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from django.db import transaction as db_transaction
 
-from core.permissions import IsTeacherOrAbove
+from core.permissions import IsAttendanceStaff
 from students.models import Classe, Student
 from .models import Attendance, AttendanceSession
 from .serializers import (
@@ -20,7 +23,7 @@ logger = logging.getLogger('educore')
 
 
 class AttendanceSessionListView(APIView):
-    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+    permission_classes = [IsAuthenticated, IsAttendanceStaff]
 
     def get(self, request):
         qs = AttendanceSession.objects.for_school(request.school).select_related(
@@ -48,7 +51,7 @@ class BulkAttendanceView(APIView):
     Saisie groupée des présences pour toute une classe.
     Utilisé aussi bien en ligne que pour la resynchronisation hors-ligne.
     """
-    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+    permission_classes = [IsAuthenticated, IsAttendanceStaff]
 
     @db_transaction.atomic
     def post(self, request):
@@ -134,7 +137,7 @@ class BulkAttendanceView(APIView):
 
 
 class AttendanceDetailView(APIView):
-    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+    permission_classes = [IsAuthenticated, IsAttendanceStaff]
 
     def get(self, request):
         """Présences d'une classe pour une date donnée."""
@@ -173,3 +176,108 @@ class AttendanceDetailView(APIView):
                 all_students.exclude(id__in=pointed_ids), many=True
             ).data,
         })
+
+
+class AttendanceExportView(APIView):
+    """Export Excel des présences (filtre classe + plage de dates)."""
+    permission_classes = [IsAuthenticated, IsAttendanceStaff]
+
+    def get(self, request):
+        import openpyxl
+        from openpyxl.styles import Font, PatternFill, Alignment
+
+        classe_id = request.query_params.get('classe')
+        date_from = request.query_params.get('date_from') or request.query_params.get('date')
+        date_to = request.query_params.get('date_to') or date_from
+
+        if not date_from:
+            return Response({"error": "date_from (ou date) requis."}, status=400)
+
+        qs = (
+            Attendance.objects.for_school(request.school)
+            .select_related('student', 'classe', 'recorded_by')
+            .order_by('date', 'classe__nom', 'student__nom')
+        )
+        if classe_id:
+            qs = qs.filter(classe_id=classe_id)
+        qs = qs.filter(date__gte=date_from)
+        if date_to:
+            qs = qs.filter(date__lte=date_to)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'Présences'
+        headers = ['Date', 'Classe', 'Matricule', 'Nom', 'Prénom', 'Statut', 'Notes', 'Saisi par']
+        header_fill = PatternFill('solid', fgColor='1F4E79')
+        header_font = Font(color='FFFFFF', bold=True)
+        for col, h in enumerate(headers, 1):
+            cell = ws.cell(1, col, h)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal='center')
+
+        from core.security import sanitize_excel_value
+
+        status_labels = dict(Attendance.STATUS_CHOICES)
+        for row_i, att in enumerate(qs[:5000], 2):
+            row_vals = [
+                att.date.isoformat() if att.date else '',
+                att.classe.nom if att.classe_id else '',
+                att.student.matricule if att.student_id else '',
+                att.student.nom if att.student_id else '',
+                att.student.prenom if att.student_id else '',
+                status_labels.get(att.status, att.status),
+                att.notes or '',
+                att.recorded_by.get_full_name() if att.recorded_by_id else '',
+            ]
+            for col_i, value in enumerate(row_vals, 1):
+                ws.cell(row_i, col_i, sanitize_excel_value(value))
+
+        for col in ws.columns:
+            max_len = 0
+            col_letter = col[0].column_letter
+            for cell in col:
+                max_len = max(max_len, len(str(cell.value or '')))
+            ws.column_dimensions[col_letter].width = min(max_len + 2, 40)
+
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        filename = f"presences_{date_from}_{date_to or date_from}.xlsx"
+        response = HttpResponse(
+            buf.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class ImportAttendanceView(APIView):
+    """Import Excel présences (mode flat) — admin, teacher, surveillant."""
+    permission_classes = [IsAuthenticated, IsAttendanceStaff]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_attendance_from_file
+
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        result = import_attendance_from_file(
+            fichier=s.validated_data['fichier'],
+            school=request.school,
+            user=request.user,
+        )
+        code = 201 if result.get('success') else 400
+        return Response(result, status=code)
+
+    def get(self, request):
+        from .excel_import import generate_attendance_template
+
+        excel_bytes = generate_attendance_template()
+        response = HttpResponse(
+            excel_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = 'attachment; filename="template_import_presences.xlsx"'
+        return response

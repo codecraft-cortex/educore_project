@@ -1,15 +1,18 @@
 from django.urls import path
 from .views import (
     FeeTypeListCreateView, FeeTypeDetailView,
+    RecurringFeesChecklistView,
     TransactionListCreateView, TransactionDetailView,
     CancelTransactionView, VerifyChainView,
-    FinanceDashboardView,
+    FinanceDashboardView, ImportFeeTypesView,
 )
 from .views_receipt import DownloadReceiptView
 
 urlpatterns = [
     # Types de frais
     path('fees/',           FeeTypeListCreateView.as_view(), name='fee-list'),
+    path('fees/import/',    ImportFeeTypesView.as_view(),    name='fee-import'),
+    path('fees/recurring-checklist/', RecurringFeesChecklistView.as_view(), name='fee-recurring-checklist'),
     path('fees/<int:pk>/',  FeeTypeDetailView.as_view(),     name='fee-detail'),
 
     # Transactions

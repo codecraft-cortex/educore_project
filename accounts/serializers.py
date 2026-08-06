@@ -5,7 +5,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
-from .models import CustomUser, UserSchool
+from .models import CustomUser, PasswordResetTicket, UserSchool
 
 
 class LoginSerializer(serializers.Serializer):
@@ -13,17 +13,27 @@ class LoginSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True)
 
     def validate(self, data):
+        username = data['username']
+        password = data['password']
+
+        # Message neutre — évite l'énumération (mdp inutilisable / mauvais identifiants)
+        invalid_msg = (
+            "Identifiants incorrects. Vérifiez votre nom d'utilisateur et mot de passe."
+        )
+
+        existing = CustomUser.objects.filter(username=username).first()
+        if existing is not None and not existing.has_usable_password():
+            raise serializers.ValidationError(invalid_msg)
+
         user = authenticate(
             request=self.context.get('request'),
-            username=data['username'],
-            password=data['password'],
+            username=username,
+            password=password,
         )
         if not user:
-            raise serializers.ValidationError(
-                "Identifiants incorrects. Vérifiez votre nom d'utilisateur et mot de passe."
-            )
+            raise serializers.ValidationError(invalid_msg)
         if not user.is_active:
-            raise serializers.ValidationError("Ce compte est désactivé.")
+            raise serializers.ValidationError(invalid_msg)
 
         data['user'] = user
         return data
@@ -48,23 +58,49 @@ class UserSerializer(serializers.ModelSerializer):
 
 class SelectSchoolSerializer(serializers.Serializer):
     school_id = serializers.IntegerField()
+    role = serializers.ChoiceField(choices=UserSchool.SCHOOL_ROLE_CHOICES)
 
-    def validate_school_id(self, value):
+    def validate(self, data):
         user = self.context['request'].user
+        school_id = data['school_id']
+        role = data['role']
+
         membership = UserSchool.objects.filter(
-            user=user, school_id=value, is_active=True,
+            user=user, school_id=school_id, role=role, is_active=True,
+            school__is_active=True,
         ).select_related('school').first()
+
         if membership is not None:
             self.context['membership'] = membership
-            return value
+            return data
 
-        if getattr(user, 'is_platform_admin', False) or user.is_superuser or user.role == 'super_admin':
+        # Superadmin plateforme : entrée support explicite (rôle demandé)
+        if user.is_platform_admin:
             from schools.models import School
-            if not School.objects.filter(pk=value, is_active=True).exists():
-                raise serializers.ValidationError("École introuvable ou inactive.")
-            return value
+            school = School.objects.filter(pk=school_id).first()
+            if school is None:
+                raise serializers.ValidationError(
+                    {"school_id": "École introuvable."}
+                )
+            if not school.is_active:
+                raise serializers.ValidationError(
+                    {"school_id": "Cette école est désactivée."}
+                )
+            self.context['membership'] = None
+            self.context['support_school_id'] = school_id
+            return data
 
-        raise serializers.ValidationError("Vous n'êtes pas affilié à cette école.")
+        # Affiliation existe mais école désactivée ?
+        if UserSchool.objects.filter(
+            user=user, school_id=school_id, role=role, is_active=True,
+        ).exists():
+            raise serializers.ValidationError(
+                {"school_id": "Cette école a été désactivée. Contactez EduCore."}
+            )
+
+        raise serializers.ValidationError(
+            {"role": "Vous n'avez pas ce rôle dans cette école."}
+        )
 
 
 class UserCreateSerializer(serializers.ModelSerializer):
@@ -92,7 +128,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
             if sub and sub.max_users is not None:
                 current = UserSchool.objects.filter(
                     school=school, is_active=True, user__is_active=True,
-                ).count()
+                ).values('user_id').distinct().count()
                 if current >= sub.max_users:
                     raise serializers.ValidationError(
                         f"Limite atteinte : votre plan {sub.get_plan_display()} "
@@ -106,8 +142,9 @@ class UserCreateSerializer(serializers.ModelSerializer):
         school_role = validated_data.pop('role')
         request = self.context.get('request')
 
+        # CustomUser.role = flag plateforme uniquement (défaut readonly).
+        # Le rôle école vit exclusivement dans UserSchool + JWT active_role.
         user = CustomUser(**validated_data)
-        # Rôle plateforme : garder readonly pour comptes école
         user.role = 'readonly'
         user.set_password(password)
         user.save()
@@ -138,3 +175,47 @@ class ChangePasswordSerializer(serializers.Serializer):
         if not user.check_password(value):
             raise serializers.ValidationError("Mot de passe actuel incorrect.")
         return value
+
+
+class AdminSetPasswordSerializer(serializers.Serializer):
+    """Reset MDP d'un collègue par l'admin école (hors ticket plateforme)."""
+    password = serializers.CharField(write_only=True, validators=[validate_password])
+    password2 = serializers.CharField(write_only=True)
+
+    def validate(self, data):
+        if data['password'] != data['password2']:
+            raise serializers.ValidationError(
+                {"password2": "Les mots de passe ne correspondent pas."}
+            )
+        return data
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    """Demande de reset MDP (ticket superadmin) — pas de changement immédiat."""
+    email = serializers.CharField(max_length=254)
+    reason = serializers.CharField(max_length=2000, required=False, allow_blank=True, default='')
+
+
+class PasswordResetTicketSerializer(serializers.ModelSerializer):
+    user_username = serializers.SerializerMethodField()
+    resolved_by_username = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PasswordResetTicket
+        fields = [
+            'id', 'identifier', 'email', 'reason',
+            'user', 'user_username',
+            'status', 'admin_note',
+            'resolved_at', 'resolved_by', 'resolved_by_username',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = [
+            'id', 'identifier', 'email', 'reason', 'user',
+            'resolved_at', 'resolved_by', 'created_at', 'updated_at',
+        ]
+
+    def get_user_username(self, obj):
+        return obj.user.username if obj.user_id else None
+
+    def get_resolved_by_username(self, obj):
+        return obj.resolved_by.username if obj.resolved_by_id else None

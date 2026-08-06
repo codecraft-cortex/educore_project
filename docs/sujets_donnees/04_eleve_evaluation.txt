@@ -1,0 +1,163 @@
+================================================================================
+SUJETS 22–27 — ÉLÈVE & ÉVALUATION
+================================================================================
+
+################################################################################
+22 — ÉLÈVE
+################################################################################
+Description
+  Sujet de données central de la scolarité. Identifié par matricule unique
+  par école. Pas de compte UserSchool (pas de login actuel).
+  Voir aussi docs/acteurs_excel_templates/08_eleve.txt
+
+Qui gère
+  admin : CRUD + import Excel
+  teacher / surveillant / accountant : lecture (selon API)
+
+SQL
+----
+CREATE TABLE students_student (
+  id                  BIGSERIAL PRIMARY KEY,
+  school_id           BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at          TIMESTAMPTZ NOT NULL,
+  updated_at          TIMESTAMPTZ NOT NULL,
+  matricule           VARCHAR(50) NOT NULL,
+  nom                 VARCHAR(100) NOT NULL,
+  prenom              VARCHAR(100) NOT NULL,
+  sexe                VARCHAR(1) NOT NULL DEFAULT 'M',
+  date_naissance      DATE NULL,
+  lieu_naissance      VARCHAR(100) NOT NULL DEFAULT '',
+  nationalite         VARCHAR(50) NOT NULL DEFAULT 'Camerounaise',
+  photo               VARCHAR(100) NULL,
+  education_system    VARCHAR(5) NOT NULL DEFAULT '',
+  track               VARCHAR(20) NOT NULL DEFAULT '',
+  is_redoublant       BOOLEAN NOT NULL DEFAULT FALSE,
+  classe_id           BIGINT NULL REFERENCES students_classe(id) ON DELETE SET NULL,
+  annee_scolaire      VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  date_inscription    DATE NOT NULL,
+  status              VARCHAR(20) NOT NULL DEFAULT 'active',
+                      -- active|inactive|transferred|graduated
+  is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+  champs_custom       JSONB NOT NULL DEFAULT '{}',
+  nom_parent          VARCHAR(200) NOT NULL DEFAULT '',
+  phone_parent        VARCHAR(20) NOT NULL DEFAULT '',
+  email_parent        VARCHAR(254) NOT NULL DEFAULT '',
+  profession_parent   VARCHAR(100) NOT NULL DEFAULT '',
+  UNIQUE (school_id, matricule)
+);
+
+################################################################################
+23 — PARENT / TUTEUR (embarqués)
+################################################################################
+Description
+  Pas de table dédiée. Quatre colonnes sur students_student :
+  nom_parent, phone_parent, email_parent, profession_parent.
+  Sujet de données logique (contact) pour communications / exports.
+
+SQL
+----
+-- Pas de CREATE TABLE. Colonnes :
+--   students_student.nom_parent          VARCHAR(200)
+--   students_student.phone_parent        VARCHAR(20)
+--   students_student.email_parent        VARCHAR(254)
+--   students_student.profession_parent   VARCHAR(100)
+
+################################################################################
+24 — PÉRIODE D'ÉVALUATION
+################################################################################
+Description
+  Trimestre / séquence / annuel. is_closed bloque idéalement la saisie.
+
+SQL
+----
+CREATE TABLE students_periodeevaluation (
+  id              BIGSERIAL PRIMARY KEY,
+  school_id       BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at      TIMESTAMPTZ NOT NULL,
+  updated_at      TIMESTAMPTZ NOT NULL,
+  nom             VARCHAR(50) NOT NULL,
+  type_periode    VARCHAR(20) NOT NULL DEFAULT 'trimestre',
+                  -- trimestre|sequence|annuel
+  numero          INTEGER NOT NULL,
+  annee_scolaire  VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  date_debut      DATE NULL,
+  date_fin        DATE NULL,
+  is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+  is_closed       BOOLEAN NOT NULL DEFAULT FALSE,
+  UNIQUE (school_id, annee_scolaire, type_periode, numero)
+);
+
+################################################################################
+25 — NOTE
+################################################################################
+Description
+  Note d'un élève pour une matière et une période.
+  saisie_par = enseignant (ou admin) qui a enregistré.
+
+SQL
+----
+CREATE TABLE students_note (
+  id              BIGSERIAL PRIMARY KEY,
+  school_id       BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at      TIMESTAMPTZ NOT NULL,
+  updated_at      TIMESTAMPTZ NOT NULL,
+  student_id      BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  matiere_id      BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE CASCADE,
+  periode_id      BIGINT NOT NULL REFERENCES students_periodeevaluation(id) ON DELETE CASCADE,
+  note            NUMERIC(5,2) NOT NULL,
+  note_max        NUMERIC(5,2) NOT NULL DEFAULT 20,
+  appreciation    VARCHAR(200) NOT NULL DEFAULT '',
+  saisie_par_id   BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  UNIQUE (school_id, student_id, matiere_id, periode_id)
+);
+
+################################################################################
+26 — BULLETIN
+################################################################################
+Description
+  Synthèse d'une période : moyenne, rang, mention, absences, signature
+  électronique SHA-256, chemin PDF.
+
+SQL
+----
+CREATE TABLE students_bulletin (
+  id                      BIGSERIAL PRIMARY KEY,
+  school_id               BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at              TIMESTAMPTZ NOT NULL,
+  updated_at              TIMESTAMPTZ NOT NULL,
+  uuid                    UUID NOT NULL UNIQUE,
+  student_id              BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  periode_id              BIGINT NOT NULL REFERENCES students_periodeevaluation(id) ON DELETE CASCADE,
+  classe_id               BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE PROTECT,
+  moyenne_generale        NUMERIC(5,2) NULL,
+  rang                    INTEGER NULL,
+  effectif_classe         INTEGER NULL,
+  mention                 VARCHAR(50) NOT NULL DEFAULT '',
+  appreciation_generale   TEXT NOT NULL DEFAULT '',
+  absences_justifiees     INTEGER NOT NULL DEFAULT 0,
+  absences_injustifiees   INTEGER NOT NULL DEFAULT 0,
+  retards                 INTEGER NOT NULL DEFAULT 0,
+  signe_par_id            BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  signature_date          TIMESTAMPTZ NULL,
+  signature_hash          VARCHAR(64) NOT NULL DEFAULT '',
+  pdf_path                VARCHAR(500) NOT NULL DEFAULT '',
+  generated_at            TIMESTAMPTZ NULL,
+  UNIQUE (school_id, student_id, periode_id)
+);
+
+################################################################################
+27 — SOLDE ÉLÈVE (calculé)
+################################################################################
+Description
+  Pas de colonne. Agrégat applicatif :
+  SUM(finances_transaction.amount) WHERE status='confirmed' AND student_id=X
+
+SQL
+----
+-- Exemple :
+-- SELECT COALESCE(SUM(amount),0) FROM finances_transaction
+-- WHERE school_id=:s AND student_id=:e AND status='confirmed';
+
+================================================================================
+Fin 04 — élève & évaluation
+================================================================================

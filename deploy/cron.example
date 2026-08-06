@@ -1,0 +1,20 @@
+# EduCore — crontab example for the VPS host
+# Install: crontab -e  (adapt paths)
+# Prefer docker: docker compose exec -T api python manage.py <cmd>
+
+# Daily renewal reminder emails (requires SMTP when DEBUG=False)
+0 8 * * *   cd /opt/educore && /opt/educore/venv/bin/python manage.py send_renewal_reminders >> /var/log/educore-cron.log 2>&1
+
+# Expire stale NotchPay pending registrations / payments (24h TTL)
+0 * * * *   cd /opt/educore && /opt/educore/venv/bin/python manage.py expire_pending_payments >> /var/log/educore-cron.log 2>&1
+
+# Expire HR contracts past date_fin
+0 1 * * *   cd /opt/educore && /opt/educore/venv/bin/python manage.py expire_contracts >> /var/log/educore-cron.log 2>&1
+
+# Docker Compose equivalents:
+# 0 8 * * *   cd /opt/educore && docker compose exec -T api python manage.py send_renewal_reminders
+# 0 * * * *   cd /opt/educore && docker compose exec -T api python manage.py expire_pending_payments
+# 0 1 * * *   cd /opt/educore && docker compose exec -T api python manage.py expire_contracts
+
+# NOTE: generate_recurring_fees is intentionally NOT scheduled —
+# it only reports FeeType.is_recurring and does not create charges yet.

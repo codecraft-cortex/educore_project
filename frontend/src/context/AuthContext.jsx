@@ -1,5 +1,13 @@
 import React, { createContext, useState, useEffect, useContext } from 'react';
 import api from '../services/api';
+import {
+  clearAuthTokens,
+  getAccessToken,
+  getRefreshToken,
+  isRememberMeEnabled,
+  setAuthTokens,
+  updateAuthTokens,
+} from '../services/authStorage';
 
 const AuthContext = createContext(null);
 
@@ -25,7 +33,7 @@ export const AuthProvider = ({ children }) => {
   const setters = { setUser, setAffiliations, setActiveSchool, setActiveRole };
 
   useEffect(() => {
-    const token = localStorage.getItem('access_token');
+    const token = getAccessToken();
     if (token) {
       fetchUserProfile();
     } else {
@@ -42,8 +50,7 @@ export const AuthProvider = ({ children }) => {
       }
     } catch (error) {
       console.error('Erreur lors de la récupération du profil', error);
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('refresh_token');
+      clearAuthTokens();
       setUser(null);
       setAffiliations([]);
       setActiveSchool(null);
@@ -53,27 +60,23 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const login = async (username, password) => {
+  const login = async (username, password, rememberMe = false) => {
     try {
-      const response = await api.post('/auth/login/', { username, password });
+      const response = await api.post('/auth/login/', {
+        username,
+        password,
+        remember_me: Boolean(rememberMe),
+      });
       const data = response.data;
       const tokens = data.tokens;
       if (!tokens?.access) {
         return { success: false, message: 'Réponse de connexion invalide.' };
       }
 
-      localStorage.setItem('access_token', tokens.access);
-      localStorage.setItem('refresh_token', tokens.refresh);
+      setAuthTokens(tokens.access, tokens.refresh, Boolean(rememberMe));
       applyAuthPayload(data, setters);
 
-      const isPlatform =
-        data.user?.is_platform_admin ||
-        data.user?.is_superuser ||
-        data.user?.role === 'super_admin';
-
-      const needsSchoolSelection =
-        !data.active_school &&
-        (isPlatform || (data.affiliations?.length ?? 0) > 1);
+      const needsSchoolSelection = !data.active_school || !data.active_role;
 
       return {
         success: true,
@@ -90,43 +93,78 @@ export const AuthProvider = ({ children }) => {
         error.response?.data?.non_field_errors?.[0] ||
         error.response?.data?.detail ||
         'Identifiants incorrects.';
+      return {
+        success: false,
+        message,
+        platformLogin: Boolean(error.response?.data?.platform_login),
+      };
+    }
+  };
+
+  const platformLogin = async (username, password, rememberMe = false) => {
+    try {
+      const response = await api.post('/auth/platform-login/', {
+        username,
+        password,
+        remember_me: Boolean(rememberMe),
+      });
+      const data = response.data;
+      if (!data.tokens?.access) {
+        return { success: false, message: 'Réponse de connexion invalide.' };
+      }
+      setAuthTokens(data.tokens.access, data.tokens.refresh, Boolean(rememberMe));
+      applyAuthPayload(data, setters);
+      return { success: true, user: data.user };
+    } catch (error) {
+      const message =
+        error.response?.data?.error ||
+        error.response?.data?.non_field_errors?.[0] ||
+        'Identifiants incorrects.';
       return { success: false, message };
     }
   };
 
-  const selectSchool = async (schoolId) => {
-    const response = await api.post('/auth/select-school/', { school_id: schoolId });
+  const selectSchool = async (schoolId, role) => {
+    const response = await api.post('/auth/select-school/', {
+      school_id: schoolId,
+      role,
+      remember_me: isRememberMeEnabled(),
+    });
     const data = response.data;
     if (data.tokens?.access) {
-      localStorage.setItem('access_token', data.tokens.access);
-      localStorage.setItem('refresh_token', data.tokens.refresh);
+      updateAuthTokens({
+        access: data.tokens.access,
+        refresh: data.tokens.refresh,
+      });
     }
     applyAuthPayload(data, setters);
     return data;
   };
 
-  const switchSchool = async (schoolId) => {
-    const response = await api.post('/auth/switch-school/', { school_id: schoolId });
-    const data = response.data;
-    if (data.tokens?.access) {
-      localStorage.setItem('access_token', data.tokens.access);
-      localStorage.setItem('refresh_token', data.tokens.refresh);
+  const switchSchool = async (schoolId, role) => {
+    const aff = affiliations.find((a) => a.school_id === schoolId);
+    const nextRole = role || aff?.roles?.[0]?.role || aff?.role;
+    if (!nextRole) {
+      throw new Error('Rôle requis pour changer d\'école');
     }
-    applyAuthPayload(data, setters);
-    return data;
+    return selectSchool(schoolId, nextRole);
+  };
+
+  const switchRole = async (role) => {
+    if (!activeSchool?.id) throw new Error('Aucune école active');
+    return selectSchool(activeSchool.id, role);
   };
 
   const logout = async () => {
     try {
-      const refresh = localStorage.getItem('refresh_token');
+      const refresh = getRefreshToken();
       if (refresh) {
         await api.post('/auth/logout/', { refresh });
       }
     } catch {
       // ignore
     } finally {
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('refresh_token');
+      clearAuthTokens();
       setUser(null);
       setAffiliations([]);
       setActiveSchool(null);
@@ -138,15 +176,21 @@ export const AuthProvider = ({ children }) => {
     setUser((prev) => ({ ...prev, ...updatedData }));
   };
 
-  /**
-   * Rôle pour les gardes UI : claim école JWT uniquement.
-   * Ne pas retomber sur CustomUser.role (souvent encore "admin" en legacy).
-   */
+  /** Met à jour le snapshot école active (ex. année scolaire après changement en paramètres). */
+  const patchActiveSchool = (patch) => {
+    if (!patch || typeof patch !== 'object') return;
+    setActiveSchool((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      const unchanged = Object.keys(patch).every((k) => prev[k] === next[k]);
+      return unchanged ? prev : next;
+    });
+  };
+
+  /** Rôle école JWT uniquement (least privilege). SA console : user.role. */
   const effectiveRole =
     activeRole ||
-    (user?.role === 'super_admin' || user?.is_platform_admin || user?.is_superuser
-      ? 'super_admin'
-      : null);
+    (user?.role === 'super_admin' && !activeSchool ? 'super_admin' : null);
 
   return (
     <AuthContext.Provider
@@ -157,11 +201,14 @@ export const AuthProvider = ({ children }) => {
         activeRole,
         effectiveRole,
         login,
+        platformLogin,
         logout,
         selectSchool,
         switchSchool,
+        switchRole,
         loading,
         updateUser,
+        patchActiveSchool,
         fetchUserProfile,
       }}
     >

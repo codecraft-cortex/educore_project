@@ -1,0 +1,124 @@
+================================================================================
+ACTEUR : ACCOUNTANT (Comptable / Intendant / Économe)
+================================================================================
+Code rôle        : accountant
+Couche           : ÉCOLE (UserSchool.role)
+Labels FR        : Intendant / Économe
+JWT              : active_role = accountant + school_id
+Permission DRF   : IsAccountant (admin|accountant)
+                   AdminWriteAccountantReadMixin → lecture seule sur écritures
+
+--------------------------------------------------------------------------------
+1. MISSION
+--------------------------------------------------------------------------------
+Consultation et suivi financier / RH / stocks de l'école.
+N'enregistre PAS les paiements (réservé à admin) — design actuel.
+
+Peut lire des endpoints académiques via IsTeacherOrAbove (API large),
+mais la sidebar UI ne montre que finances / RH / stock (+ dashboard).
+
+--------------------------------------------------------------------------------
+2. MODULES UI
+--------------------------------------------------------------------------------
+  /dashboard          (vue finance : graphiques, créances selon payload)
+  /finances           (types de frais lecture, transactions lecture)
+  /hr                 (personnel, contrats, absences, paie — lecture)
+  /stock              (articles, mouvements — lecture)
+
+  PAS dans la nav :
+  /students, /academics, /exams, /settings
+
+--------------------------------------------------------------------------------
+3. DOMAINES DE DONNÉES (lecture)
+--------------------------------------------------------------------------------
+
+  3.1 Finances
+  ------------
+  FeeType
+    name, amount (FCFA), description, is_active, is_recurring
+    Défauts typiques : Scolarité, Inscription, Tenue scolaire,
+                       Matériel, Examen
+
+  Transaction (append-only)
+    uuid, receipt_number, student, fee_type, amount
+    payment_method ∈ {cash, mobile_money, bank, check}
+    recorded_by, academic_year, notes
+    status ∈ {pending, confirmed, cancelled}
+    previous_hash, hash, signature, signed_at
+    cancelled_by_tx (lien vers tx corrective)
+
+  Reçus PDF téléchargeables ; chaîne vérifiable
+
+  3.2 RH (lecture)
+  ----------------
+  Personnel, Contrat, AbsencePersonnel, FichePaie
+  (mêmes champs que 02_admin.txt section 3.8)
+
+  3.3 Stocks (lecture)
+  --------------------
+  ArticleStock, MouvementStock
+  (mêmes champs que 02_admin.txt section 3.9)
+
+  3.4 Élèves (API possible, UI limitée)
+  -------------------------------------
+  Export élèves possible via IsTeacherOrAbove
+  Pas d'import
+
+--------------------------------------------------------------------------------
+4. ACTIONS AUTORISÉES
+--------------------------------------------------------------------------------
+  • Lister / filtrer transactions, dashboard finance
+  • Consulter types de frais (pas créer via UI write)
+  • Consulter RH et stocks
+  • Télécharger reçus PDF
+  • Vérifier / consulter intégrité chaîne (selon endpoints)
+
+  INTERDIT (par design) :
+  • POST paiement / cancel transaction
+  • Import élèves
+  • Paramètres école
+  • Écriture RH / stock (mixin : écriture = admin)
+
+--------------------------------------------------------------------------------
+5. STRUCTURES EXCEL — CE QUI LUI SERT
+--------------------------------------------------------------------------------
+  Le comptable consomme surtout des EXPORTS, pas des imports.
+
+  A) Export transactions (à créer / renforcer)
+  --------------------------------------------
+  receipt_number | date | matricule | nom_eleve | prenom_eleve | classe
+  fee_type | amount | payment_method | status | academic_year
+  recorded_by | notes
+
+  B) Export créances / soldes élèves (à créer)
+  --------------------------------------------
+  matricule | nom | prenom | classe | total_attendu | total_paye | solde
+  annee_scolaire
+
+  C) Export fiches de paie (à créer)
+  ----------------------------------
+  matricule_personnel | nom | prenom | mois | annee
+  salaire_base | primes | indemnites | heures_sup | retenues | cotisations
+  net_a_payer | is_paid | payment_method
+
+  D) Export mouvements stock (à créer)
+  ------------------------------------
+  date_mvt | reference | article | type_mvt | quantite | motif | par
+
+  E) Template import paiements
+  ----------------------------
+  ⚠ Même structure que admin (02_admin H), mais l'upload doit rester
+    réservé à admin. Le comptable peut préparer le fichier hors ligne
+    pour validation admin, ou recevoir un export vide-modèle en lecture.
+
+--------------------------------------------------------------------------------
+6. RECOMMANDATION PRODUIT POUR LES UPLOADS
+--------------------------------------------------------------------------------
+  • Ne pas ouvrir l'import paiements au rôle accountant sans décision
+    métier explicite (aujourd'hui API = admin only).
+  • Prioriser les exports Excel/CSV finance + créances pour ce rôle.
+  • Si import "brouillon" un jour : status=pending, validation admin.
+
+================================================================================
+Fin — accountant
+================================================================================

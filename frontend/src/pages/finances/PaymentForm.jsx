@@ -1,15 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Search, CheckCircle, CreditCard, FileText, Save, Loader2 } from 'lucide-react';
-import { addOfflineAction } from '../../services/db';
+import { ArrowLeft, Search, CheckCircle, CreditCard, FileText, Printer, Save, Loader2 } from 'lucide-react';
+import {
+  addOfflineAction,
+  getFeeTypesOffline,
+  getLocalReceipt,
+  saveLocalReceipt,
+  searchStudentsOffline,
+  upsertStudentsCache,
+} from '../../services/db';
 import { createTransaction, downloadReceiptPdf, fetchFeeTypes } from '../../services/financeService';
 import { fetchStudentsList } from '../../services/classesService';
+import { fetchStudentDetail } from '../../services/studentService';
+import { useAuth } from '../../context/AuthContext';
 import { downloadBlob, formatMoney } from '../../utils/format';
+import { printOfflineReceipt } from '../../utils/offlineReceipt';
+import { displayUserName } from '../../utils/userDisplay';
 
 const PaymentForm = () => {
   const { t } = useTranslation();
+  const { activeSchool, user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [step, setStep] = useState(1);
   const [studentSearch, setStudentSearch] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -20,6 +33,7 @@ const PaymentForm = () => {
   const [error, setError] = useState('');
   const [createdTx, setCreatedTx] = useState(null);
   const [queuedOffline, setQueuedOffline] = useState(false);
+  const [offlineUuid, setOfflineUuid] = useState(null);
 
   const paymentMethods = useMemo(
     () => [
@@ -39,10 +53,58 @@ const PaymentForm = () => {
   });
 
   useEffect(() => {
-    fetchFeeTypes({ active: true })
-      .then((data) => setFeeTypes(Array.isArray(data) ? data : []))
-      .catch(() => setFeeTypes([]));
-  }, []);
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await fetchFeeTypes({ active: true });
+        if (cancelled) return;
+        const list = Array.isArray(data) ? data : data?.results || [];
+        setFeeTypes(list);
+        if (list.length === 0) setError(t('finances.noFeeTypes'));
+      } catch (err) {
+        try {
+          const cached = await getFeeTypesOffline();
+          if (cancelled) return;
+          const list = cached.map((f) => f.raw || f);
+          setFeeTypes(list);
+          if (list.length === 0) {
+            setError(err.response?.data?.error || t('errors.loadFinances'));
+          }
+        } catch {
+          if (!cancelled) {
+            setFeeTypes([]);
+            setError(err.response?.data?.error || t('errors.loadFinances'));
+          }
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [t]);
+
+  // Prefill élève depuis ?student=
+  useEffect(() => {
+    const studentId = searchParams.get('student');
+    if (!studentId) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const s = await fetchStudentDetail(studentId);
+        if (cancelled || !s) return;
+        setSelectedStudent({
+          id: s.id,
+          nom_complet: s.nom_complet || `${s.prenom || ''} ${s.nom || ''}`.trim(),
+          matricule: s.matricule,
+          classe_nom: s.classe_nom || s.classe?.nom,
+          prenom: s.prenom,
+          nom: s.nom,
+        });
+        setStep(2);
+      } catch {
+        /* ignore — l'admin peut chercher manuellement */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [searchParams]);
 
   const handleSearch = async () => {
     const q = studentSearch.trim();
@@ -50,11 +112,21 @@ const PaymentForm = () => {
     setSearching(true);
     setError('');
     try {
-      const data = await fetchStudentsList({ search: q, page_size: 20, active: true });
-      setSearchResults(data.results || []);
+      if (!navigator.onLine) {
+        setSearchResults(await searchStudentsOffline(q));
+      } else {
+        const data = await fetchStudentsList({ search: q, page_size: 20, active: true });
+        const results = data.results || [];
+        setSearchResults(results);
+        void upsertStudentsCache(results);
+      }
     } catch {
-      setError(t('errors.searchStudentsFailed'));
-      setSearchResults([]);
+      try {
+        setSearchResults(await searchStudentsOffline(q));
+      } catch {
+        setError(t('errors.searchStudentsFailed'));
+        setSearchResults([]);
+      }
     } finally {
       setSearching(false);
     }
@@ -84,30 +156,58 @@ const PaymentForm = () => {
     setIsSubmitting(true);
     setError('');
 
-    const offlineUuid = crypto.randomUUID();
+    const uuid = crypto.randomUUID();
+    const fee = feeTypes.find((f) => String(f.id) === String(formData.feeTypeId));
+    const methodLabel = paymentMethods.find((m) => m.value === formData.paymentMethod)?.label;
+    const receiptNumber = `OFF-${uuid.slice(0, 8).toUpperCase()}`;
     const payload = {
       student_id: selectedStudent.id,
       fee_type_id: Number(formData.feeTypeId),
       amount: formData.amount,
       payment_method: formData.paymentMethod,
       notes: formData.notes || '',
-      offline_uuid: offlineUuid,
+      offline_uuid: uuid,
     };
 
     try {
       if (!navigator.onLine) {
         await addOfflineAction('CREATE_PAYMENT', payload);
+        await saveLocalReceipt({
+          offlineUuid: uuid,
+          receiptNumber,
+          studentId: selectedStudent.id,
+          schoolName: activeSchool?.name || 'École',
+          schoolCountry: activeSchool?.country || '',
+          schoolCity: activeSchool?.city || '',
+          schoolEmail: activeSchool?.email || '',
+          schoolPhone: activeSchool?.phone || '',
+          educationSystem: activeSchool?.education_system || 'fr',
+          logoUrl: activeSchool?.logo_url || '',
+          studentName: selectedStudent.nom_complet,
+          matricule: selectedStudent.matricule,
+          className: selectedStudent.classe_nom || '',
+          amount: formData.amount,
+          feeType: fee?.name,
+          paymentMethod: methodLabel,
+          notes: formData.notes || '',
+          session: activeSchool?.current_year || '',
+          cashier: displayUserName(user, ''),
+          createdAt: new Date().toISOString(),
+        });
+        setOfflineUuid(uuid);
         setQueuedOffline(true);
         setCreatedTx({
-          receipt_number: t('finances.offlineRef'),
+          receipt_number: receiptNumber,
           amount: formData.amount,
-          fee_type_nom: feeTypes.find((f) => String(f.id) === String(formData.feeTypeId))?.name,
-          payment_method_display: paymentMethods.find((m) => m.value === formData.paymentMethod)?.label,
+          fee_type_nom: fee?.name,
+          payment_method_display: methodLabel,
+          offline_uuid: uuid,
         });
       } else {
         const tx = await createTransaction(payload);
         setCreatedTx(tx);
         setQueuedOffline(false);
+        setOfflineUuid(null);
       }
     } catch (err) {
       const msg =
@@ -128,6 +228,59 @@ const PaymentForm = () => {
       downloadBlob(blob, `${createdTx.receipt_number || 'recu'}.pdf`);
     } catch {
       setError(t('errors.downloadReceiptFailed'));
+    }
+  };
+
+  const handlePrintOfflineReceipt = async () => {
+    try {
+      const uuid = offlineUuid || createdTx?.offline_uuid;
+      const stored = uuid ? await getLocalReceipt(uuid) : null;
+      const fee = feeTypes.find((f) => String(f.id) === String(formData.feeTypeId));
+      const paid = Number(stored?.amount || createdTx?.amount || formData.amount || 0);
+      const due = Number(fee?.amount || 0);
+      const reste = due > 0 ? Math.max(0, due - paid) : null;
+
+      printOfflineReceipt({
+        schoolName: stored?.schoolName || activeSchool?.name || 'École',
+        schoolCountry: stored?.schoolCountry || activeSchool?.country || '',
+        schoolCity: stored?.schoolCity || activeSchool?.city || '',
+        schoolEmail: stored?.schoolEmail || activeSchool?.email || '',
+        schoolPhone: stored?.schoolPhone || activeSchool?.phone || '',
+        educationSystem: stored?.educationSystem || activeSchool?.education_system || 'fr',
+        logoUrl: stored?.logoUrl || activeSchool?.logo_url || '',
+        studentName: stored?.studentName || selectedStudent?.nom_complet,
+        matricule: stored?.matricule || selectedStudent?.matricule,
+        gender: stored?.gender || (
+          selectedStudent?.sexe === 'F'
+            ? t('common.female', { defaultValue: 'Féminin' })
+            : selectedStudent?.sexe === 'M'
+              ? t('common.male', { defaultValue: 'Masculin' })
+              : ''
+        ),
+        className: stored?.className || selectedStudent?.classe_nom || '',
+        track: stored?.track || (
+          selectedStudent?.track === 'technical'
+            ? t('students.trackTechnical', { defaultValue: 'Technique' })
+            : selectedStudent?.track === 'general'
+              ? t('students.trackGeneral', { defaultValue: 'Général' })
+              : ''
+        ),
+        amount: formatMoney(stored?.amount || createdTx?.amount || formData.amount),
+        feeType: stored?.feeType || createdTx?.fee_type_nom || fee?.name,
+        remaining: reste != null ? formatMoney(reste) : '',
+        paymentMethod:
+          stored?.paymentMethod
+          || createdTx?.payment_method_display
+          || paymentMethods.find((m) => m.value === formData.paymentMethod)?.label,
+        receiptNumber: stored?.receiptNumber || createdTx?.receipt_number,
+        session: stored?.session || activeSchool?.current_year || '',
+        cashier: stored?.cashier || displayUserName(user, ''),
+        offlineUuid: uuid,
+        notes: stored?.notes ?? formData.notes,
+        createdAt: stored?.createdAt || new Date().toISOString(),
+      });
+    } catch {
+      setError(t('finances.popupBlocked'));
     }
   };
 
@@ -177,6 +330,16 @@ const PaymentForm = () => {
               >
                 <FileText className="w-5 h-5 mr-2" />
                 {t('finances.downloadReceiptPdf')}
+              </button>
+            )}
+            {queuedOffline && (
+              <button
+                type="button"
+                className="bg-primary text-white px-6 py-3 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm flex items-center justify-center"
+                onClick={handlePrintOfflineReceipt}
+              >
+                <Printer className="w-5 h-5 mr-2" />
+                {t('finances.printOfflineReceipt')}
               </button>
             )}
             <button
@@ -318,6 +481,9 @@ const PaymentForm = () => {
                       </option>
                     ))}
                   </select>
+                  {feeTypes.length === 0 ? (
+                    <p className="mt-1 text-xs text-amber-700">{t('finances.noFeeTypes')}</p>
+                  ) : null}
                 </div>
 
                 <div>

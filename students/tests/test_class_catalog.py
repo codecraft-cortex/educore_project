@@ -85,6 +85,29 @@ class ClassCatalogApiTests(TestCase):
         student = Student.objects.get(pk=sid)
         self.assertEqual(student.education_system, 'fr')
 
+    def test_admin_can_create_class_directly(self):
+        res = self.client.post('/api/students/niveaux/', {'nom': 'Terminale', 'ordre': 10}, format='json')
+        self.assertEqual(res.status_code, 201, res.data)
+        niveau_id = res.data['id']
+
+        res = self.client.post('/api/students/classes/', {
+            'nom': 'Terminale C Spéciale',
+            'niveau': niveau_id,
+            'effectif_max': 45,
+            'annee_scolaire': '2025-2026',
+            'is_active': True,
+        }, format='json')
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data['nom'], 'Terminale C Spéciale')
+        self.assertTrue(
+            Classe.objects.for_school(self.school).filter(nom='Terminale C Spéciale').exists()
+        )
+
+        list_res = self.client.get('/api/students/classes/', {'active': 'true'})
+        self.assertEqual(list_res.status_code, 200)
+        names = {c['nom'] for c in list_res.data}
+        self.assertIn('Terminale C Spéciale', names)
+
 
 class Form4ModeTests(TestCase):
     @classmethod

@@ -1,23 +1,27 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   Users, GraduationCap, UserCheck, Clock,
-  Search, Filter, Plus, Upload, Download, Eye, Edit, Trash2,
+  Search, Filter, Plus, Eye, Edit, Trash2,
   TrendingUp, AlertCircle, RefreshCw
 } from 'lucide-react';
 import {
   ResponsiveContainer, PieChart, Pie, Cell, Tooltip,
   BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from 'recharts';
+import ExportMenu from '../../components/ExportMenu';
+import ImportExcelButton from '../../components/ImportExcelButton';
 import {
   fetchStudents,
   exportStudentsFile,
   importStudentsFile,
+  downloadStudentsImportTemplate,
   deleteStudent,
 } from '../../services/studentService';
 import { fetchClasses, fetchDashboard } from '../../services/dashboardService';
-import { dateLocaleFromI18n } from '../../utils/format';
+import { useAuth } from '../../context/AuthContext';
+import { dateLocaleFromI18n, downloadBlob } from '../../utils/format';
 
 const CHART_COLORS = ['#4F46E5', '#10B981', '#F59E0B', '#06B6D4', '#EC4899', '#8B5CF6'];
 const FILTER_ALL = '__all__';
@@ -40,7 +44,9 @@ const Skeleton = ({ w = '100%', h = 20, r = 8 }) => (
 
 const StudentsList = () => {
   const { t, i18n } = useTranslation();
+  const { effectiveRole } = useAuth();
   const dateLocale = dateLocaleFromI18n(i18n.language);
+  const canManageStudents = effectiveRole === 'admin';
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterClass, setFilterClass] = useState(FILTER_ALL);
@@ -54,10 +60,7 @@ const StudentsList = () => {
   const [genderData, setGenderData] = useState([]);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
-  const importInputRef = useRef(null);
-  const exportMenuRef = useRef(null);
   const [kpis, setKpis] = useState({
     total: 0,
     active: 0,
@@ -128,17 +131,6 @@ const StudentsList = () => {
     loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    if (!exportOpen) return undefined;
-    const onPointerDown = (event) => {
-      if (!exportMenuRef.current?.contains(event.target)) {
-        setExportOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [exportOpen]);
-
   const EXPORT_FORMATS = {
     excel: { ext: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
     pdf: { ext: 'pdf', mime: 'application/pdf' },
@@ -146,10 +138,20 @@ const StudentsList = () => {
   };
 
   const handleExport = async (format = 'excel') => {
-    setExportOpen(false);
     setExporting(true);
     try {
-      const blob = await exportStudentsFile('', format);
+      // Filtres UI → export ; sans filtre = tous les élèves actifs
+      const filters = {};
+      if (filterClass !== FILTER_ALL) {
+        const cls = classesList.find(
+          (c) => String(c.id) === String(filterClass) || c.nom === filterClass || c.name === filterClass,
+        );
+        if (cls?.id) filters.classe = cls.id;
+      }
+      if (searchTerm.trim()) filters.search = searchTerm.trim();
+      if (filterStatus !== FILTER_ALL) filters.status = filterStatus;
+
+      const blob = await exportStudentsFile(filters, format);
       const meta = EXPORT_FORMATS[format] || EXPORT_FORMATS.excel;
       const url = window.URL.createObjectURL(new Blob([blob], { type: meta.mime }));
       const link = document.createElement('a');
@@ -169,15 +171,7 @@ const StudentsList = () => {
     }
   };
 
-  const handleImportClick = () => {
-    importInputRef.current?.click();
-  };
-
-  const handleImportFile = async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-
+  const handleImportStudents = async (file) => {
     const formData = new FormData();
     formData.append('fichier', file);
     if (filterClass !== FILTER_ALL) {
@@ -188,10 +182,7 @@ const StudentsList = () => {
     setImporting(true);
     try {
       const result = await importStudentsFile(formData);
-      const created = result?.created ?? 0;
-      const updated = result?.updated ?? 0;
-      const failed = Array.isArray(result?.errors) ? result.errors.length : 0;
-      alert(t('students.importResult', { created, updated, failed }));
+      alert(formatImportResultMessage(result, t));
       await loadData();
     } catch (err) {
       const data = err?.response?.data;
@@ -203,6 +194,11 @@ const StudentsList = () => {
     } finally {
       setImporting(false);
     }
+  };
+
+  const handleDownloadStudentsTemplate = async () => {
+    const blob = await downloadStudentsImportTemplate();
+    downloadBlob(blob, 'template_import_eleves.xlsx');
   };
 
   const handleDelete = async (student) => {
@@ -293,69 +289,40 @@ const StudentsList = () => {
             </span>
           </div>
           <p className="text-gray-500 text-sm mt-1">
-            {t('students.lede')}
+            {canManageStudents ? t('students.lede') : t('students.ledeTeacher')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            className="hidden"
-            onChange={handleImportFile}
+          {canManageStudents ? (
+            <ImportExcelButton
+              label={t('students.importExcel')}
+              importingLabel={t('students.importing')}
+              templateLabel={t('common.importTemplate')}
+              hint={t('students.importHint')}
+              disabled={importing}
+              onImport={handleImportStudents}
+              onDownloadTemplate={handleDownloadStudentsTemplate}
+            />
+          ) : null}
+          <ExportMenu
+            label={exporting ? t('students.exporting') : t('students.export')}
+            exporting={exporting}
+            onExport={handleExport}
+            options={[
+              { id: 'excel', label: t('students.exportExcel') },
+              { id: 'pdf', label: t('students.exportPdf') },
+              { id: 'word', label: t('students.exportWord') },
+            ]}
           />
-          <button
-            type="button"
-            onClick={handleImportClick}
-            disabled={importing}
-            className="bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-xl font-medium hover:bg-gray-50 transition-all shadow-sm text-sm flex items-center gap-2 disabled:opacity-60"
-          >
-            <Upload className="w-4 h-4 text-gray-500" />
-            {importing ? t('students.importing') : t('students.importExcel')}
-          </button>
-          <div className="relative" ref={exportMenuRef}>
-            <button
-              type="button"
-              onClick={() => setExportOpen((open) => !open)}
-              disabled={exporting}
-              className="bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-xl font-medium hover:bg-gray-50 transition-all shadow-sm text-sm flex items-center gap-2 disabled:opacity-60"
+          {canManageStudents ? (
+            <Link
+              to="/students/new"
+              className="bg-primary hover:bg-primary-hover text-white px-5 py-2.5 rounded-xl font-medium transition-all shadow-md shadow-primary/25 text-sm flex items-center gap-2"
             >
-              <Download className="w-4 h-4 text-gray-500" />
-              {exporting ? t('students.exporting') : t('students.export')}
-            </button>
-            {exportOpen ? (
-              <div className="absolute right-0 mt-2 w-44 rounded-xl border border-gray-200 bg-white py-1 shadow-lg z-20">
-                <button
-                  type="button"
-                  onClick={() => handleExport('excel')}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
-                >
-                  {t('students.exportExcel')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExport('pdf')}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
-                >
-                  {t('students.exportPdf')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExport('word')}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
-                >
-                  {t('students.exportWord')}
-                </button>
-              </div>
-            ) : null}
-          </div>
-          <Link
-            to="/students/new"
-            className="bg-primary hover:bg-primary-hover text-white px-5 py-2.5 rounded-xl font-medium transition-all shadow-md shadow-primary/25 text-sm flex items-center gap-2"
-          >
-            <Plus className="w-4 h-4" />
-            {t('students.enrollStudent')}
-          </Link>
+              <Plus className="w-4 h-4" />
+              {t('students.enrollStudent')}
+            </Link>
+          ) : null}
         </div>
       </div>
 
@@ -439,7 +406,15 @@ const StudentsList = () => {
                 <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} />
                 <Tooltip
                   formatter={(value) => [`${value} ${t('dashboard.studentsTooltip')}`, t('students.headcountLabel')]}
-                  contentStyle={{ borderRadius: 12, border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)' }}
+                  contentStyle={{
+                    borderRadius: 12,
+                    border: '1px solid #E2E8F0',
+                    background: '#FFFFFF',
+                    boxShadow: '0 10px 25px rgba(0,0,0,0.1)',
+                    color: '#0F172A',
+                  }}
+                  labelStyle={{ color: '#0F172A', fontWeight: 600 }}
+                  itemStyle={{ color: '#334155' }}
                 />
                 <Bar dataKey="count" radius={[8, 8, 0, 0]}>
                   {classDistribution.map((entry, index) => (
@@ -623,22 +598,26 @@ const StudentsList = () => {
                         >
                           <Eye className="w-4 h-4" />
                         </Link>
-                        <Link
-                          to={`/students/${student.id}/edit`}
-                          className="p-1.5 text-gray-400 hover:text-emerald-600 hover:bg-gray-100 rounded-lg transition-all"
-                          title={t('common.edit')}
-                        >
-                          <Edit className="w-4 h-4" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(student)}
-                          disabled={deletingId === student.id}
-                          className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-gray-100 rounded-lg transition-all disabled:opacity-50"
-                          title={t('common.delete')}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {canManageStudents ? (
+                          <>
+                            <Link
+                              to={`/students/${student.id}/edit`}
+                              className="p-1.5 text-gray-400 hover:text-emerald-600 hover:bg-gray-100 rounded-lg transition-all"
+                              title={t('common.edit')}
+                            >
+                              <Edit className="w-4 h-4" />
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(student)}
+                              disabled={deletingId === student.id}
+                              className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-gray-100 rounded-lg transition-all disabled:opacity-50"
+                              title={t('common.delete')}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : null}
                       </div>
                     </td>
                   </tr>

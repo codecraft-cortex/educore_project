@@ -1,0 +1,61 @@
+================================================================================
+ACTEUR : READONLY (Lecture seule)
+================================================================================
+Code rôle        : readonly
+Couche           : ÉCOLE (UserSchool.role)
+Labels FR        : Lecture seule
+JWT              : active_role = readonly + school_id
+Attribution      : rôle utilitaire ; HORS LAUNCH_ROLES
+                   (lancement = admin, accountant, teacher, surveillant)
+
+--------------------------------------------------------------------------------
+1. MISSION
+--------------------------------------------------------------------------------
+Accès minimal consultatif à l'école : dashboard et profil.
+Pas de module métier opérationnel dans la navigation.
+
+Cas d'usage typiques :
+  • Compte invité / observateur
+  • Compte technique temporaire
+  • Affiliation par défaut avant attribution d'un vrai rôle
+
+--------------------------------------------------------------------------------
+2. MODULES UI
+--------------------------------------------------------------------------------
+  /dashboard   (payload admin allégé : sans créances / alertes sensibles)
+  Auth /me, profil école (GET), années scolaires (GET)
+
+  Pas de liens sidebar vers students, academics, exams, finances, hr, stock,
+  settings.
+
+--------------------------------------------------------------------------------
+3. DOMAINES DE DONNÉES
+--------------------------------------------------------------------------------
+  Lecture limitée :
+    School (profil), SchoolAcademicYear, Dashboard KPIs non sensibles
+
+  Pas d'accès métier écriture ni imports.
+
+--------------------------------------------------------------------------------
+4. ACTIONS AUTORISÉES
+--------------------------------------------------------------------------------
+  • Se connecter, choisir l'école, voir le dashboard
+  • Consulter infos école / année courante
+
+  INTERDIT :
+  • Tout CRUD métier
+  • Tout import / export Excel métier
+  • Paramètres, paiements, notes, présences
+
+--------------------------------------------------------------------------------
+5. STRUCTURES EXCEL
+--------------------------------------------------------------------------------
+  Aucun template d'upload à prévoir pour ce rôle.
+
+  Si besoin reporting "lecteur" un jour :
+    → exports générés par admin et transmis hors système,
+      ou élévation temporaire vers un rôle LAUNCH_ROLES.
+
+================================================================================
+Fin — readonly
+================================================================================

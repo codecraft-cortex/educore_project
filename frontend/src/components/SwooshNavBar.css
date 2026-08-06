@@ -1,0 +1,82 @@
+/* Shared pill navbar — landing swoosh style */
+
+.swoosh-nav {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: block;
+  min-height: 64px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(37, 99, 235, 0.16);
+  box-shadow:
+    0 14px 40px rgba(37, 99, 235, 0.14),
+    0 4px 14px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+.swoosh-nav-waves {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.swoosh-nav-wave {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  display: block;
+}
+
+.swoosh-nav-wave--left {
+  left: 0;
+  width: min(28%, 220px);
+}
+
+.swoosh-nav-wave--right {
+  right: 0;
+  width: min(38%, 300px);
+}
+
+.swoosh-nav-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  min-height: 64px;
+  padding: 0.45rem 0.65rem 0.45rem 1rem;
+  box-sizing: border-box;
+}
+
+/* Keep lang bubbles consistent; shared LanguageSelector.css owns the look */
+.swoosh-nav .lang-bubble {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+}
+
+@media (max-width: 640px) {
+  .swoosh-nav {
+    border-radius: 28px;
+  }
+
+  .swoosh-nav-inner {
+    padding: 0.4rem 0.5rem 0.4rem 0.75rem;
+    min-height: 58px;
+  }
+
+  .swoosh-nav-wave--left {
+    width: 22%;
+    opacity: 0.85;
+  }
+
+  .swoosh-nav-wave--right {
+    width: 34%;
+  }
+}

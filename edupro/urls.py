@@ -5,11 +5,13 @@ L’UI React tourne sur Vite (ex. http://localhost:5173).
 Ce process Django sert uniquement /admin/ et /api/*.
 """
 from django.contrib import admin
-from django.urls import path, include
+from django.urls import path, include, re_path
 from django.conf import settings
 from django.conf.urls.static import static
 from django.shortcuts import redirect
 from django.http import HttpResponse
+
+from core.media import PublicLogoMediaView
 
 
 def root(_request):
@@ -28,6 +30,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/auth/',      include('accounts.urls')),
     path('api/schools/',   include('schools.urls')),
+    path('api/payments/notchpay/', include('schools.payment_urls')),
     path('api/students/',  include('students.urls')),
     path('api/finances/',  include('finances.urls')),
     path('api/attendance/',include('attendance.urls')),
@@ -38,8 +41,14 @@ urlpatterns = [
     path('api/exams/', include('exams.urls')),
     path('api/hr/', include('hr.urls')),
     path('api/stock/', include('stock.urls')),
+    path('api/portal/', include('portal.urls')),
+    # Logos publics uniquement — photos élèves via /api/students/<id>/photo/
+    re_path(
+        r'^media/(?P<path>logos/.+)$',
+        PublicLogoMediaView.as_view(),
+        name='public-logo-media',
+    ),
 ]
 
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL,  document_root=settings.MEDIA_ROOT)
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

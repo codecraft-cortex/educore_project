@@ -87,22 +87,20 @@
   gap: 10px;
 }
 
-/* Search in dashboard topbar */
-.db-search-wrap {
+/* Search in dashboard topbar (GlobalSearch) */
+.db-search-wrap.gs-wrap {
   position: relative;
   display: flex;
   align-items: center;
+  width: auto;
 }
 
-.db-search-wrap svg {
-  position: absolute;
-  left: 12px;
-  pointer-events: none;
+.db-search-wrap .gs-icon {
   color: #94A3B8;
 }
 
 .db-search {
-  padding: 9px 16px 9px 36px;
+  padding: 9px 32px 9px 36px;
   background: #F1F5F9;
   border: 1px solid #E2E8F0;
   border-radius: var(--r-full);
@@ -123,7 +121,7 @@
   border-color: var(--c-primary);
   background: #FFFFFF;
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
-  width: 240px;
+  width: 260px;
 }
 
 .db-icon-btn {
@@ -226,6 +224,162 @@
 }
 
 .db-retry-btn:hover { background: rgba(239,68,68,0.22); }
+
+/* ── Referral counter (compact, no wasted mid gap) ── */
+.db-referral-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 14px 16px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.db-referral-card.is-ready {
+  border-color: #a7f3d0;
+  background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 55%);
+}
+
+.db-referral-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.db-referral-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #8b5cf6, #6366f1);
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.db-referral-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.db-referral-copy h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.db-referral-copy p {
+  margin: 2px 0 0;
+  font-size: 0.75rem;
+  color: #64748b;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.db-referral-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.db-referral-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.db-referral-meter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.db-referral-count {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.db-referral-count small {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.db-referral-bar {
+  width: 88px;
+  height: 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.db-referral-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #8b5cf6, #10b981);
+  transition: width 0.35s ease;
+}
+
+.db-referral-meta {
+  display: none;
+}
+
+.db-referral-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.db-referral-cta {
+  text-decoration: none;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  padding: 8px 14px;
+}
+
+.db-referral-msg {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #047857;
+}
+
+@media (max-width: 640px) {
+  .db-referral-card {
+    grid-template-columns: 1fr;
+  }
+  .db-referral-meter {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .db-referral-bar {
+    flex: 1;
+    max-width: none;
+  }
+}
 
 /* ── KPI Grid ── */
 .db-kpi-grid {
@@ -396,6 +550,11 @@
 
 .db-card > * { position: relative; z-index: 1; }
 
+.db-card .db-chart-body {
+  z-index: 0;
+  isolation: isolate;
+}
+
 .db-card:hover {
   border-color: #FFFFFF;
   transform: translateY(-2px);
@@ -409,6 +568,8 @@
   align-items: center;
   justify-content: space-between;
   margin-bottom: 20px;
+  position: relative;
+  z-index: 6;
 }
 
 .db-card-title {
@@ -433,6 +594,11 @@
 .db-link-more:hover { color: var(--c-primary-dark); }
 
 /* ── Period Selector ── */
+.db-period-selector {
+  position: relative;
+  z-index: 8;
+}
+
 .db-period-btn {
   display: flex;
   align-items: center;
@@ -458,18 +624,18 @@
   position: absolute;
   right: 0;
   top: calc(100% + 6px);
-  background: rgba(15,23,42,0.95);
-  border: 1px solid var(--glass-border-light);
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.35);
   border-radius: var(--r-md);
-  box-shadow: 0 16px 40px rgba(0,0,0,0.50);
-  backdrop-filter: blur(20px);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
   display: flex;
   flex-direction: column;
-  z-index: 20;
+  z-index: 60;
   overflow: hidden;
   min-width: 160px;
   animation: scaleIn 0.18s var(--ease-spring) both;
   transform-origin: top right;
+  isolation: isolate;
 }
 
 .db-period-option {
@@ -812,16 +978,135 @@
   color: #64748B;
 }
 
-/* ── Recharts custom ── */
+/* ── Recharts tooltips — fond clair, texte sombre (dashboards clairs) ── */
 .recharts-tooltip-wrapper .recharts-default-tooltip {
-  background: rgba(15,23,42,0.95) !important;
-  border: 1px solid var(--glass-border-light) !important;
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
   border-radius: 10px !important;
-  backdrop-filter: blur(16px) !important;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.40) !important;
-  color: var(--text-primary) !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+  padding: 8px 12px !important;
+}
+
+.recharts-tooltip-wrapper .recharts-default-tooltip .recharts-tooltip-label {
+  color: #0f172a !important;
+  font-weight: 600 !important;
+  margin-bottom: 4px !important;
+}
+
+.recharts-tooltip-wrapper .recharts-default-tooltip .recharts-tooltip-item,
+.recharts-tooltip-wrapper .recharts-default-tooltip .recharts-tooltip-item-list,
+.recharts-tooltip-wrapper .recharts-default-tooltip .recharts-tooltip-item-name,
+.recharts-tooltip-wrapper .recharts-default-tooltip .recharts-tooltip-item-value,
+.recharts-tooltip-wrapper .recharts-default-tooltip .recharts-tooltip-item-separator {
+  color: #334155 !important;
 }
 
 .recharts-cartesian-grid line {
-  stroke: rgba(255,255,255,0.05) !important;
+  stroke: #e2e8f0 !important;
+  pointer-events: none;
+}
+
+.recharts-wrapper,
+.recharts-surface {
+  overflow: visible;
+}
+
+/* ── Teacher dashboard panels ── */
+.db-panel {
+  background: #fff;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.db-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.db-panel-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.db-panel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #4F46E5;
+  text-decoration: none;
+}
+
+.db-panel-link:hover { text-decoration: underline; }
+
+.db-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.db-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #F8FAFC;
+  border: 1px solid #F1F5F9;
+}
+
+.db-list-item strong {
+  display: block;
+  font-size: 0.9rem;
+  color: #0F172A;
+}
+
+.db-list-item p {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: #64748B;
+}
+
+.db-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #475569;
+  background: #E2E8F0;
+  text-decoration: none;
+}
+
+.db-chip.is-ok {
+  color: #047857;
+  background: #D1FAE5;
+}
+
+.db-empty {
+  margin: 0;
+  padding: 18px 4px;
+  font-size: 0.875rem;
+  color: #94A3B8;
+}
+
+@media (max-width: 900px) {
+  .db-panels {
+    grid-template-columns: 1fr !important;
+  }
 }

@@ -2,19 +2,20 @@
    SettingsAdvanced — light school-admin settings
    ═══════════════════════════════════════════════ */
 
-.sa-root {
+.sax-root {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1.15rem;
   width: 100%;
   max-width: 1100px;
+  padding-bottom: 1.5rem;
   font-family: 'Manrope', 'Inter', system-ui, sans-serif;
   color: #0f172a;
   font-size: 15px;
   line-height: 1.5;
 }
 
-.sa-topbar {
+.sax-topbar {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -22,7 +23,7 @@
   flex-wrap: wrap;
 }
 
-.sa-breadcrumb {
+.sax-breadcrumb {
   display: flex;
   align-items: center;
   gap: 0.4rem;
@@ -31,26 +32,26 @@
   margin-bottom: 0.45rem;
 }
 
-.sa-breadcrumb a {
+.sax-breadcrumb a {
   color: #64748b;
   text-decoration: none;
   transition: color 0.15s ease;
 }
 
-.sa-breadcrumb a:hover {
+.sax-breadcrumb a:hover {
   color: #2563eb;
 }
 
-.sa-breadcrumb .sep {
+.sax-breadcrumb .sep {
   color: #cbd5e1;
 }
 
-.sa-breadcrumb .current {
+.sax-breadcrumb .current {
   color: #0f172a;
   font-weight: 650;
 }
 
-.sa-page-title {
+.sax-page-title {
   display: flex;
   align-items: center;
   gap: 0.7rem;
@@ -61,7 +62,7 @@
   letter-spacing: -0.025em;
 }
 
-.sa-page-icon {
+.sax-page-icon {
   width: 42px;
   height: 42px;
   background: linear-gradient(145deg, #2563eb, #1d4ed8);
@@ -73,7 +74,7 @@
   box-shadow: 0 10px 22px rgba(37, 99, 235, 0.28);
 }
 
-.sa-page-lede {
+.sax-page-lede {
   margin: 0;
   max-width: 40rem;
   color: #64748b;
@@ -81,24 +82,24 @@
   line-height: 1.55;
 }
 
-.sa-grid {
+.sax-grid {
   display: grid;
   grid-template-columns: 1fr;
   gap: 1rem;
 }
 
 @media (min-width: 900px) {
-  .sa-grid {
+  .sax-grid {
     grid-template-columns: 1fr 1fr;
   }
 
-  .sa-card--hero,
-  .sa-card--span {
+  .sax-card--hero,
+  .sax-card--span {
     grid-column: 1 / -1;
   }
 }
 
-.sa-card {
+.sax-card {
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -112,25 +113,25 @@
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.sa-card:hover {
+.sax-card:hover {
   border-color: #cbd5e1;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.07);
 }
 
-.sa-card--hero {
+.sax-card--hero {
   background:
     linear-gradient(180deg, rgba(239, 246, 255, 0.65) 0%, rgba(255, 255, 255, 0.85) 42%),
     rgba(255, 255, 255, 0.78);
 }
 
-.sa-card-header {
+.sax-card-header {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.75rem 1rem;
 }
 
-.sa-card-icon {
+.sax-card-icon {
   width: 42px;
   height: 42px;
   border-radius: 11px;
@@ -143,36 +144,36 @@
   border: 1px solid #dbeafe;
 }
 
-.sa-card-icon--green {
+.sax-card-icon--green {
   background: #ecfdf5;
   color: #059669;
   border-color: #a7f3d0;
 }
 
-.sa-card-icon--amber {
+.sax-card-icon--amber {
   background: #fffbeb;
   color: #d97706;
   border-color: #fde68a;
 }
 
-.sa-card-icon--blue {
+.sax-card-icon--blue {
   background: #eff6ff;
   color: #2563eb;
   border-color: #dbeafe;
 }
 
-.sa-card-icon--violet {
+.sax-card-icon--violet {
   background: #f5f3ff;
   color: #7c3aed;
   border-color: #ddd6fe;
 }
 
-.sa-card-title-wrap {
+.sax-card-title-wrap {
   flex: 1;
   min-width: 0;
 }
 
-.sa-card-title {
+.sax-card-title {
   margin: 0 0 0.2rem;
   font-size: 1.05rem;
   font-weight: 750;
@@ -180,14 +181,14 @@
   color: #0f172a;
 }
 
-.sa-card-subtitle {
+.sax-card-subtitle {
   margin: 0;
   font-size: 13.5px;
   color: #64748b;
   line-height: 1.45;
 }
 
-.sa-badge {
+.sax-badge {
   display: inline-flex;
   align-items: center;
   height: 28px;
@@ -199,37 +200,37 @@
   border: 1px solid transparent;
 }
 
-.sa-badge--ok {
+.sax-badge--ok {
   background: #ecfdf5;
   color: #047857;
   border-color: #a7f3d0;
 }
 
-.sa-badge--warn {
+.sax-badge--warn {
   background: #fffbeb;
   color: #b45309;
   border-color: #fde68a;
 }
 
-.sa-badge--danger {
+.sax-badge--danger {
   background: #fef2f2;
   color: #b91c1c;
   border-color: #fecaca;
 }
 
-.sa-badge--muted {
+.sax-badge--muted {
   background: #f8fafc;
   color: #475569;
   border-color: #e2e8f0;
 }
 
-.sa-stat-row {
+.sax-stat-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.75rem;
 }
 
-.sa-stat {
+.sax-stat {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
@@ -239,7 +240,7 @@
   border: 1px solid #e2e8f0;
 }
 
-.sa-stat-label {
+.sax-stat-label {
   font-size: 11.5px;
   font-weight: 700;
   color: #64748b;
@@ -247,14 +248,14 @@
   letter-spacing: 0.05em;
 }
 
-.sa-stat-value {
+.sax-stat-value {
   font-size: 1.05rem;
   font-weight: 750;
   color: #0f172a;
   font-variant-numeric: tabular-nums;
 }
 
-.sa-banner {
+.sax-banner {
   display: flex;
   align-items: center;
   gap: 0.55rem;
@@ -265,25 +266,25 @@
   border: 1px solid transparent;
 }
 
-.sa-banner--info {
+.sax-banner--info {
   background: #eff6ff;
   color: #1d4ed8;
   border-color: #bfdbfe;
 }
 
-.sa-banner--warn {
+.sax-banner--warn {
   background: #fffbeb;
   color: #92400e;
   border-color: #fde68a;
 }
 
-.sa-card-actions {
+.sax-card-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.65rem;
 }
 
-.sa-btn {
+.sax-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -304,28 +305,28 @@
     border-color 0.15s ease;
 }
 
-.sa-btn:disabled {
+.sax-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
   box-shadow: none;
 }
 
-.sa-btn-primary {
+.sax-btn-primary {
   background: linear-gradient(135deg, #2563eb, #1d4ed8);
   color: #fff;
   box-shadow: 0 10px 24px rgba(37, 99, 235, 0.28);
 }
 
-.sa-btn-primary:hover:not(:disabled) {
+.sax-btn-primary:hover:not(:disabled) {
   box-shadow: 0 14px 28px rgba(37, 99, 235, 0.36);
   transform: translateY(-1px);
 }
 
-.sa-btn-primary:active:not(:disabled) {
+.sax-btn-primary:active:not(:disabled) {
   transform: translateY(0);
 }
 
-.sa-btn-ghost {
+.sax-btn-ghost {
   height: 36px;
   padding: 0 0.75rem;
   background: #ffffff;
@@ -334,40 +335,40 @@
   font-size: 13.5px;
 }
 
-.sa-btn-ghost:hover:not(:disabled) {
+.sax-btn-ghost:hover:not(:disabled) {
   background: #f1f5f9;
   border-color: #cbd5e1;
   color: #0f172a;
 }
 
-.sa-spin {
-  animation: saSpin 0.8s linear infinite;
+.sax-spin {
+  animation: saxSpin 0.8s linear infinite;
 }
 
-@keyframes saSpin {
+@keyframes saxSpin {
   to {
     transform: rotate(360deg);
   }
 }
 
-.sa-hint {
+.sax-hint {
   margin: 0;
   font-size: 13.5px;
   color: #64748b;
 }
 
-.sa-hint--ok {
+.sax-hint--ok {
   color: #047857;
   font-weight: 600;
 }
 
-.sa-kv {
+.sax-kv {
   margin: 0;
   display: grid;
   gap: 0;
 }
 
-.sa-kv > div {
+.sax-kv > div {
   display: grid;
   grid-template-columns: minmax(7rem, 38%) 1fr;
   gap: 0.5rem;
@@ -376,18 +377,18 @@
   border-bottom: 1px solid #f1f5f9;
 }
 
-.sa-kv > div:last-child {
+.sax-kv > div:last-child {
   border-bottom: none;
 }
 
-.sa-kv dt {
+.sax-kv dt {
   margin: 0;
   font-size: 13px;
   font-weight: 650;
   color: #64748b;
 }
 
-.sa-kv dd {
+.sax-kv dd {
   margin: 0;
   font-size: 14.5px;
   font-weight: 600;
@@ -395,7 +396,7 @@
   word-break: break-word;
 }
 
-.sa-link-row {
+.sax-link-row {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
@@ -412,13 +413,13 @@
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.sa-link-row:hover {
+.sax-link-row:hover {
   background: #eff6ff;
   border-color: #bfdbfe;
   color: #1d4ed8;
 }
 
-.sa-referral-code {
+.sax-referral-code {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -429,7 +430,7 @@
   border: 1px dashed #cbd5e1;
 }
 
-.sa-referral-code code {
+.sax-referral-code code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 1.15rem;
   font-weight: 750;
@@ -437,13 +438,13 @@
   color: #1d4ed8;
 }
 
-.sa-progress-block {
+.sax-progress-block {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
 }
 
-.sa-progress-meta {
+.sax-progress-meta {
   display: flex;
   justify-content: space-between;
   font-size: 13px;
@@ -451,14 +452,14 @@
   color: #475569;
 }
 
-.sa-progress-bar {
+.sax-progress-bar {
   height: 8px;
   border-radius: 999px;
   background: #e2e8f0;
   overflow: hidden;
 }
 
-.sa-progress-bar > span {
+.sax-progress-bar > span {
   display: block;
   height: 100%;
   border-radius: inherit;
@@ -466,19 +467,19 @@
   transition: width 0.3s ease;
 }
 
-.sa-shortcuts {
+.sax-shortcuts {
   display: grid;
   grid-template-columns: 1fr;
   gap: 0.55rem;
 }
 
 @media (min-width: 640px) {
-  .sa-shortcuts {
+  .sax-shortcuts {
     grid-template-columns: 1fr 1fr;
   }
 }
 
-.sa-shortcut {
+.sax-shortcut {
   display: flex;
   align-items: center;
   gap: 0.65rem;
@@ -493,24 +494,54 @@
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.sa-shortcut span {
+.sax-shortcut span {
   flex: 1;
 }
 
-.sa-shortcut:hover {
+.sax-shortcut:hover {
   border-color: #bfdbfe;
   background: #f8fafc;
   color: #1d4ed8;
   box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
 }
 
-.sa-coming-soon {
+.sax-coming-soon,
+.sax-ops-tip {
   margin: 0.25rem 0 0;
   font-size: 13px;
   color: #94a3b8;
   line-height: 1.45;
 }
 
-.sa-card .cur-sel-label {
+.sax-card .cur-sel-label {
   font-size: 12px;
+}
+
+.sax-card--prefs {
+  grid-column: 1 / -1;
+}
+
+.sax-prefs-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.25rem;
+}
+
+@media (min-width: 720px) {
+  .sax-prefs-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5rem;
+  }
+}
+
+.sax-prefs-control {
+  margin-top: 0.75rem;
+}
+
+.sax-referral-code {
+  padding: 0.65rem 0.85rem;
+}
+
+.sax-referral-code code {
+  font-size: 1rem;
 }

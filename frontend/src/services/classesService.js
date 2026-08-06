@@ -37,6 +37,58 @@ export const createClasse = async (data) => {
 };
 
 /**
+ * Mettre à jour une classe (titulaire, capacité, etc.)
+ * PATCH /api/students/classes/:id/
+ */
+export const updateClasse = async (id, data) => {
+  const response = await api.patch(`/students/classes/${id}/`, data);
+  return response.data;
+};
+
+/**
+ * Supprimer une classe (400 si élèves actifs).
+ * DELETE /api/students/classes/:id/
+ */
+export const deleteClasse = async (id) => {
+  await api.delete(`/students/classes/${id}/`);
+};
+
+/**
+ * Liste des séries (filtrer par niveau optionnel).
+ * GET /api/students/series/?niveau=
+ */
+export const fetchSeries = async (params = {}) => {
+  const response = await api.get('/students/series/', { params });
+  return response.data;
+};
+
+/**
+ * Créer une série.
+ * POST /api/students/series/
+ */
+export const createSerie = async (data) => {
+  const response = await api.post('/students/series/', data);
+  return response.data;
+};
+
+/**
+ * Mettre à jour une série.
+ * PATCH /api/students/series/:id/
+ */
+export const updateSerie = async (id, data) => {
+  const response = await api.patch(`/students/series/${id}/`, data);
+  return response.data;
+};
+
+/**
+ * Supprimer une série (400 si classes actives).
+ * DELETE /api/students/series/:id/
+ */
+export const deleteSerie = async (id) => {
+  await api.delete(`/students/series/${id}/`);
+};
+
+/**
  * Récupérer la liste des élèves paginée et filtrée
  * GET /api/students/?classe=&niveau=&status=&search=&page=&page_size=
  */
@@ -68,11 +120,22 @@ export const fetchNiveaux = async () => {
   return response.data;
 };
 
+/**
+ * Créer un niveau
+ * POST /api/students/niveaux/
+ */
+export const createNiveau = async (data) => {
+  const response = await api.post('/students/niveaux/', data);
+  return response.data;
+};
+
 export default {
   fetchClassesList,
   fetchClasseDetail,
   createClasse,
+  updateClasse,
   fetchStudentsList,
   fetchStudentDetail,
   fetchNiveaux,
+  createNiveau,
 };

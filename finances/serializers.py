@@ -24,13 +24,14 @@ class TransactionListSerializer(serializers.ModelSerializer):
     class Meta:
         model  = Transaction
         fields = [
-            'id', 'uuid', 'receipt_number',
+            'id', 'uuid', 'receipt_number', 'tx_type',
             'student', 'student_nom', 'student_matricule',
             'fee_type', 'fee_type_nom',
             'amount', 'payment_method', 'payment_method_display',
             'recorded_by', 'recorded_by_nom',
             'status', 'status_display',
             'academic_year', 'signed_at', 'created_at',
+            'reverses_tx', 'cancelled_by_tx',
         ]
 
     def get_recorded_by_nom(self, obj):
@@ -41,8 +42,8 @@ class TransactionDetailSerializer(TransactionListSerializer):
     """Serializer complet pour le détail (inclut hash/signature)."""
     class Meta(TransactionListSerializer.Meta):
         fields = TransactionListSerializer.Meta.fields + [
-            'previous_hash', 'hash', 'signature',
-            'notes', 'offline_uuid', 'cancelled_by_tx',
+            'previous_hash', 'hash', 'signature', 'payload_json',
+            'notes', 'offline_uuid',
         ]
 
 

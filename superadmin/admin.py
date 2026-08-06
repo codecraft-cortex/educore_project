@@ -8,6 +8,7 @@ from django.utils.html import format_html
 from django.db.models import Sum, Count
 from django.utils import timezone
 from schools.models import School, Subscription, Referral
+from superadmin.models import Ticket
 
 
 # ─────────────────────────────────────────────
@@ -30,7 +31,7 @@ class EduCoreAdminSite(AdminSite):
                                   ).count(),
                 'mrr':            Subscription.objects.filter(
                                       is_active=True, end_date__gte=now,
-                                      plan__in=('monthly_classic','monthly_loyalty')
+                                      duration_months=1
                                   ).aggregate(t=Sum('amount_paid'))['t'] or 0,
                 'early_slots':    max(0, 20 - School.objects.filter(is_early_adopter=True).count()),
             })
@@ -108,10 +109,8 @@ class SchoolAdmin(admin.ModelAdmin):
         sub = getattr(obj, 'subscription', None)
         if not sub: return '—'
         colors = {
-            'monthly_classic': '#64748B',
-            'monthly_loyalty': '#059669',
-            'annual_standard': '#1B4FD8',
-            'annual_promo':    '#7C3AED',
+            'classic': '#64748B',
+            'sandbox': '#0EA5E9',
         }
         color = colors.get(sub.plan, '#64748B')
         return format_html(
@@ -133,11 +132,20 @@ class SchoolAdmin(admin.ModelAdmin):
     early_tag.short_description = "Early"
 
 
+@admin.register(Ticket, site=educore_admin)
+class TicketAdmin(admin.ModelAdmin):
+    list_display = ['subject', 'school', 'status', 'created_at']
+    list_filter = ['status', 'created_at']
+    search_fields = ['subject', 'message', 'school__name']
+    readonly_fields = ['created_at', 'updated_at']
+    list_per_page = 25
+
+
 @admin.register(Subscription, site=educore_admin)
 class SubscriptionAdmin(admin.ModelAdmin):
-    list_display  = ['school', 'plan_tag', 'end_date', 'is_active',
+    list_display  = ['school', 'plan_tag', 'duration_months', 'end_date', 'is_active',
                      'status_tag', 'amount_paid', 'renewal_count', 'loyalty_active']
-    list_filter   = ['plan', 'is_active', 'loyalty_active', 'is_first_payment']
+    list_filter   = ['plan', 'duration_months', 'is_active', 'loyalty_active', 'is_first_payment']
     search_fields = ['school__name', 'school__subdomain']
     readonly_fields = [
         'is_currently_active', 'is_in_grace_period', 'is_expired',
@@ -148,10 +156,8 @@ class SubscriptionAdmin(admin.ModelAdmin):
 
     def plan_tag(self, obj):
         colors = {
-            'monthly_classic': '#64748B',
-            'monthly_loyalty': '#059669',
-            'annual_standard': '#1B4FD8',
-            'annual_promo':    '#7C3AED',
+            'classic': '#64748B',
+            'sandbox': '#0EA5E9',
         }
         color = colors.get(obj.plan, '#64748B')
         return format_html(

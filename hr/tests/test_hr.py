@@ -63,6 +63,26 @@ class PersonnelAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_list_syncs_teacher_userschool_into_personnel(self):
+        """Un enseignant affilié (UserSchool) apparaît en RH même sans fiche manuelle."""
+        self.teacher.first_name = 'Paul'
+        self.teacher.last_name = 'Mbarga'
+        self.teacher.save(update_fields=['first_name', 'last_name'])
+        client = auth_client(self.admin, school=self.school, role='admin')
+        response = client.get('/api/hr/personnel/')
+        self.assertEqual(response.status_code, 200)
+        results = response.data['results'] if isinstance(response.data, dict) else response.data
+        names = [p.get('nom_complet', '') for p in results]
+        self.assertTrue(
+            any('Mbarga' in n and 'Paul' in n for n in names),
+            names,
+        )
+        self.assertTrue(
+            Personnel.objects.filter(
+                school=self.school, user=self.teacher, type_personnel='enseignant',
+            ).exists()
+        )
+
 
 @override_settings(ALLOWED_HOSTS=['*'])
 class AbsenceAPITests(TestCase):

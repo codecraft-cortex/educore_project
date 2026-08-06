@@ -27,7 +27,7 @@ const ReportCards = () => {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([fetchClassesList({ active: true }), fetchPeriodes()])
+    Promise.all([fetchClassesList({ active: true }), fetchPeriodes({ emises: 1 })])
       .then(([cls, per]) => {
         const classList = Array.isArray(cls) ? cls : cls.results || [];
         const periodeList = Array.isArray(per) ? per : per.results || [];
@@ -150,6 +150,7 @@ const ReportCards = () => {
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.average')}</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.rank')}</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.mention')}</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('academics.decision')}</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">{t('common.signature')}</th>
                 <th className="px-6 py-3" />
               </tr>
@@ -164,6 +165,11 @@ const ReportCards = () => {
                   <td className="px-6 py-4 text-sm">{b.moyenne_generale ?? '—'}</td>
                   <td className="px-6 py-4 text-sm">{b.rang ?? '—'}</td>
                   <td className="px-6 py-4 text-sm">{b.mention || '—'}</td>
+                  <td className="px-6 py-4 text-sm">
+                    {b.periode_type === 'annuel' && b.decision
+                      ? t(`academics.decision_${b.decision}`, { defaultValue: b.decision })
+                      : '—'}
+                  </td>
                   <td className="px-6 py-4 text-sm">
                     {b.signature_date ? formatDate(b.signature_date, dateLocale) : t('academics.notSigned')}
                   </td>
@@ -181,7 +187,7 @@ const ReportCards = () => {
               ))}
               {bulletins.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-6 py-10 text-center text-sm text-gray-400">
+                  <td colSpan={7} className="px-6 py-10 text-center text-sm text-gray-400">
                     {t('academics.noReportCards')}
                   </td>
                 </tr>

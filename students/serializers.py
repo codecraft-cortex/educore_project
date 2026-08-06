@@ -1,12 +1,15 @@
 """
 EduCore – Serializers Students complets
 """
+from decimal import Decimal
+
+from django.db.models import Sum
 from rest_framework import serializers
 
 from accounts.models import CustomUser
 from core.serializers import TenantScopedFieldsMixin
 from .catalog_service import validate_student_classe
-from .models import Niveau, Serie, Classe, Matiere, Student, PeriodeEvaluation, Note, Bulletin
+from .models import Niveau, Serie, Classe, Matiere, Student, PeriodeEvaluation, Note, Bulletin, HonorRollAward
 
 
 class NiveauSerializer(serializers.ModelSerializer):
@@ -98,13 +101,26 @@ class MatiereSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     class Meta:
         model  = Matiere
         fields = [
-            'id', 'nom', 'code', 'coefficient', 'label_en',
+            'id', 'nom', 'code', 'coefficient', 'taux_horaire', 'label_en',
             'classe', 'classe_nom', 'catalog_subject', 'catalog_subject_code',
             'enseignant', 'enseignant_nom',
             'enseignants', 'enseignants_detail',
             'is_active', 'created_at',
         ]
         read_only_fields = ['id', 'created_at']
+
+    def validate_coefficient(self, value):
+        if value is None:
+            return value
+        v = float(value)
+        if v < 1 or v > 10:
+            raise serializers.ValidationError("Le coefficient doit être entre 1 et 10.")
+        return value
+
+    def validate_taux_horaire(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Le taux horaire ne peut pas être négatif.")
+        return value
 
     def get_enseignant_nom(self, obj):
         if obj.enseignant:
@@ -182,6 +198,7 @@ class MatiereSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
 class StudentListSerializer(serializers.ModelSerializer):
     classe_nom  = serializers.CharField(source='classe.nom', read_only=True)
     nom_complet = serializers.CharField(read_only=True)
+    payment_status = serializers.SerializerMethodField()
 
     class Meta:
         model  = Student
@@ -189,8 +206,36 @@ class StudentListSerializer(serializers.ModelSerializer):
             'id', 'matricule', 'nom', 'prenom', 'nom_complet',
             'sexe', 'classe', 'classe_nom', 'education_system', 'track',
             'is_redoublant', 'status', 'is_active', 'created_at',
+            'payment_status',
         ]
-        read_only_fields = ['id', 'created_at']
+        read_only_fields = ['id', 'created_at', 'payment_status']
+
+    def get_payment_status(self, obj):
+        """
+        Statut scolarité pour la liste élèves :
+        unpaid | late | up_to_date
+        """
+        paid = getattr(obj, '_scolarite_paid', None)
+        if paid is None:
+            try:
+                from finances.models import Transaction
+                paid = (
+                    Transaction.objects.for_school(obj.school)
+                    .confirmed_payments()
+                    .filter(student=obj, fee_type__name__iexact='Scolarité')
+                    .aggregate(total=Sum('amount'))['total']
+                ) or 0
+            except Exception:
+                paid = 0
+
+        paid = Decimal(str(paid))
+        if paid <= 0:
+            return 'unpaid'
+
+        expected = self.context.get('scolarite_expected')
+        if expected is not None and paid < Decimal(str(expected)):
+            return 'late'
+        return 'up_to_date'
 
 
 class StudentDetailSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
@@ -198,6 +243,8 @@ class StudentDetailSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
     niveau_nom    = serializers.CharField(source='classe.niveau.nom', read_only=True)
     nom_complet   = serializers.CharField(read_only=True)
     solde         = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    photo         = serializers.ImageField(required=False, allow_null=True, write_only=False)
+    photo_url     = serializers.SerializerMethodField()
     tenant_scoped_fields = {
         'classe': lambda school: Classe.objects.for_school(school),
     }
@@ -207,14 +254,38 @@ class StudentDetailSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
         fields = [
             'id', 'matricule', 'nom', 'prenom', 'nom_complet',
             'sexe', 'date_naissance', 'lieu_naissance', 'nationalite',
-            'photo', 'education_system', 'track', 'is_redoublant',
+            'photo', 'photo_url', 'education_system', 'track', 'is_redoublant',
             'classe', 'classe_nom', 'niveau_nom',
             'annee_scolaire', 'date_inscription', 'status', 'is_active',
             'champs_custom', 'solde',
             'nom_parent', 'phone_parent', 'email_parent', 'profession_parent',
             'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'date_inscription', 'solde', 'created_at', 'updated_at']
+        read_only_fields = [
+            'id', 'date_inscription', 'solde', 'created_at', 'updated_at', 'photo_url',
+        ]
+
+    def get_photo_url(self, obj):
+        from core.media import student_photo_api_url
+        return student_photo_api_url(obj, self.context.get('request'))
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Expose l'URL API privée sous `photo` (compat frontend) + photo_url
+        api_url = data.get('photo_url')
+        data['photo'] = api_url
+        return data
+
+    def validate_photo(self, value):
+        if value in (None, ''):
+            return value
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from core.media import validate_student_photo_upload
+        try:
+            validate_student_photo_upload(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return value
 
     def validate_matricule(self, value):
         request = self.context.get('request')
@@ -225,6 +296,25 @@ class StudentDetailSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
         if qs.exists():
             raise serializers.ValidationError(f"Le matricule '{value}' existe déjà.")
         return value
+
+    def validate_champs_custom(self, value):
+        import json
+        if value in (None, ''):
+            return {}
+        if isinstance(value, str):
+            try:
+                value = json.loads(value) if value.strip() else {}
+            except json.JSONDecodeError as exc:
+                raise serializers.ValidationError('JSON invalide pour champs_custom.') from exc
+        if not isinstance(value, dict):
+            raise serializers.ValidationError('champs_custom doit être un objet clé/valeur.')
+        cleaned = {}
+        for k, v in value.items():
+            key = str(k).strip()[:80]
+            if not key:
+                continue
+            cleaned[key] = '' if v is None else str(v)[:500]
+        return cleaned
 
     def validate(self, data):
         request = self.context.get('request')
@@ -260,13 +350,39 @@ class StudentDetailSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
 
 
 class PeriodeEvaluationSerializer(serializers.ModelSerializer):
+    is_emise = serializers.SerializerMethodField()
+
     class Meta:
         model  = PeriodeEvaluation
         fields = [
             'id', 'nom', 'type_periode', 'numero', 'annee_scolaire',
-            'date_debut', 'date_fin', 'is_active', 'is_closed', 'created_at',
+            'date_debut', 'date_fin', 'is_active', 'is_closed', 'is_emise', 'created_at',
         ]
-        read_only_fields = ['id', 'created_at']
+        read_only_fields = ['id', 'created_at', 'is_emise']
+        extra_kwargs = {
+            'annee_scolaire': {'required': False, 'allow_blank': True},
+        }
+
+    def get_is_emise(self, obj):
+        request = self.context.get('request')
+        school = getattr(request, 'school', None) if request else None
+        if school is None:
+            school = getattr(obj, 'school', None)
+        if school is None:
+            return False
+        from students.period_structure import is_periode_emise
+        return is_periode_emise(school, obj)
+
+    def validate(self, data):
+        year = (data.get('annee_scolaire') or '').strip()
+        if not year:
+            request = self.context.get('request')
+            school = getattr(request, 'school', None) if request else None
+            from schools.academic_year import resolve_current_year
+            data['annee_scolaire'] = resolve_current_year(school)
+        else:
+            data['annee_scolaire'] = year
+        return data
 
 
 class NoteSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
@@ -304,8 +420,14 @@ class NoteSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
             )
         # Vérifier que la période n'est pas clôturée
         periode = data.get('periode')
+        if periode is None and self.instance is not None:
+            periode = self.instance.periode
         if periode and periode.is_closed:
             raise serializers.ValidationError("Cette période d'évaluation est clôturée.")
+        if periode and periode.type_periode != 'sequence':
+            raise serializers.ValidationError(
+                "Les notes ne peuvent être saisies que sur une séquence."
+            )
         return data
 
 
@@ -352,6 +474,17 @@ class BulkNoteSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"notes": f"Élèves introuvables dans cette école : {missing}"}
                 )
+        periode_id = data.get('periode_id')
+        if school and periode_id:
+            periode = PeriodeEvaluation.objects.for_school(school).filter(pk=periode_id).first()
+            if periode and periode.type_periode != 'sequence':
+                raise serializers.ValidationError(
+                    {"periode_id": "Les notes ne peuvent être saisies que sur une séquence."}
+                )
+            if periode and periode.is_closed:
+                raise serializers.ValidationError(
+                    {"periode_id": "Cette période d'évaluation est clôturée."}
+                )
         return data
 
 
@@ -359,6 +492,7 @@ class BulletinSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     student_nom       = serializers.CharField(source='student.nom_complet', read_only=True)
     student_matricule = serializers.CharField(source='student.matricule', read_only=True)
     periode_nom       = serializers.CharField(source='periode.nom', read_only=True)
+    periode_type      = serializers.CharField(source='periode.type_periode', read_only=True)
     classe_nom        = serializers.CharField(source='classe.nom', read_only=True)
     notes_detail      = serializers.SerializerMethodField()
     tenant_scoped_fields = {
@@ -371,14 +505,14 @@ class BulletinSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
         model  = Bulletin
         fields = [
             'id', 'uuid', 'student', 'student_nom', 'student_matricule',
-            'periode', 'periode_nom', 'classe', 'classe_nom',
+            'periode', 'periode_nom', 'periode_type', 'classe', 'classe_nom',
             'moyenne_generale', 'rang', 'effectif_classe', 'mention',
-            'appreciation_generale',
+            'appreciation_generale', 'decision',
             'absences_justifiees', 'absences_injustifiees', 'retards',
             'signe_par', 'signature_date', 'signature_hash',
             'pdf_path', 'generated_at', 'notes_detail', 'created_at',
         ]
-        read_only_fields = ['id', 'uuid', 'created_at', 'generated_at']
+        read_only_fields = ['id', 'uuid', 'created_at', 'generated_at', 'decision']
 
     def get_notes_detail(self, obj):
         notes = Note.objects.for_school(obj.school).filter(
@@ -387,11 +521,63 @@ class BulletinSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
         return NoteSerializer(notes, many=True).data
 
 
+class HonorRollEligibleSerializer(serializers.Serializer):
+    bulletin_id = serializers.IntegerField()
+    student_id = serializers.IntegerField()
+    student_nom = serializers.CharField()
+    student_matricule = serializers.CharField()
+    moyenne_generale = serializers.DecimalField(max_digits=5, decimal_places=2)
+    rang = serializers.IntegerField(allow_null=True)
+    effectif_classe = serializers.IntegerField(allow_null=True)
+    mention = serializers.CharField(allow_blank=True)
+    suggested_reason = serializers.CharField()
+
+
+class HonorRollAwardSerializer(serializers.ModelSerializer):
+    student_nom = serializers.CharField(source='student.nom_complet', read_only=True)
+    student_matricule = serializers.CharField(source='student.matricule', read_only=True)
+    periode_nom = serializers.CharField(source='periode.nom', read_only=True)
+    classe_nom = serializers.CharField(source='classe.nom', read_only=True)
+    issued_by_nom = serializers.SerializerMethodField()
+    criterion_display = serializers.CharField(source='get_criterion_display', read_only=True)
+
+    class Meta:
+        model = HonorRollAward
+        fields = [
+            'id', 'uuid', 'student', 'student_nom', 'student_matricule',
+            'classe', 'classe_nom', 'periode', 'periode_nom', 'bulletin',
+            'criterion', 'criterion_display', 'criterion_top_n', 'criterion_min_average',
+            'reason', 'moyenne', 'rang', 'effectif_classe', 'mention',
+            'issued_by', 'issued_by_nom', 'issued_at', 'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_issued_by_nom(self, obj):
+        if not obj.issued_by:
+            return ''
+        return obj.issued_by.get_full_name() or obj.issued_by.username
+
+
+class HonorRollIssueSerializer(serializers.Serializer):
+    classe_id = serializers.IntegerField()
+    periode_id = serializers.IntegerField()
+    criterion = serializers.ChoiceField(choices=['top_n', 'min_average'])
+    top_n = serializers.IntegerField(required=False, default=5, min_value=1, max_value=50)
+    min_average = serializers.DecimalField(
+        required=False, max_digits=5, decimal_places=2, default=Decimal('12.00'),
+        min_value=Decimal('0'), max_value=Decimal('20'),
+    )
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+    student_ids = serializers.ListField(
+        child=serializers.IntegerField(), required=False, allow_empty=True,
+    )
+
+
 class ImportCSVSerializer(serializers.Serializer):
     """Serializer pour l'import Excel d'élèves."""
     fichier     = serializers.FileField()
     classe_id   = serializers.IntegerField(required=False, allow_null=True)
-    annee_scolaire = serializers.CharField(max_length=9, default='2025-2026')
+    annee_scolaire = serializers.CharField(max_length=9, required=False, allow_blank=True)
     maj_existants  = serializers.BooleanField(default=False,
                     help_text="Mettre à jour les élèves existants (par matricule)")
 
@@ -402,6 +588,17 @@ class ImportCSVSerializer(serializers.Serializer):
         if value.size > 5 * 1024 * 1024:  # 5 Mo max
             raise serializers.ValidationError("Fichier trop volumineux (max 5 Mo).")
         return value
+
+    def validate(self, data):
+        year = (data.get('annee_scolaire') or '').strip()
+        if not year:
+            request = self.context.get('request')
+            school = getattr(request, 'school', None) if request else None
+            from schools.academic_year import resolve_current_year
+            data['annee_scolaire'] = resolve_current_year(school)
+        else:
+            data['annee_scolaire'] = year
+        return data
 
     def validate_classe_id(self, value):
         if value is None:

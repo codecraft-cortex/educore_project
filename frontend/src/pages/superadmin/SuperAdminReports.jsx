@@ -49,7 +49,7 @@ const SuperAdminReports = () => {
       </div>
 
       <div className="glass-panel p-5 space-y-3">
-        <h2 className="text-white font-bold">{t('superadmin.alerts')}</h2>
+        <h2 className="text-slate-900 font-bold">{t('superadmin.alerts')}</h2>
         {(stats?.alertes || []).length === 0 ? (
           <p className="text-slate-500 text-sm">{t('superadmin.noAlerts')}</p>
         ) : (

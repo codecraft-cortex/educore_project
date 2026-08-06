@@ -1,6 +1,12 @@
 import React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { isPortalRole } from '../utils/portal';
+
+function roleAllowed(effectiveRole, allowedRoles) {
+  if (!effectiveRole || !allowedRoles) return false;
+  return allowedRoles.includes(effectiveRole);
+}
 
 const ProtectedRoute = ({ allowedRoles, requireSchool = true }) => {
   const { user, loading, activeSchool, effectiveRole } = useAuth();
@@ -15,30 +21,40 @@ const ProtectedRoute = ({ allowedRoles, requireSchool = true }) => {
   }
 
   if (!user) {
+    if (location.pathname.startsWith('/superadmin')) {
+      return <Navigate to="/login/platform" replace state={{ from: location }} />;
+    }
     return <Navigate to="/login" replace />;
   }
 
-  const isPlatformAdmin =
-    Boolean(user?.is_platform_admin) ||
-    Boolean(user?.is_superuser) ||
-    user?.role === 'super_admin';
+  const isSuperAdmin = user?.role === 'super_admin';
 
   if (
     requireSchool &&
-    !isPlatformAdmin &&
     !activeSchool &&
     location.pathname !== '/select-school'
   ) {
-    return <Navigate to="/select-school" replace />;
+    // Superadmin sans école → console SA, pas select-school école
+    if (isSuperAdmin && allowedRoles?.length === 1 && allowedRoles[0] === 'super_admin') {
+      // ok
+    } else if (isSuperAdmin && !allowedRoles) {
+      return <Navigate to="/superadmin" replace />;
+    } else {
+      return <Navigate to="/select-school" replace />;
+    }
   }
 
   if (allowedRoles) {
-    // Créateur / ops plateforme : accès total (école + console)
-    if (isPlatformAdmin) {
+    if (allowedRoles.length === 1 && allowedRoles[0] === 'super_admin') {
+      if (!isSuperAdmin) {
+        return <Navigate to="/unauthorized" replace />;
+      }
       return <Outlet />;
     }
-    const roleOk = effectiveRole && allowedRoles.includes(effectiveRole);
-    if (!roleOk) {
+    if (!roleAllowed(effectiveRole, allowedRoles)) {
+      if (isPortalRole(effectiveRole)) {
+        return <Navigate to="/portal" replace />;
+      }
       return <Navigate to="/unauthorized" replace />;
     }
   }

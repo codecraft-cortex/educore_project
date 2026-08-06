@@ -1,7 +1,34 @@
 import api from './api';
 
+export const fetchSchoolAcademicYears = async (params = {}) => {
+  const { data } = await api.get('/schools/academic-years/', { params });
+  return data;
+};
+
+export const setCurrentSchoolAcademicYear = async (yearId) => {
+  const { data } = await api.patch(`/schools/academic-years/${yearId}/`, {
+    is_current: true,
+  });
+  return data;
+};
+
+export const updateSchoolAcademicYear = async (yearId, payload) => {
+  const { data } = await api.patch(`/schools/academic-years/${yearId}/`, payload);
+  return data;
+};
+
+export const createSchoolAcademicYear = async (payload) => {
+  const { data } = await api.post('/schools/academic-years/', payload);
+  return data;
+};
+
 export const fetchPeriodes = async (params = {}) => {
   const { data } = await api.get('/students/periodes/', { params });
+  return data;
+};
+
+export const updatePeriode = async (id, payload) => {
+  const { data } = await api.patch(`/students/periodes/${id}/`, payload);
   return data;
 };
 
@@ -20,6 +47,88 @@ export const bulkSaveNotes = async (payload) => {
   return data;
 };
 
+export const downloadNotesTemplate = async () => {
+  const { data } = await api.get('/students/notes/import/', { responseType: 'blob' });
+  return data;
+};
+
+export const importNotesFile = async (file) => {
+  const formData = new FormData();
+  formData.append('fichier', file);
+  const { data } = await api.post('/students/notes/import/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+};
+
+export const downloadStructureTemplate = async () => {
+  const { data } = await api.get('/students/structure/import/', { responseType: 'blob' });
+  return data;
+};
+
+export const importStructureFile = async (file, majExistants = true) => {
+  const formData = new FormData();
+  formData.append('fichier', file);
+  formData.append('maj_existants', majExistants ? 'true' : 'false');
+  const { data } = await api.post('/students/structure/import/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+};
+
+export const downloadMatieresTemplate = async () => {
+  const { data } = await api.get('/students/matieres/import/', { responseType: 'blob' });
+  return data;
+};
+
+export const importMatieresFile = async (file, majExistants = true) => {
+  const formData = new FormData();
+  formData.append('fichier', file);
+  formData.append('maj_existants', majExistants ? 'true' : 'false');
+  const { data } = await api.post('/students/matieres/import/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+};
+
+export const downloadPeriodesTemplate = async () => {
+  const { data } = await api.get('/students/periodes/import/', { responseType: 'blob' });
+  return data;
+};
+
+export const importPeriodesFile = async (file, majExistants = true) => {
+  const formData = new FormData();
+  formData.append('fichier', file);
+  formData.append('maj_existants', majExistants ? 'true' : 'false');
+  const { data } = await api.post('/students/periodes/import/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+};
+
+export const downloadAttendanceTemplate = async () => {
+  const { data } = await api.get('/attendance/import/', { responseType: 'blob' });
+  return data;
+};
+
+export const importAttendanceFile = async (file) => {
+  const formData = new FormData();
+  formData.append('fichier', file);
+  const { data } = await api.post('/attendance/import/', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+};
+
+export const updateNote = async (id, payload) => {
+  const { data } = await api.patch(`/students/notes/${id}/`, payload);
+  return data;
+};
+
+export const deleteNote = async (id) => {
+  await api.delete(`/students/notes/${id}/`);
+};
+
 export const fetchAttendanceDetail = async (params) => {
   const { data } = await api.get('/attendance/detail/', { params });
   return data;
@@ -27,6 +136,19 @@ export const fetchAttendanceDetail = async (params) => {
 
 export const saveBulkAttendance = async (payload) => {
   const { data } = await api.post('/attendance/', payload);
+  return data;
+};
+
+export const fetchAttendanceSessions = async (params = {}) => {
+  const { data } = await api.get('/attendance/sessions/', { params });
+  return data;
+};
+
+export const downloadAttendanceExport = async (params = {}) => {
+  const { data } = await api.get('/attendance/export/', {
+    params,
+    responseType: 'blob',
+  });
   return data;
 };
 
@@ -47,6 +169,32 @@ export const signBulletin = async (id) => {
 
 export const downloadBulletinPdf = async (id) => {
   const { data } = await api.get(`/students/bulletins/${id}/download/`, {
+    responseType: 'blob',
+  });
+  return data;
+};
+
+export const fetchHonorRollEligible = async (params = {}) => {
+  const { data } = await api.get('/students/honor-roll/eligible/', { params });
+  return data;
+};
+
+export const issueHonorRoll = async (payload) => {
+  const { data } = await api.post('/students/honor-roll/issue/', payload);
+  return data;
+};
+
+export const fetchHonorRollAwards = async (params = {}) => {
+  const { data } = await api.get('/students/honor-roll/', { params });
+  return data;
+};
+
+export const revokeHonorRoll = async (id) => {
+  await api.delete(`/students/honor-roll/${id}/`);
+};
+
+export const downloadHonorRollPdf = async (id) => {
+  const { data } = await api.get(`/students/honor-roll/${id}/download/`, {
     responseType: 'blob',
   });
   return data;

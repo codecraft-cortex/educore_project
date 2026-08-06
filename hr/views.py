@@ -1,34 +1,54 @@
 """
 EduCore – Vues (Views) RH
 """
-from rest_framework import generics, filters
+from decimal import Decimal, InvalidOperation
+
 from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import filters, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
-from core.permissions import IsSchoolAdmin, IsAccountant
-from .models import Personnel, Contrat, AbsencePersonnel, FichePaie
+from rest_framework.response import Response
+
+from core.filters import CappedSearchFilter
+from core.permissions import (
+    IsSchoolAdmin,
+    IsAccountant,
+    AdminWriteAccountantReadMixin,
+    IsTeacherOrAbove,
+    active_role,
+)
+from .models import Personnel, Contrat, AbsencePersonnel, FichePaie, HeureEnseignee
 from .serializers import (
     PersonnelSerializer, PersonnelListSerializer,
     ContratSerializer, AbsencePersonnelSerializer,
-    FichePaieSerializer
+    FichePaieSerializer, HeureEnseigneeSerializer,
 )
-from rest_framework.response import Response
-from rest_framework.decorators import action
-from rest_framework import viewsets
+from .payroll import (
+    adjust_heure,
+    confirm_heures,
+    generate_heures_from_edt,
+    generate_paie_for_school,
+)
 
 
-class PersonnelViewSet(viewsets.ModelViewSet):
+class PersonnelViewSet(AdminWriteAccountantReadMixin, viewsets.ModelViewSet):
     """
     CRUD pour le personnel.
+    Lecture : comptable+ ; écriture : admin.
     """
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
-    filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
+    filter_backends = [DjangoFilterBackend, CappedSearchFilter, filters.OrderingFilter]
     search_fields = ['nom', 'prenom', 'matricule', 'poste']
     filterset_fields = ['type_personnel', 'statut', 'is_active']
-    ordering_fields = ['nom', 'date_embauche']
+    ordering_fields = ['nom', 'date_embauche', 'prenom', 'created_at']
     ordering = ['nom']
 
     def get_queryset(self):
-        return Personnel.objects.for_school(self.request.school)
+        school = self.request.school
+        if school and self.action == 'list':
+            from .services import sync_school_personnel
+            sync_school_personnel(school)
+        return Personnel.objects.for_school(school)
 
     def get_serializer_class(self):
         if self.action == 'list':
@@ -39,9 +59,10 @@ class PersonnelViewSet(viewsets.ModelViewSet):
         serializer.save(school=self.request.school)
 
 
-class ContratViewSet(viewsets.ModelViewSet):
+class ContratViewSet(AdminWriteAccountantReadMixin, viewsets.ModelViewSet):
     """
     CRUD pour les contrats.
+    Lecture : comptable+ ; écriture : admin.
     """
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
     serializer_class = ContratSerializer
@@ -57,9 +78,10 @@ class ContratViewSet(viewsets.ModelViewSet):
         serializer.save(school=self.request.school)
 
 
-class AbsencePersonnelViewSet(viewsets.ModelViewSet):
+class AbsencePersonnelViewSet(AdminWriteAccountantReadMixin, viewsets.ModelViewSet):
     """
     CRUD pour les absences du personnel.
+    Lecture : comptable+ ; écriture : admin.
     """
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
     serializer_class = AbsencePersonnelSerializer
@@ -93,11 +115,10 @@ class AbsencePersonnelViewSet(viewsets.ModelViewSet):
         return Response({'status': 'Absence refusée'})
 
 
-class FichePaieViewSet(viewsets.ModelViewSet):
+class FichePaieViewSet(AdminWriteAccountantReadMixin, viewsets.ModelViewSet):
     """
-    CRUD pour les fiches de paie.
+    Fiches de paie — lecture comptable ; écriture admin.
     """
-    permission_classes = [IsAuthenticated, IsAccountant]
     serializer_class = FichePaieSerializer
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = ['mois', 'annee', 'is_paid', 'personnel']
@@ -105,7 +126,9 @@ class FichePaieViewSet(viewsets.ModelViewSet):
     ordering = ['-annee', '-mois']
 
     def get_queryset(self):
-        return FichePaie.objects.for_school(self.request.school)
+        return FichePaie.objects.for_school(self.request.school).prefetch_related(
+            'lignes_horaires', 'lignes_horaires__matiere', 'lignes_horaires__classe',
+        )
 
     def perform_create(self, serializer):
         serializer.save(school=self.request.school)
@@ -115,13 +138,137 @@ class FichePaieViewSet(viewsets.ModelViewSet):
         """Action personnalisée pour marquer une fiche de paie comme payée."""
         fiche = self.get_object()
         fiche.is_paid = True
-        
-        # Enregistrer le mode de paiement si fourni
         payment_method = request.data.get('payment_method')
         if payment_method:
-             fiche.payment_method = payment_method
-             
+            fiche.payment_method = payment_method
         from django.utils import timezone
         fiche.paid_at = timezone.now()
         fiche.save()
         return Response({'status': 'Fiche de paie marquée comme payée'})
+
+    @action(detail=False, methods=['post'], url_path='generer')
+    def generer(self, request):
+        """Génère les fiches selon school.mode_paie (fixe ou horaire)."""
+        if active_role(request) != 'admin':
+            return Response({'error': 'Réservé à l\'administrateur.'}, status=403)
+        try:
+            mois = int(request.data.get('mois'))
+            annee = int(request.data.get('annee'))
+        except (TypeError, ValueError):
+            return Response({'error': 'mois et annee sont requis.'}, status=400)
+        personnel_ids = request.data.get('personnel_ids')
+        result = generate_paie_for_school(
+            request.school, mois, annee, personnel_ids=personnel_ids,
+        )
+        return Response(result, status=201)
+
+
+class HeureEnseigneeViewSet(viewsets.ModelViewSet):
+    """
+    Heures enseignées : génération EDT, confirmation enseignant, ajustement admin.
+    """
+    serializer_class = HeureEnseigneeSerializer
+    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filterset_fields = ['statut', 'enseignant', 'matiere', 'source', 'date']
+    ordering_fields = ['date', 'heure_debut']
+    ordering = ['-date', 'heure_debut']
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
+
+    def get_permissions(self):
+        if self.action in ('generer_edt', 'destroy'):
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        if self.action in ('create', 'partial_update', 'update'):
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsTeacherOrAbove()]
+
+    def get_queryset(self):
+        qs = HeureEnseignee.objects.for_school(self.request.school).select_related(
+            'matiere', 'matiere__classe', 'enseignant', 'confirme_par',
+        )
+        role = active_role(self.request)
+        if role == 'teacher':
+            qs = qs.filter(enseignant=self.request.user)
+        # Filtres mois/année optionnels
+        mois = self.request.query_params.get('mois')
+        annee = self.request.query_params.get('annee')
+        if mois:
+            qs = qs.filter(date__month=int(mois))
+        if annee:
+            qs = qs.filter(date__year=int(annee))
+        return qs
+
+    def perform_create(self, serializer):
+        serializer.save(school=self.request.school)
+
+    @action(detail=False, methods=['post'], url_path='generer-edt')
+    def generer_edt(self, request):
+        try:
+            mois = int(request.data.get('mois'))
+            annee = int(request.data.get('annee'))
+        except (TypeError, ValueError):
+            return Response({'error': 'mois et annee sont requis.'}, status=400)
+        try:
+            result = generate_heures_from_edt(request.school, mois, annee)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=400)
+        return Response(result, status=201)
+
+    @action(detail=False, methods=['post'], url_path='confirmer')
+    def confirmer(self, request):
+        ids = request.data.get('ids') or []
+        if not isinstance(ids, list) or not ids:
+            return Response({'error': 'ids (liste) est requis.'}, status=400)
+        try:
+            ids = [int(i) for i in ids]
+        except (TypeError, ValueError):
+            return Response({'error': 'ids invalides.'}, status=400)
+        as_admin = active_role(request) == 'admin'
+        count = confirm_heures(
+            request.school, ids, request.user, as_admin=as_admin,
+        )
+        return Response({'confirmed': count})
+
+    def partial_update(self, request, *args, **kwargs):
+        heure = self.get_object()
+        data = request.data
+        debut = data.get('heure_debut')
+        fin = data.get('heure_fin')
+        duree = data.get('duree_heures')
+        notes = data.get('notes')
+        statut = data.get('statut')
+
+        if statut == HeureEnseignee.STATUT_ANNULEE:
+            heure.statut = HeureEnseignee.STATUT_ANNULEE
+            if notes is not None:
+                heure.notes = notes
+            heure.save()
+            return Response(HeureEnseigneeSerializer(heure).data)
+
+        parsed_duree = None
+        if duree is not None:
+            try:
+                parsed_duree = Decimal(str(duree))
+            except (InvalidOperation, TypeError, ValueError):
+                return Response({'error': 'duree_heures invalide.'}, status=400)
+
+        from datetime import time as time_cls
+
+        def _parse_time(val):
+            if val is None:
+                return None
+            if isinstance(val, time_cls):
+                return val
+            parts = str(val).split(':')
+            return time_cls(int(parts[0]), int(parts[1]))
+
+        try:
+            heure = adjust_heure(
+                heure,
+                heure_debut=_parse_time(debut),
+                heure_fin=_parse_time(fin),
+                duree=parsed_duree,
+                notes=notes,
+            )
+        except Exception as exc:
+            return Response({'error': str(exc)}, status=400)
+        return Response(HeureEnseigneeSerializer(heure).data)
