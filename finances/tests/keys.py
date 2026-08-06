@@ -1,5 +1,5 @@
 """
-Gescole – Génération de clés RSA éphémères pour les tests.
+EduCore – Génération de clés RSA éphémères pour les tests.
 
 Les tests de traçabilité et de reçus signent des transactions avec RSA-2048.
 Ce helper garantit qu'une paire de clés valide existe à l'emplacement attendu,

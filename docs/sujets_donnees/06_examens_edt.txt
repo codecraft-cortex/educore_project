@@ -1,0 +1,106 @@
+================================================================================
+SUJETS 30–33 — EXAMENS & EMPLOI DU TEMPS
+================================================================================
+
+################################################################################
+30 — SALLE
+################################################################################
+Description
+  Lieu physique (salle, labo, amphi) pour EDT et épreuves.
+
+SQL
+----
+CREATE TABLE exams_salle (
+  id          BIGSERIAL PRIMARY KEY,
+  school_id   BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at  TIMESTAMPTZ NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL,
+  nom         VARCHAR(100) NOT NULL,
+  capacite    INTEGER NOT NULL DEFAULT 30,
+  type_salle  VARCHAR(50) NOT NULL DEFAULT '',
+  is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, nom)
+);
+
+################################################################################
+31 — SESSION D'EXAMEN
+################################################################################
+Description
+  Conteneur d'épreuves (compositions, BEPC, BAC, rattrapage…).
+  is_closed empêche les modifications.
+
+SQL
+----
+CREATE TABLE exams_examsession (
+  id              BIGSERIAL PRIMARY KEY,
+  school_id       BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at      TIMESTAMPTZ NOT NULL,
+  updated_at      TIMESTAMPTZ NOT NULL,
+  nom             VARCHAR(200) NOT NULL,
+  type_examen     VARCHAR(20) NOT NULL DEFAULT 'composition',
+                  -- composition|bepc|bac|rattrapage|autre
+  annee_scolaire  VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  date_debut      DATE NOT NULL,
+  date_fin        DATE NOT NULL,
+  description     TEXT NOT NULL DEFAULT '',
+  is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+  is_closed       BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+################################################################################
+32 — ÉPREUVE
+################################################################################
+Description
+  Une matière × classe × créneau dans une session.
+  Lien élèves = via classe_id (pas de FK student).
+  surveillant_id = user assigné (pas forcément role=surveillant).
+  Détection conflits salle / surveillant / classe côté service.
+
+SQL
+----
+CREATE TABLE exams_epreuve (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  session_id       BIGINT NOT NULL REFERENCES exams_examsession(id) ON DELETE CASCADE,
+  matiere_id       BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE PROTECT,
+  classe_id        BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  salle_id         BIGINT NULL REFERENCES exams_salle(id) ON DELETE SET NULL,
+  surveillant_id   BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  date             DATE NOT NULL,
+  heure_debut      TIME NOT NULL,
+  heure_fin        TIME NOT NULL,
+  duree_minutes    INTEGER NOT NULL DEFAULT 120,
+  coefficient      NUMERIC(4,2) NOT NULL DEFAULT 1,
+  notes_saisies    BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+################################################################################
+33 — CRÉNEAU EMPLOI DU TEMPS
+################################################################################
+Description
+  Cours hebdomadaire : jour 0=Lundi … 5=Samedi.
+  Export Excel / PDF / Word disponibles.
+
+SQL
+----
+CREATE TABLE exams_emploidutemps (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  classe_id        BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  matiere_id       BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE PROTECT,
+  enseignant_id    BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  salle_id         BIGINT NULL REFERENCES exams_salle(id) ON DELETE SET NULL,
+  jour             INTEGER NOT NULL,   -- 0..5
+  heure_debut      TIME NOT NULL,
+  heure_fin        TIME NOT NULL,
+  annee_scolaire   VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  is_active        BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+================================================================================
+Fin 06 — examens & EDT
+================================================================================

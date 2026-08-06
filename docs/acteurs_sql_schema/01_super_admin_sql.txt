@@ -1,0 +1,172 @@
+================================================================================
+ACTEUR : SUPER_ADMIN — Structure base de données
+================================================================================
+Identification
+  accounts_customuser.role = 'super_admin'
+  is_staff / is_superuser typiquement True
+  Pas d'obligation de ligne accounts_userschool
+
+Tables PRINCIPALES (plateforme)
+--------------------------------------------------------------------------------
+
+-- 1) Compte utilisateur global
+CREATE TABLE accounts_customuser (
+  id              BIGSERIAL PRIMARY KEY,
+  password        VARCHAR(128) NOT NULL,
+  last_login      TIMESTAMPTZ NULL,
+  is_superuser    BOOLEAN NOT NULL DEFAULT FALSE,
+  username        VARCHAR(150) NOT NULL UNIQUE,
+  first_name      VARCHAR(150) NOT NULL DEFAULT '',
+  last_name       VARCHAR(150) NOT NULL DEFAULT '',
+  email           VARCHAR(254) NOT NULL DEFAULT '',
+  is_staff        BOOLEAN NOT NULL DEFAULT FALSE,
+  is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+  date_joined     TIMESTAMPTZ NOT NULL,
+  role            VARCHAR(20) NOT NULL DEFAULT 'readonly',
+                  -- ENUM logique : super_admin|admin|accountant|teacher|surveillant|readonly
+  phone           VARCHAR(20) NOT NULL DEFAULT '',
+  is_verified     BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+-- 2) Écoles (CRUD plateforme)
+CREATE TABLE schools_school (
+  id                  BIGSERIAL PRIMARY KEY,
+  name                VARCHAR(255) NOT NULL,
+  subdomain           VARCHAR(50) NOT NULL UNIQUE,   -- slug unique (pas routing DNS)
+  is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+  address             TEXT NOT NULL DEFAULT '',
+  city                VARCHAR(100) NOT NULL DEFAULT '',
+  country             VARCHAR(100) NOT NULL DEFAULT '',
+  phone               VARCHAR(20) NOT NULL DEFAULT '',
+  email               VARCHAR(254) NOT NULL DEFAULT '',
+  logo                VARCHAR(100) NULL,            -- chemin media ImageField
+  theme_color         VARCHAR(7) NOT NULL DEFAULT '#1B4FD8',
+  current_year        VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  has_used_trial      BOOLEAN NOT NULL DEFAULT FALSE,
+  education_system    VARCHAR(20) NOT NULL DEFAULT '',  -- fr|en|bilingual
+  form4_mode          VARCHAR(10) NOT NULL DEFAULT '',  -- ''|groups|stream
+  referral_code       VARCHAR(8) NOT NULL UNIQUE,
+  referred_by_id      BIGINT NULL REFERENCES schools_school(id) ON DELETE SET NULL,
+  referral_count      INTEGER NOT NULL DEFAULT 0,
+  has_referral_bonus  BOOLEAN NOT NULL DEFAULT FALSE,
+  is_early_adopter    BOOLEAN NOT NULL DEFAULT FALSE,
+  registration_order  INTEGER NULL,
+  created_at          TIMESTAMPTZ NOT NULL,
+  updated_at          TIMESTAMPTZ NOT NULL
+);
+
+-- 3) Abonnement SaaS (1:1 école)
+CREATE TABLE schools_subscription (
+  id                         BIGSERIAL PRIMARY KEY,
+  school_id                  BIGINT NOT NULL UNIQUE REFERENCES schools_school(id) ON DELETE CASCADE,
+  plan                       VARCHAR(20) NOT NULL,  -- classic|loyalty|sandbox…
+  duration_months            SMALLINT NOT NULL,     -- 1|3|6|9|12
+  start_date                 TIMESTAMPTZ NOT NULL,
+  end_date                   TIMESTAMPTZ NOT NULL,
+  is_active                  BOOLEAN NOT NULL DEFAULT TRUE,
+  amount_paid                NUMERIC(10,2) NOT NULL DEFAULT 0,
+  is_first_payment           BOOLEAN NOT NULL DEFAULT TRUE,
+  renewal_count              INTEGER NOT NULL DEFAULT 0,
+  last_renewed_at            TIMESTAMPTZ NULL,
+  last_renewal_reminder_at   TIMESTAMPTZ NULL,
+  loyalty_active             BOOLEAN NOT NULL DEFAULT FALSE,
+  missed_month               BOOLEAN NOT NULL DEFAULT FALSE,
+  notes                      TEXT NOT NULL DEFAULT '',
+  created_at                 TIMESTAMPTZ NOT NULL,
+  updated_at                 TIMESTAMPTZ NOT NULL
+);
+
+-- 4) Parrainage école → école
+CREATE TABLE schools_referral (
+  id           BIGSERIAL PRIMARY KEY,
+  referrer_id  BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  referred_id  BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at   TIMESTAMPTZ NOT NULL,
+  is_valid     BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 5) Inscription en attente de paiement
+CREATE TABLE schools_pendingregistration (
+  id                 BIGSERIAL PRIMARY KEY,
+  school_name        VARCHAR(255) NOT NULL,
+  contact_name       VARCHAR(200) NOT NULL DEFAULT '',
+  email              VARCHAR(254) NOT NULL DEFAULT '',
+  phone              VARCHAR(32) NOT NULL DEFAULT '',
+  city               VARCHAR(100) NOT NULL DEFAULT '',
+  country            VARCHAR(100) NOT NULL DEFAULT '',
+  username           VARCHAR(150) NOT NULL DEFAULT '',
+  password_hash      VARCHAR(255) NOT NULL,
+  plan               VARCHAR(20) NOT NULL,
+  duration_months    SMALLINT NOT NULL DEFAULT 1,
+  currency           VARCHAR(3) NOT NULL DEFAULT 'XAF',
+  referral_code      VARCHAR(12) NOT NULL DEFAULT '',
+  status             VARCHAR(20) NOT NULL DEFAULT 'pending',
+  expires_at         TIMESTAMPTZ NOT NULL,
+  created_school_id  BIGINT NULL REFERENCES schools_school(id) ON DELETE SET NULL,
+  created_at         TIMESTAMPTZ NOT NULL,
+  updated_at         TIMESTAMPTZ NOT NULL
+);
+
+-- 6) Paiements NotchPay (SaaS)
+CREATE TABLE schools_subscriptionpayment (
+  id                       BIGSERIAL PRIMARY KEY,
+  purpose                  VARCHAR(20) NOT NULL,   -- signup|renewal…
+  pending_registration_id  BIGINT NULL REFERENCES schools_pendingregistration(id),
+  school_id                BIGINT NULL REFERENCES schools_school(id),
+  plan                     VARCHAR(20) NOT NULL,
+  duration_months          SMALLINT NOT NULL DEFAULT 1,
+  currency                 VARCHAR(3) NOT NULL DEFAULT 'XAF',
+  amount                   INTEGER NOT NULL,       -- montant checkout
+  reference                VARCHAR(64) NOT NULL UNIQUE,
+  notch_transaction        VARCHAR(255) NOT NULL DEFAULT '',
+  authorization_url        VARCHAR(500) NOT NULL DEFAULT '',
+  status                   VARCHAR(20) NOT NULL DEFAULT 'pending',
+  raw_payload              JSONB NOT NULL DEFAULT '{}',
+  processed_at             TIMESTAMPTZ NULL,
+  created_at               TIMESTAMPTZ NOT NULL,
+  updated_at               TIMESTAMPTZ NOT NULL
+);
+
+-- 7) Catalogue années scolaires (global)
+CREATE TABLE schools_academicyearcatalog (
+  id          BIGSERIAL PRIMARY KEY,
+  label       VARCHAR(9) NOT NULL UNIQUE,   -- ex: 2025-2026
+  start_date  DATE NULL,
+  end_date    DATE NULL,
+  is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL
+);
+
+-- 8) Notifications école (peut être créée par superadmin / système)
+CREATE TABLE schools_schoolnotification (
+  id             BIGSERIAL PRIMARY KEY,
+  school_id      BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  code           VARCHAR(64) NOT NULL DEFAULT 'INFO',
+  type           VARCHAR(16) NOT NULL DEFAULT 'info',
+  title          VARCHAR(200) NOT NULL,
+  message        TEXT NOT NULL,
+  priority       SMALLINT NOT NULL DEFAULT 5,
+  is_read        BOOLEAN NOT NULL DEFAULT FALSE,
+  created_by_id  BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  created_at     TIMESTAMPTZ NOT NULL,
+  expires_at     TIMESTAMPTZ NULL
+);
+
+-- 9) JWT blacklist (sessions)
+CREATE TABLE token_blacklist_outstandingtoken (...);
+CREATE TABLE token_blacklist_blacklistedtoken (...);
+
+Catalogues globaux (lecture/écriture ops via seeds / admin)
+  students_cataloglevel
+  students_catalogvariant
+  students_catalogsubject
+  students_catalogsubjectbinding
+
+Accès
+  RW sur tables ci-dessus via /api/superadmin/* et Django admin.
+  Pas d'écriture directe sur notes/présences/transactions école
+  sans JWT school_id de support.
+
+================================================================================
+Fin — super_admin SQL
+================================================================================

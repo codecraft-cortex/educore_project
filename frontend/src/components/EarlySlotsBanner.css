@@ -1,0 +1,104 @@
+.slots-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.95rem 1.1rem;
+  border-radius: 16px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: linear-gradient(
+    135deg,
+    rgba(245, 158, 11, 0.1) 0%,
+    rgba(255, 255, 255, 0.7) 55%
+  );
+}
+
+.slots-banner.is-urgent {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: linear-gradient(
+    135deg,
+    rgba(239, 68, 68, 0.1) 0%,
+    rgba(255, 255, 255, 0.72) 55%
+  );
+}
+
+.slots-banner.is-soldout {
+  border-color: rgba(148, 163, 184, 0.4);
+  background: rgba(248, 250, 252, 0.9);
+}
+
+.slots-banner-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.slots-banner-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #92400e;
+  letter-spacing: 0.01em;
+}
+
+.slots-banner.is-urgent .slots-banner-label {
+  color: #b91c1c;
+}
+
+.slots-banner.is-soldout .slots-banner-label {
+  color: #475569;
+}
+
+.slots-banner-count {
+  font-size: 15px;
+  font-weight: 650;
+  color: #78350f;
+  font-variant-numeric: tabular-nums;
+}
+
+.slots-banner.is-urgent .slots-banner-count {
+  color: #991b1b;
+}
+
+.slots-banner.is-soldout .slots-banner-count {
+  color: #64748b;
+}
+
+.slots-banner-count strong {
+  font-size: 1.15em;
+  font-weight: 800;
+}
+
+.slots-banner-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.slots-banner-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f59e0b, #ea580c);
+  transition: width 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.slots-banner.is-urgent .slots-banner-fill {
+  background: linear-gradient(90deg, #f97316, #ef4444);
+}
+
+.slots-banner.is-soldout .slots-banner-fill {
+  background: #94a3b8;
+}
+
+.slots-banner-note {
+  margin: 0;
+  font-size: 13px;
+  color: #78716c;
+  line-height: 1.4;
+}
+
+.slots-banner.is-soldout .slots-banner-note {
+  color: #64748b;
+}

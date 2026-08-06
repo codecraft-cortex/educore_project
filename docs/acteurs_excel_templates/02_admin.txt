@@ -1,0 +1,240 @@
+================================================================================
+ACTEUR : ADMIN (Administrateur d'école)
+================================================================================
+Code rôle        : admin
+Couche           : ÉCOLE (UserSchool.role)
+Labels FR        : Proviseur / Principal / Censeur
+JWT              : active_role = admin + school_id
+Permission DRF   : IsSchoolAdmin ; écriture sur tous les mixins AdminWrite*
+
+--------------------------------------------------------------------------------
+1. MISSION
+--------------------------------------------------------------------------------
+Gestion COMPLÈTE de l'établissement :
+structure académique, élèves, utilisateurs, notes, bulletins, présences,
+examens, finances (y compris saisie paiements), RH, stocks, paramètres.
+
+C'est l'acteur principal pour TOUS les imports Excel d'une école.
+
+--------------------------------------------------------------------------------
+2. MODULES UI (sidebar)
+--------------------------------------------------------------------------------
+  /dashboard
+  /students , /classes , /academics , /academics/attendance
+  /exams
+  /finances , /hr , /stock
+  /settings*  (années scolaires, structure classes/matières, avancé)
+
+--------------------------------------------------------------------------------
+3. DOMAINES DE DONNÉES & CHAMPS
+--------------------------------------------------------------------------------
+
+  3.1 Utilisateurs école (UserSchool)
+  -----------------------------------
+  username | email | first_name | last_name | phone
+  role ∈ {admin, accountant, teacher, surveillant, readonly}
+  is_active (affiliation)
+
+  3.2 Structure académique
+  ------------------------
+  Niveau   : nom, ordre, catalog_level?
+  Serie    : nom, description, niveau, catalog_variant?
+  Classe   : nom, niveau, serie?, section?, group_code?,
+             annee_scolaire, titulaire?, effectif_max, is_active
+  Matiere  : nom, code, coefficient, classe, enseignant(s), is_active
+  Periode  : nom, type_periode (trimestre|sequence|annuel), numero,
+             annee_scolaire, date_debut, date_fin, is_active, is_closed
+
+  3.3 Élèves (Student) — IMPORT EXISTANT
+  --------------------------------------
+  Voir colonnes exactes section 5.A (implémenté dans students/services.py)
+
+  Champs modèle supplémentaires (pas encore dans l'import actuel) :
+    education_system (fr|en), track (general|technical),
+    is_redoublant, status (active|inactive|transferred|graduated),
+    champs_custom (JSON)
+
+  3.4 Notes / Bulletins
+  ---------------------
+  Note : student(matricule), matiere(code|nom), periode(nom),
+         note, note_max(défaut 20), appreciation
+  Bulletin : généré côté serveur (moyenne, rang, mention, signature)
+
+  3.5 Présences
+  -------------
+  date, classe, matricule, status ∈ {present, absent, late, excused}, notes
+
+  3.6 Examens / EDT / Salles
+  --------------------------
+  Salle     : nom, capacite, type_salle, is_active
+  Session   : nom, type_examen, annee_scolaire, date_debut, date_fin
+  Epreuve   : session, matiere, classe, salle?, surveillant?,
+              date, heure_debut, heure_fin, duree_minutes, coefficient
+  EDT       : classe, matiere, enseignant?, salle?, jour(0-5),
+              heure_debut, heure_fin, annee_scolaire
+
+  3.7 Finances
+  ------------
+  FeeType     : name, amount, description, is_active, is_recurring
+  Transaction : matricule, fee_type(name), amount, payment_method
+                ∈ {cash, mobile_money, bank, check},
+                academic_year, notes
+                ⚠ APPEND-ONLY — pas d'update/delete ; annulation = tx corrective
+                receipt_number / hash / signature générés serveur
+
+  3.8 RH
+  ------
+  Personnel : matricule, nom, prenom, sexe, date_naissance, lieu_naissance,
+              nationalite, telephone, email, adresse,
+              type_personnel ∈ {enseignant, administratif, technique,
+                                direction, surveillance, autre},
+              statut ∈ {actif, conge, suspendu, demission, licencie, retraite},
+              poste, diplome, specialite, date_embauche, username_lie?
+  Contrat   : matricule_personnel, type_contrat (cdd|cdi|vacation|stage|temporaire),
+              date_debut, date_fin?, salaire_base, primes, indemnites
+  Absence   : matricule, type_absence, date_debut, date_fin, motif, statut
+  FichePaie : matricule, mois(1-12), annee, salaire_base, primes, indemnites,
+              heures_sup, retenues, cotisations, payment_method?
+
+  3.9 Stocks
+  ----------
+  Article   : nom, reference, categorie ∈ {uniforme, livre, materiel,
+              fourniture, autre}, quantite_actuelle, seuil_alerte,
+              prix_achat, prix_vente
+  Mouvement : reference_article|nom, type_mvt ∈ {entree, sortie, retour},
+              quantite, motif
+
+--------------------------------------------------------------------------------
+4. ACTIONS AUTORISÉES (écrites)
+--------------------------------------------------------------------------------
+  • CRUD complet sur tous les domaines ci-dessus
+  • Import Excel élèves (existant)
+  • Génération + signature électronique des bulletins
+  • Enregistrement ET annulation de paiements
+  • Création utilisateurs / affiliations multi-rôles
+  • Paramètres école (thème, années, offres classes/matières)
+
+--------------------------------------------------------------------------------
+5. STRUCTURES EXCEL — DÉTAIL PAR FICHIER
+--------------------------------------------------------------------------------
+
+  ════════════════════════════════════════════════════════════
+  A) IMPORT ÉLÈVES  ★ DÉJÀ IMPLÉMENTÉ
+     Endpoint : POST /api/students/import/
+     Template : GET  /api/students/import/
+  ════════════════════════════════════════════════════════════
+
+  Colonnes REQUISES :
+    matricule | nom | prenom
+
+  Colonnes OPTIONNELLES :
+    sexe | date_naissance | lieu_naissance | nationalite | classe
+    nom_parent | phone_parent | email_parent | profession_parent
+
+  Paramètres requête :
+    classe_id (optionnel) | annee_scolaire | maj_existants (bool)
+
+  Règles :
+    - Headers normalisés : lower + espaces → underscore
+    - sexe : M / F (parsers tolérants)
+    - date : formats flexibles (DD/MM/YYYY recommandé)
+    - classe : match par nom (iexact) dans l'école
+    - matricule unique par école ; skip ou update selon maj_existants
+
+  Exemple ligne :
+    2026-001 | DUPONT | Jean | M | 15/03/2008 | Yaoundé | Camerounaise
+    | Tle A | DUPONT Pierre | 699000001 | parent@email.cm | Commerçant
+
+  Export headers existants :
+    Matricule, Nom, Prénom, Sexe, Date naissance, Lieu naissance,
+    Nationalité, Classe, Statut, Nom parent, Téléphone parent, Email parent
+
+
+  ════════════════════════════════════════════════════════════
+  B) IMPORT UTILISATEURS / AFFILIATIONS  (à créer)
+  ════════════════════════════════════════════════════════════
+  username* | email | first_name | last_name | phone
+  role* | password_temp? | is_active
+  (1 ligne = 1 affiliation UserSchool ; plusieurs lignes si multi-rôles)
+
+
+  ════════════════════════════════════════════════════════════
+  C) IMPORT STRUCTURE CLASSES  (à créer)
+  ════════════════════════════════════════════════════════════
+  niveau* | serie | classe* | section | group_code
+  annee_scolaire* | effectif_max | titulaire_username
+
+
+  ════════════════════════════════════════════════════════════
+  D) IMPORT MATIÈRES  (à créer)
+  ════════════════════════════════════════════════════════════
+  classe* | nom_matiere* | code | coefficient* | enseignant_username
+
+
+  ════════════════════════════════════════════════════════════
+  E) IMPORT NOTES  (à créer — aussi utile pour teacher)
+  ════════════════════════════════════════════════════════════
+  matricule* | classe | code_matiere*|nom_matiere | periode*
+  note* | note_max | appreciation
+
+
+  ════════════════════════════════════════════════════════════
+  F) IMPORT PRÉSENCES  (à créer — aussi teacher/surveillant)
+  ════════════════════════════════════════════════════════════
+  date* | classe* | matricule* | status* | notes
+  status ∈ present | absent | late | excused
+
+
+  ════════════════════════════════════════════════════════════
+  G) IMPORT TYPES DE FRAIS  (à créer)
+  ════════════════════════════════════════════════════════════
+  name* | amount* | description | is_recurring | is_active
+
+
+  ════════════════════════════════════════════════════════════
+  H) IMPORT PAIEMENTS  (à créer — ADMIN ONLY)
+  ════════════════════════════════════════════════════════════
+  matricule* | fee_type_name* | amount* | payment_method*
+  academic_year* | notes | offline_uuid?
+  payment_method ∈ cash | mobile_money | bank | check
+  ⚠ Ne jamais permettre UPDATE d'une ligne déjà confirmée
+
+
+  ════════════════════════════════════════════════════════════
+  I) IMPORT PERSONNEL  (à créer)
+  ════════════════════════════════════════════════════════════
+  matricule* | nom* | prenom* | sexe | date_naissance | telephone | email
+  type_personnel* | poste | specialite | date_embauche | statut
+
+
+  ════════════════════════════════════════════════════════════
+  J) IMPORT STOCK ARTICLES  (à créer)
+  ════════════════════════════════════════════════════════════
+  nom* | reference | categorie* | quantite_actuelle | seuil_alerte
+  prix_achat | prix_vente
+
+
+  ════════════════════════════════════════════════════════════
+  K) IMPORT SALLES / EDT / ÉPREUVES  (à créer)
+  ════════════════════════════════════════════════════════════
+  Salles : nom* | capacite | type_salle
+  EDT    : classe* | matiere* | enseignant_username | salle
+           | jour*(0-5 ou Lun-Sam) | heure_debut* | heure_fin* | annee_scolaire*
+  Épreuves : session* | classe* | matiere* | date* | heure_debut* | heure_fin*
+             | salle | surveillant_username | coefficient
+
+--------------------------------------------------------------------------------
+6. PRIORITÉ RECOMMANDÉE POUR LES PROCHAINS TEMPLATES
+--------------------------------------------------------------------------------
+  1. Élèves (déjà fait) — référence de style
+  2. Structure classes + matières
+  3. Notes (bulk)
+  4. Présences
+  5. Personnel
+  6. Types de frais (+ paiements avec garde-fous)
+  7. Stocks
+  8. EDT / épreuves
+
+================================================================================
+Fin — admin
+================================================================================

@@ -48,12 +48,62 @@ export const fetchAlertes = async () => {
 };
 
 /**
+ * Notifications in-app école
+ * GET /api/schools/notifications/
+ */
+export const fetchNotifications = async (params = {}) => {
+  const { data } = await api.get('/schools/notifications/', { params });
+  return data;
+};
+
+/** PATCH /api/schools/notifications/<id>/ */
+export const markNotificationRead = async (id) => {
+  const { data } = await api.patch(`/schools/notifications/${id}/`, { is_read: true });
+  return data;
+};
+
+/** POST /api/schools/notifications/mark-all-read/ */
+export const markAllNotificationsRead = async () => {
+  const { data } = await api.post('/schools/notifications/mark-all-read/');
+  return data;
+};
+
+/** POST /api/schools/notifications/ — composer (admin) */
+export const createSchoolNotification = async (payload) => {
+  const { data } = await api.post('/schools/notifications/', payload);
+  return data;
+};
+
+/**
  * Profil de l'école
  * GET /api/schools/profile/
  */
 export const fetchSchoolProfile = async () => {
   const response = await api.get('/schools/profile/');
   return response.data;
+};
+
+/**
+ * Activer le bonus parrainage (≥ 3 écoles)
+ * POST /api/schools/referral/claim/
+ */
+export const claimReferralBonus = async () => {
+  const { data } = await api.post('/schools/referral/claim/');
+  return data;
+};
+
+/** GET /api/schools/referral/ */
+export const fetchReferralStatus = async () => {
+  const { data } = await api.get('/schools/referral/');
+  return data;
+};
+
+/** POST /api/schools/referral/apply/ */
+export const applyReferralCode = async (referralCode) => {
+  const { data } = await api.post('/schools/referral/apply/', {
+    referral_code: referralCode,
+  });
+  return data;
 };
 
 /**

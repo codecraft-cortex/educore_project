@@ -1,5 +1,5 @@
 """
-Gescole – Services Super Admin Central
+EduCore – Services Super Admin Central
 Statistiques agrégées, gestion globale des écoles
 """
 import logging
@@ -8,16 +8,16 @@ from django.utils import timezone
 from django.db.models import Sum, Count, Q, Avg
 from django.db.models.functions import TruncMonth
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ─────────────────────────────────────────────
-# Statistiques globales (vue Gescole entière)
+# Statistiques globales (vue EduCore entière)
 # ─────────────────────────────────────────────
 def get_global_stats():
     """
     Statistiques agrégées sur toutes les écoles clientes.
-    Réservé au super_admin Gescole.
+    Réservé au super_admin EduCore.
     """
     from schools.models import School, Subscription, Referral
     from students.models import Student
@@ -47,13 +47,13 @@ def get_global_stats():
     mrr = subs.filter(
         is_active=True,
         end_date__gte=now,
-        plan__in=('monthly_classic', 'monthly_loyalty')
+        duration_months=1,
     ).aggregate(t=Sum('amount_paid'))['t'] or 0
 
     arr = subs.filter(
         is_active=True,
         end_date__gte=now,
-        plan__in=('annual_standard', 'annual_promo')
+        duration_months=12,
     ).aggregate(t=Sum('amount_paid'))['t'] or 0
 
     revenu_total = subs.aggregate(t=Sum('amount_paid'))['t'] or 0
@@ -213,6 +213,10 @@ def get_schools_list(search=None, status=None, plan=None, page=1, page_size=20):
                 "days_remaining": sub.days_remaining if sub else 0,
                 "amount_paid":    float(sub.amount_paid) if sub else 0,
                 "renewal_count":  sub.renewal_count if sub else 0,
+                "last_renewal_reminder_at": (
+                    sub.last_renewal_reminder_at.isoformat()
+                    if sub and sub.last_renewal_reminder_at else None
+                ),
             } if sub else None,
         })
 
@@ -227,49 +231,78 @@ def get_schools_list(search=None, status=None, plan=None, page=1, page_size=20):
 # ─────────────────────────────────────────────
 # Activation manuelle d'un abonnement
 # ─────────────────────────────────────────────
-def activate_subscription_manually(school, plan, duration_days, activated_by, notes=''):
+def activate_subscription_manually(
+    school, plan, duration_days=None, activated_by=None, notes='', duration_months=None,
+):
     """
     Activation manuelle d'un abonnement par le super admin.
-    Utile en phase 1 avant intégration CinetPay.
+    Accepte plan classic (+ duration_months) ou alias historiques (loyalty→classic).
     """
     from schools.models import Subscription
+    from schools.pricing import (
+        PLAN_CLASSIC, add_months, normalize_duration, resolve_plan_alias,
+    )
 
-    now     = timezone.now()
+    plan, duration_months = resolve_plan_alias(plan, duration_months or 1)
+    if plan != PLAN_CLASSIC:
+        plan = PLAN_CLASSIC
+    try:
+        duration_months = normalize_duration(duration_months or 1, plan)
+    except ValueError:
+        duration_months = 1
+
+    now = timezone.now()
+    if duration_days is not None:
+        delta_end = now + timedelta(days=duration_days)
+    else:
+        delta_end = add_months(now, duration_months)
+
     sub, created = Subscription.objects.get_or_create(
         school=school,
         defaults={
-            'plan':     plan,
-            'end_date': now + timedelta(days=duration_days),
+            'plan': plan,
+            'duration_months': duration_months,
+            'end_date': delta_end,
             'is_active': True,
-        }
+        },
     )
 
     if not created:
-        # Mettre à jour l'abonnement existant
-        if sub.is_currently_active:
-            # Prolonger depuis la fin actuelle
-            sub.end_date = sub.end_date + timedelta(days=duration_days)
+        if duration_days is not None:
+            if sub.is_currently_active:
+                sub.end_date = sub.end_date + timedelta(days=duration_days)
+            else:
+                sub.end_date = now + timedelta(days=duration_days)
         else:
-            # Réactiver depuis maintenant
-            sub.end_date = now + timedelta(days=duration_days)
-        sub.plan      = plan
+            base = sub.end_date if sub.is_currently_active else now
+            sub.end_date = add_months(base, duration_months)
+        sub.plan = plan
+        sub.duration_months = duration_months
         sub.is_active = True
 
-    sub.notes = f"{notes} [Activé manuellement par {activated_by.username} le {now.strftime('%d/%m/%Y')}]"
+    who = getattr(activated_by, 'username', 'system')
+    sub.notes = (
+        f"{notes} [Activé manuellement par {who} "
+        f"le {now.strftime('%d/%m/%Y')}]"
+    )
     sub.save()
 
     logger.info(
         f"[SuperAdmin] Abonnement activé manuellement : {school.name} | "
-        f"plan={plan} | durée={duration_days}j | par={activated_by.username}"
+        f"plan={plan} {duration_months}m | par={who}"
     )
 
     return {
-        "school":       school.name,
-        "plan":         plan,
-        "end_date":     sub.end_date.isoformat(),
-        "duration_days": duration_days,
-        "created":      created,
-        "message":      f"Abonnement {plan} activé jusqu'au {sub.end_date.strftime('%d/%m/%Y')}",
+        "school": school.name,
+        "plan": plan,
+        "duration_months": duration_months,
+        "end_date": sub.end_date.isoformat(),
+        "duration_days": duration_days or (duration_months * 30),
+        "created": created,
+        "message": (
+            f"Abonnement {plan} ({duration_months} mois) actif "
+            f"jusqu'au {sub.end_date.strftime('%d/%m/%Y')}"
+        ),
     }
 
 
@@ -278,22 +311,51 @@ def activate_subscription_manually(school, plan, duration_days, activated_by, no
 # ─────────────────────────────────────────────
 def trigger_backup(backup_type='full'):
     """
-    Déclenche une sauvegarde de la base de données.
+    Déclenche une sauvegarde PostgreSQL via pg_dump.
     backup_type : 'full' | 'schools' | 'finances'
+
+    Ne simule jamais un succès si pg_dump est absent ou échoue.
     """
-    import subprocess
     import os
+    import shutil
+    import subprocess
     from django.conf import settings
 
-    now        = timezone.now()
-    timestamp  = now.strftime('%Y%m%d_%H%M%S')
-    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/gescole_backups')
+    now = timezone.now()
+    timestamp = now.strftime('%Y%m%d_%H%M%S')
+    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/educore_backups')
     os.makedirs(backup_dir, exist_ok=True)
 
-    filename = f"gescole_backup_{backup_type}_{timestamp}.sql"
+    filename = f"educore_backup_{backup_type}_{timestamp}.sql"
     filepath = os.path.join(backup_dir, filename)
 
     db = settings.DATABASES['default']
+    engine = db.get('ENGINE', '')
+    if 'postgresql' not in engine and 'postgres' not in engine:
+        return {
+            "success": False,
+            "filename": filename,
+            "filepath": filepath,
+            "size_bytes": 0,
+            "timestamp": timestamp,
+            "type": backup_type,
+            "error": "Backup nécessite PostgreSQL (pg_dump). "
+                     "La base courante n'est pas PostgreSQL.",
+            "message": "Backup impossible sans PostgreSQL.",
+        }
+
+    if not shutil.which('pg_dump'):
+        return {
+            "success": False,
+            "filename": filename,
+            "filepath": filepath,
+            "size_bytes": 0,
+            "timestamp": timestamp,
+            "type": backup_type,
+            "error": "pg_dump introuvable. Installez postgresql-client "
+                     "sur le serveur avant de lancer un backup.",
+            "message": "Backup échoué : pg_dump introuvable.",
+        }
 
     env = os.environ.copy()
     env['PGPASSWORD'] = db.get('PASSWORD', '')
@@ -303,43 +365,66 @@ def trigger_backup(backup_type='full'):
         '-h', db.get('HOST', 'localhost'),
         '-p', str(db.get('PORT', 5432)),
         '-U', db.get('USER', 'postgres'),
-        '-d', db.get('NAME', 'gescole_db'),
+        '-d', db.get('NAME', 'educore_db'),
         '-f', filepath,
         '--no-password',
     ]
 
-    # Filtrer par tables selon le type
     if backup_type == 'finances':
         for table in ['finances_transaction', 'finances_feetype']:
             cmd += ['-t', table]
     elif backup_type == 'schools':
-        for table in ['schools_school', 'schools_subscription', 'schools_referral', 'accounts_customuser']:
+        for table in [
+            'schools_school', 'schools_subscription',
+            'schools_referral', 'accounts_customuser',
+        ]:
             cmd += ['-t', table]
 
     try:
         result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
-        success = result.returncode == 0
     except subprocess.TimeoutExpired:
-        return {"success": False, "error": "Timeout — backup trop long"}
-    except FileNotFoundError:
-        # pg_dump non disponible → backup simulé
-        with open(filepath, 'w') as f:
-            f.write(f"-- Backup simulé {timestamp}\n-- pg_dump non disponible\n")
-        success = True
+        return {
+            "success": False,
+            "filename": filename,
+            "filepath": filepath,
+            "size_bytes": 0,
+            "timestamp": timestamp,
+            "type": backup_type,
+            "error": "Timeout — backup trop long",
+            "message": "Backup échoué : timeout.",
+        }
 
+    success = result.returncode == 0 and os.path.exists(filepath) and os.path.getsize(filepath) > 0
     size = os.path.getsize(filepath) if os.path.exists(filepath) else 0
+    error = None if success else (result.stderr.strip() or result.stdout.strip() or 'pg_dump a échoué')
 
-    logger.info(f"[SuperAdmin] Backup {backup_type} : {'OK' if success else 'ERREUR'} | {filename}")
+    if not success and os.path.exists(filepath) and size == 0:
+        try:
+            os.remove(filepath)
+        except OSError:
+            pass
 
-    return {
-        "success":    success,
-        "filename":   filename,
-        "filepath":   filepath,
-        "size_bytes": size,
-        "timestamp":  timestamp,
-        "type":       backup_type,
-        "message":    f"Backup '{backup_type}' {'réussi' if success else 'échoué'} : {filename}",
+    logger.info(
+        f"[SuperAdmin] Backup {backup_type} : "
+        f"{'OK' if success else 'ERREUR'} | {filename}"
+    )
+
+    payload = {
+        "success": success,
+        "filename": filename,
+        "filepath": filepath if success else None,
+        "size_bytes": size if success else 0,
+        "timestamp": timestamp,
+        "type": backup_type,
+        "message": (
+            f"Backup '{backup_type}' réussi : {filename}"
+            if success
+            else f"Backup '{backup_type}' échoué."
+        ),
     }
+    if error:
+        payload['error'] = error
+    return payload
 
 
 def list_backups():
@@ -347,20 +432,230 @@ def list_backups():
     import os
     from django.conf import settings
 
-    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/gescole_backups')
+    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/educore_backups')
     if not os.path.exists(backup_dir):
         return []
 
     backups = []
     for f in sorted(os.listdir(backup_dir), reverse=True):
         if f.endswith('.sql'):
-            fp   = os.path.join(backup_dir, f)
+            fp = os.path.join(backup_dir, f)
+            # Ignore empty / stub files from older simulated backups
+            if os.path.getsize(fp) == 0:
+                continue
             stat = os.stat(fp)
             backups.append({
-                "filename":   f,
+                "filename": f,
                 "size_bytes": stat.st_size,
                 "created_at": timezone.datetime.fromtimestamp(
                     stat.st_mtime, tz=timezone.get_current_timezone()
                 ).isoformat(),
             })
     return backups
+
+
+# ─────────────────────────────────────────────
+# Paiements d'abonnement plateforme (NotchPay)
+# ─────────────────────────────────────────────
+
+def _serialize_subscription_payment(payment):
+    school = payment.school
+    return {
+        "id": payment.id,
+        "reference": payment.reference,
+        "purpose": payment.purpose,
+        "purpose_display": payment.get_purpose_display(),
+        "status": payment.status,
+        "status_display": payment.get_status_display(),
+        "plan": payment.plan,
+        "duration_months": payment.duration_months,
+        "currency": payment.currency,
+        "amount": payment.amount,
+        "notch_transaction": payment.notch_transaction or '',
+        "processed_at": payment.processed_at.isoformat() if payment.processed_at else None,
+        "created_at": payment.created_at.isoformat() if payment.created_at else None,
+        "school": (
+            {
+                "id": school.id,
+                "name": school.name,
+                "subdomain": school.subdomain,
+            }
+            if school else None
+        ),
+    }
+
+
+def get_platform_payments(search=None, school_id=None, status=None, page=1, page_size=50):
+    """
+    Liste paginée des intents/paiements NotchPay (inscription + renouvellement).
+    Filtre optionnel par école, statut, ou recherche nom/référence.
+    """
+    from schools.models import SubscriptionPayment
+
+    qs = (
+        SubscriptionPayment.objects
+        .select_related('school')
+        .order_by('-created_at')
+    )
+
+    if school_id:
+        qs = qs.filter(school_id=school_id)
+
+    if status:
+        qs = qs.filter(status=status)
+
+    if search:
+        qs = qs.filter(
+            Q(reference__icontains=search)
+            | Q(notch_transaction__icontains=search)
+            | Q(school__name__icontains=search)
+            | Q(school__subdomain__icontains=search)
+        )
+
+    total = qs.count()
+    start = (page - 1) * page_size
+    rows = qs[start:start + page_size]
+
+    return {
+        "total": total,
+        "page": page,
+        "pages": (total + page_size - 1) // page_size if page_size else 1,
+        "results": [_serialize_subscription_payment(p) for p in rows],
+    }
+
+
+# ─────────────────────────────────────────────
+# Rappels de renouvellement
+# ─────────────────────────────────────────────
+
+RENEWAL_REMINDER_DAYS = 7
+
+
+def send_renewal_reminder(school, *, triggered_by=None, force=False):
+    """
+    Crée une notification in-app + envoie un e-mail de rappel de renouvellement.
+    Retourne un dict {ok, message, emailed_to, notification_id}.
+    """
+    from schools.models import SchoolNotification, Subscription
+
+    sub = getattr(school, 'subscription', None)
+    if not sub:
+        return {
+            'ok': False,
+            'message': "Cette école n'a pas d'abonnement.",
+            'emailed_to': None,
+            'notification_id': None,
+        }
+
+    days = sub.days_remaining
+    if not force and days is not None and days > RENEWAL_REMINDER_DAYS:
+        return {
+            'ok': False,
+            'message': f"L'abonnement expire dans {days} jour(s) (seuil : {RENEWAL_REMINDER_DAYS}).",
+            'emailed_to': None,
+            'notification_id': None,
+        }
+
+    end_label = sub.end_date.strftime('%d/%m/%Y') if sub.end_date else '—'
+    days_txt = f" (dans {days} jour(s))" if days is not None else ''
+    title = "Rappel de renouvellement EduCore"
+    message = (
+        f"Votre abonnement expire le {end_label}{days_txt}. "
+        f"Renouvelez depuis Paramètres → Abonnement pour éviter une interruption "
+        f"(période de grâce de {Subscription.GRACE_DAYS} jours après échéance)."
+    )
+
+    # Remplace les anciens rappels non lus pour éviter le spam
+    SchoolNotification.objects.filter(
+        school=school,
+        code='RENEWAL_REMINDER',
+        is_read=False,
+    ).update(is_read=True)
+
+    notif = SchoolNotification.objects.create(
+        school=school,
+        code='RENEWAL_REMINDER',
+        type='warning',
+        title=title,
+        message=message,
+        priority=2,
+        created_by=triggered_by if getattr(triggered_by, 'pk', None) else None,
+        expires_at=timezone.now() + timedelta(days=30),
+    )
+
+    recipients = []
+    if school.email:
+        recipients.append(school.email)
+    for m in school.memberships.filter(
+        is_active=True, role__in=['admin'],
+    ).select_related('user'):
+        if m.user.email and m.user.email not in recipients:
+            recipients.append(m.user.email)
+
+    emailed_to = None
+    mail_note = ''
+    if recipients:
+        subject = f"[EduCore] Renouvellement — {school.name}"
+        body = (
+            f"Bonjour,\n\n"
+            f"L'abonnement EduCore de l'établissement « {school.name} » "
+            f"expire le {end_label}{days_txt}.\n\n"
+            f"Merci de renouveler depuis votre espace école pour éviter une interruption de service "
+            f"(période de grâce de {Subscription.GRACE_DAYS} jours après échéance).\n\n"
+            f"— Équipe EduCore\n"
+        )
+        if triggered_by:
+            body += f"\n(Rappel déclenché par {getattr(triggered_by, 'username', 'system')})\n"
+
+        from core.email import send_transactional_email
+        send_transactional_email(subject, body, recipients, fail_silently=False)
+        emailed_to = recipients
+        mail_note = f" E-mail envoyé à {', '.join(recipients)}."
+    else:
+        mail_note = " Aucun e-mail destinataire — notification in-app uniquement."
+
+    sub.last_renewal_reminder_at = timezone.now()
+    sub.save(update_fields=['last_renewal_reminder_at', 'updated_at'])
+
+    return {
+        'ok': True,
+        'message': f"Rappel publié dans le tableau de bord de l'école.{mail_note}",
+        'emailed_to': emailed_to,
+        'notification_id': notif.id,
+        'days_remaining': days,
+    }
+
+
+def send_due_renewal_reminders(*, within_days=RENEWAL_REMINDER_DAYS, min_hours_between=20):
+    """
+    Envoie automatiquement un rappel aux écoles dont l'abonnement
+    expire dans `within_days` jours (et pas encore rappelées récemment).
+    """
+    from schools.models import School
+
+    now = timezone.now()
+    horizon = now + timedelta(days=within_days)
+    cooldown = now - timedelta(hours=min_hours_between)
+
+    qs = (
+        School.objects.filter(is_active=True, subscription__isnull=False)
+        .filter(subscription__is_active=True)
+        .filter(subscription__end_date__gte=now, subscription__end_date__lte=horizon)
+        .filter(
+            Q(subscription__last_renewal_reminder_at__isnull=True)
+            | Q(subscription__last_renewal_reminder_at__lt=cooldown)
+        )
+        .select_related('subscription')
+        .prefetch_related('memberships__user')
+    )
+
+    sent = []
+    skipped = []
+    for school in qs:
+        result = send_renewal_reminder(school, force=True)
+        if result['ok']:
+            sent.append({'school_id': school.id, 'name': school.name, **result})
+        else:
+            skipped.append({'school_id': school.id, 'name': school.name, **result})
+
+    return {'sent': sent, 'skipped': skipped, 'count_sent': len(sent)}

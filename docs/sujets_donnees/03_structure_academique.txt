@@ -1,0 +1,234 @@
+================================================================================
+SUJETS 11–21 — STRUCTURE ACADÉMIQUE
+================================================================================
+
+################################################################################
+11 — NIVEAU CATALOGUE (global)
+################################################################################
+Description
+  Référentiel plateforme des niveaux (6ème, Form 1, Tle…).
+  system fr|en, cycle first|second, track general|technical…
+
+SQL
+----
+CREATE TABLE students_cataloglevel (
+  id            BIGSERIAL PRIMARY KEY,
+  code          VARCHAR(40) NOT NULL UNIQUE,  -- SlugField
+  system        VARCHAR(5) NOT NULL,           -- fr|en
+  cycle         VARCHAR(10) NOT NULL,          -- first|second
+  track         VARCHAR(20) NOT NULL DEFAULT 'general',
+  label         VARCHAR(80) NOT NULL,
+  label_en      VARCHAR(80) NOT NULL DEFAULT '',
+  ordre         INTEGER NOT NULL DEFAULT 0,
+  group_mode    VARCHAR(10) NOT NULL DEFAULT 'none',
+  variant_mode  VARCHAR(10) NOT NULL DEFAULT 'none',
+  is_active     BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+################################################################################
+12 — VARIANTE CATALOGUE
+################################################################################
+Description
+  Variantes d'un niveau (série A/C/D, Arts/Science, groupes…).
+
+SQL
+----
+CREATE TABLE students_catalogvariant (
+  id         BIGSERIAL PRIMARY KEY,
+  level_id   BIGINT NOT NULL REFERENCES students_cataloglevel(id) ON DELETE CASCADE,
+  code       VARCHAR(20) NOT NULL,
+  label      VARCHAR(120) NOT NULL,
+  bloc       VARCHAR(40) NOT NULL DEFAULT '',
+  ordre      INTEGER NOT NULL DEFAULT 0,
+  is_active  BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (level_id, code)
+);
+
+################################################################################
+13 — MATIÈRE CATALOGUE
+################################################################################
+Description
+  Dictionnaire global des matières (MATH, FR, ENG…).
+
+SQL
+----
+CREATE TABLE students_catalogsubject (
+  id         BIGSERIAL PRIMARY KEY,
+  code       VARCHAR(40) NOT NULL UNIQUE,
+  label      VARCHAR(120) NOT NULL,
+  label_en   VARCHAR(120) NOT NULL DEFAULT '',
+  system     VARCHAR(10) NOT NULL DEFAULT 'fr',  -- fr|en|both
+  category   VARCHAR(40) NOT NULL DEFAULT '',
+  ordre      INTEGER NOT NULL DEFAULT 0,
+  is_active  BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+################################################################################
+14 — BINDING MATIÈRE ↔ NIVEAUX
+################################################################################
+Description
+  Règles : quelles matières / coefs par défaut pour quels level_codes
+  et variant_codes (JSON).
+
+SQL
+----
+CREATE TABLE students_catalogsubjectbinding (
+  id                   BIGSERIAL PRIMARY KEY,
+  subject_id           BIGINT NOT NULL REFERENCES students_catalogsubject(id) ON DELETE CASCADE,
+  level_codes          JSONB NOT NULL DEFAULT '[]',
+  variant_codes        JSONB NOT NULL DEFAULT '[]',
+  default_coefficient  NUMERIC(4,2) NOT NULL DEFAULT 1,
+  is_core              BOOLEAN NOT NULL DEFAULT TRUE,
+  is_active            BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+################################################################################
+15 — NIVEAU (école)
+################################################################################
+Description
+  Instance école d'un niveau, optionnellement liée au catalogue.
+
+SQL
+----
+CREATE TABLE students_niveau (
+  id                BIGSERIAL PRIMARY KEY,
+  school_id         BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at        TIMESTAMPTZ NOT NULL,
+  updated_at        TIMESTAMPTZ NOT NULL,
+  nom               VARCHAR(50) NOT NULL,
+  ordre             INTEGER NOT NULL DEFAULT 0,
+  catalog_level_id  BIGINT NULL REFERENCES students_cataloglevel(id) ON DELETE SET NULL,
+  UNIQUE (school_id, nom)
+);
+
+################################################################################
+16 — SÉRIE
+################################################################################
+Description
+  Série rattachée à un niveau (ex. A, C, TI).
+
+SQL
+----
+CREATE TABLE students_serie (
+  id                  BIGSERIAL PRIMARY KEY,
+  school_id           BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at          TIMESTAMPTZ NOT NULL,
+  updated_at          TIMESTAMPTZ NOT NULL,
+  nom                 VARCHAR(50) NOT NULL,
+  description         VARCHAR(200) NOT NULL DEFAULT '',
+  niveau_id           BIGINT NOT NULL REFERENCES students_niveau(id) ON DELETE CASCADE,
+  catalog_variant_id  BIGINT NULL REFERENCES students_catalogvariant(id) ON DELETE SET NULL,
+  UNIQUE (school_id, nom, niveau_id)
+);
+
+################################################################################
+17 — CLASSE
+################################################################################
+Description
+  Groupe d'élèves pour une année. Titulaire optionnel (user).
+  Cœur de l'affectation scolarité / EDT / présences / épreuves.
+
+SQL
+----
+CREATE TABLE students_classe (
+  id                   BIGSERIAL PRIMARY KEY,
+  school_id            BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at           TIMESTAMPTZ NOT NULL,
+  updated_at           TIMESTAMPTZ NOT NULL,
+  nom                  VARCHAR(50) NOT NULL,
+  niveau_id            BIGINT NOT NULL REFERENCES students_niveau(id) ON DELETE PROTECT,
+  serie_id             BIGINT NULL REFERENCES students_serie(id) ON DELETE SET NULL,
+  section              VARCHAR(10) NOT NULL DEFAULT '',
+  catalog_level_id     BIGINT NULL REFERENCES students_cataloglevel(id) ON DELETE SET NULL,
+  catalog_variant_id   BIGINT NULL REFERENCES students_catalogvariant(id) ON DELETE SET NULL,
+  group_code           VARCHAR(10) NOT NULL DEFAULT '',
+  annee_scolaire       VARCHAR(9) NOT NULL DEFAULT '',
+  titulaire_id         BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  effectif_max         INTEGER NOT NULL DEFAULT 60,
+  is_active            BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, nom)
+);
+
+################################################################################
+18 — OFFRE DE CLASSE (année)
+################################################################################
+Description
+  Classes « cochées » pour une année à partir du catalogue ;
+  peut créer / lier une students_classe.
+
+SQL
+----
+CREATE TABLE students_schoolclassoffer (
+  id                   BIGSERIAL PRIMARY KEY,
+  school_id            BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at           TIMESTAMPTZ NOT NULL,
+  updated_at           TIMESTAMPTZ NOT NULL,
+  annee_scolaire       VARCHAR(9) NOT NULL,
+  catalog_level_id     BIGINT NOT NULL REFERENCES students_cataloglevel(id) ON DELETE CASCADE,
+  catalog_variant_id   BIGINT NULL REFERENCES students_catalogvariant(id) ON DELETE CASCADE,
+  group_code           VARCHAR(10) NOT NULL DEFAULT '',
+  is_active            BOOLEAN NOT NULL DEFAULT TRUE,
+  classe_id            BIGINT NULL UNIQUE REFERENCES students_classe(id) ON DELETE SET NULL
+  -- UNIQUE (school, annee, level, variant, group_code) nulls_distinct=False
+);
+
+################################################################################
+19 — OFFRE DE MATIÈRE (école)
+################################################################################
+Description
+  Matières du catalogue activées pour l'école.
+
+SQL
+----
+CREATE TABLE students_schoolsubjectoffer (
+  id                  BIGSERIAL PRIMARY KEY,
+  school_id           BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at          TIMESTAMPTZ NOT NULL,
+  updated_at          TIMESTAMPTZ NOT NULL,
+  catalog_subject_id  BIGINT NOT NULL REFERENCES students_catalogsubject(id) ON DELETE CASCADE,
+  is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, catalog_subject_id)
+);
+
+################################################################################
+20 — MATIÈRE (par classe)
+################################################################################
+Description
+  Matière enseignée dans une classe, avec coefficient.
+  enseignant_id = legacy 1 enseignant ; M2M enseignants = multi.
+
+SQL
+----
+CREATE TABLE students_matiere (
+  id                  BIGSERIAL PRIMARY KEY,
+  school_id           BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at          TIMESTAMPTZ NOT NULL,
+  updated_at          TIMESTAMPTZ NOT NULL,
+  nom                 VARCHAR(100) NOT NULL,
+  code                VARCHAR(20) NOT NULL DEFAULT '',
+  coefficient         NUMERIC(4,2) NOT NULL DEFAULT 1,
+  classe_id           BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  catalog_subject_id  BIGINT NULL REFERENCES students_catalogsubject(id) ON DELETE SET NULL,
+  enseignant_id       BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, classe_id, nom)
+);
+
+################################################################################
+21 — AFFECTATION ENSEIGNANT ↔ MATIÈRE (jointure)
+################################################################################
+Description
+  Table M2M : plusieurs enseignants par matière.
+
+SQL
+----
+CREATE TABLE students_matiere_enseignants (
+  id             BIGSERIAL PRIMARY KEY,
+  matiere_id     BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE CASCADE,
+  customuser_id  BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE CASCADE,
+  UNIQUE (matiere_id, customuser_id)
+);
+
+================================================================================
+Fin 03 — structure académique
+================================================================================

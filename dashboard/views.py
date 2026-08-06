@@ -1,12 +1,12 @@
 """
-Gescole – Vues Dashboard & Statistiques
+EduCore – Vues Dashboard & Statistiques
 """
 import logging
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
-from core.permissions import IsSchoolAdmin, IsAccountant, IsTeacherOrAbove
+from core.permissions import IsSchoolAdmin, IsAccountant, IsTeacherOrAbove, IsSameSchool
 from .services import (
     get_admin_dashboard,
     get_accountant_dashboard,
@@ -15,7 +15,7 @@ from .services import (
     get_attendance_stats,
 )
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 class DashboardView(APIView):
@@ -23,7 +23,7 @@ class DashboardView(APIView):
     Dashboard principal — retourne les indicateurs selon le rôle de l'utilisateur.
     Un seul endpoint, réponse différente selon le rôle.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         school = request.school
@@ -32,18 +32,24 @@ class DashboardView(APIView):
         if not school:
             return Response({"error": "Aucune école détectée."}, status=400)
 
-        role = user.role
+        from core.permissions import active_role, _is_platform_admin
+        # Rôle école = JWT active_role uniquement (pas CustomUser.role)
+        role = active_role(request) or (
+            'super_admin' if getattr(user, 'role', None) == 'super_admin' else None
+        )
 
-        if role in ('super_admin', 'admin'):
+        if _is_platform_admin(user) or role == 'admin':
             data = get_admin_dashboard(school)
         elif role == 'accountant':
             data = get_accountant_dashboard(school)
         elif role == 'teacher':
             data = get_teacher_dashboard(school, user)
+        elif role == 'surveillant':
+            data = get_teacher_dashboard(school, user)
+            data['role'] = 'surveillant'
         else:
             # Lecture seule → version légère
             data = get_admin_dashboard(school)
-            # Retirer les données sensibles
             data.pop('creances', None)
             data.pop('alertes', None)
 
@@ -140,7 +146,7 @@ class AlertesView(APIView):
         from django.db.models import Sum
 
         school    = request.school
-        tx_qs     = Transaction.objects.for_school(school).filter(status='confirmed')
+        tx_qs     = Transaction.objects.for_school(school).confirmed_payments()
         nb_eleves = Student.objects.for_school(school).filter(is_active=True).count()
 
         sub_info     = _get_subscription_alert(school)

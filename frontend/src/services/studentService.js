@@ -7,12 +7,12 @@ import api from './api';
 
 /**
  * Récupérer la liste des élèves avec pagination, recherche et filtres.
- * GET /api/students/?search=&classe_id=&status=&page=&page_size=
+ * GET /api/students/?search=&classe=&status=&page=&page_size=
  */
 export const fetchStudents = async ({ search = '', classeId = '', status = '', page = 1, pageSize = 20 } = {}) => {
   const params = {};
   if (search) params.search = search;
-  if (classeId) params.classe_id = classeId;
+  if (classeId) params.classe = classeId;
   if (status) params.status = status;
   if (page) params.page = page;
   if (pageSize) params.page_size = pageSize;
@@ -32,19 +32,25 @@ export const fetchStudentDetail = async (id) => {
 
 /**
  * Créer un nouvel élève.
- * POST /api/students/
+ * POST /api/students/ (JSON ou FormData si photo).
  */
 export const createStudent = async (studentData) => {
-  const response = await api.post('/students/', studentData);
+  const isForm = typeof FormData !== 'undefined' && studentData instanceof FormData;
+  const response = await api.post('/students/', studentData, isForm
+    ? { headers: { 'Content-Type': 'multipart/form-data' } }
+    : undefined);
   return response.data;
 };
 
 /**
  * Mettre à jour les informations d'un élève.
- * PATCH /api/students/:id/
+ * PATCH /api/students/:id/ (JSON ou FormData si photo).
  */
 export const updateStudent = async (id, studentData) => {
-  const response = await api.patch(`/students/${id}/`, studentData);
+  const isForm = typeof FormData !== 'undefined' && studentData instanceof FormData;
+  const response = await api.patch(`/students/${id}/`, studentData, isForm
+    ? { headers: { 'Content-Type': 'multipart/form-data' } }
+    : undefined);
   return response.data;
 };
 
@@ -58,7 +64,7 @@ export const deleteStudent = async (id) => {
 };
 
 /**
- * Importer un fichier d'élèves (CSV / Excel).
+ * Importer un fichier d'élèves (Excel).
  * POST /api/students/import/
  */
 export const importStudentsFile = async (formData) => {
@@ -69,12 +75,31 @@ export const importStudentsFile = async (formData) => {
 };
 
 /**
- * Exporter la liste des élèves (Excel).
- * GET /api/students/export/
+ * Télécharger le modèle Excel d'import élèves.
+ * GET /api/students/import/
  */
-export const exportStudentsFile = async (classeId = '') => {
+export const downloadStudentsImportTemplate = async () => {
+  const response = await api.get('/students/import/', { responseType: 'blob' });
+  return response.data;
+};
+
+/**
+ * Exporter la liste des élèves (excel | pdf | word).
+ * GET /api/students/export/?format=&classe=&search=&status=
+ * Sans filtres → tous les élèves actifs (export par défaut).
+ */
+export const exportStudentsFile = async (filters = {}, format = 'excel') => {
+  const params = { format };
+  if (typeof filters === 'string' || typeof filters === 'number') {
+    // Compat : ancien appel exportStudentsFile(classeId, format)
+    if (filters) params.classe = filters;
+  } else if (filters && typeof filters === 'object') {
+    if (filters.classe) params.classe = filters.classe;
+    if (filters.search) params.search = filters.search;
+    if (filters.status) params.status = filters.status;
+  }
   const response = await api.get('/students/export/', {
-    params: { classe_id: classeId },
+    params,
     responseType: 'blob',
   });
   return response.data;
@@ -87,5 +112,6 @@ export default {
   updateStudent,
   deleteStudent,
   importStudentsFile,
+  downloadStudentsImportTemplate,
   exportStudentsFile,
 };

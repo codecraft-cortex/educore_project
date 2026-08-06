@@ -1,0 +1,30 @@
+================================================================================
+ACTEUR : READONLY — Structure base de données
+================================================================================
+Identification
+  accounts_userschool.role = 'readonly'
+  HORS LAUNCH_ROLES (rôle utilitaire)
+
+Tables lues (R) — minimal
+--------------------------------------------------------------------------------
+  accounts_customuser          (son propre profil via /api/auth/me/)
+  accounts_userschool          (ses affiliations)
+  schools_school               (profil école GET)
+  schools_schoolacademicyear   (années GET)
+  -- dashboard : agrégats calculés, pas de table dédiée dashboard_*
+
+Aucune table métier écrite
+--------------------------------------------------------------------------------
+  Pas d'INSERT/UPDATE/DELETE sur students_*, finances_*, attendance_*,
+  exams_*, hr_*, stock_*.
+
+Schéma utile pour cet acteur
+--------------------------------------------------------------------------------
+SELECT s.id, s.name, s.current_year, s.city, s.logo
+FROM schools_school s
+JOIN accounts_userschool us ON us.school_id = s.id
+WHERE us.user_id = :user AND us.role = 'readonly' AND us.is_active;
+
+================================================================================
+Fin — readonly SQL
+================================================================================

@@ -1,5 +1,5 @@
 """
-Gescole – Tests du SubscriptionMiddleware
+EduCore – Tests du SubscriptionMiddleware
 Contrôle d'accès selon l'état de l'abonnement.
 """
 from datetime import timedelta
@@ -28,7 +28,7 @@ class SubscriptionMiddlewareTests(TestCase):
     def _subscription(self, days_from_now):
         return Subscription.objects.create(
             school=self.school,
-            plan='monthly_classic',
+            plan='classic', duration_months=1,
             end_date=timezone.now() + timedelta(days=days_from_now),
         )
 

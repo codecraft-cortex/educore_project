@@ -1,13 +1,21 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import {
+  claimReferralBonus,
   fetchDashboard,
   fetchFinanceCharts,
   fetchRecentPayments,
   fetchUpcomingExams,
 } from '../services/dashboardService';
+import { dateLocaleFromI18n } from '../utils/format';
+import { displayFirstName } from '../utils/userDisplay';
+import { getDaypartGreeting } from '../utils/greeting';
+import GlobalSearch from '../components/GlobalSearch';
+import { NotificationBell } from '../components/HeaderInbox';
+import TeacherDashboard from './TeacherDashboard';
 import './Dashboard.css';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis,
@@ -15,11 +23,53 @@ import {
 } from 'recharts';
 import {
   Users, GraduationCap, Building2, Wallet, Clock,
-  Bell, MessageSquare, Plus, ChevronDown, TrendingUp,
-  TrendingDown, AlertTriangle, RefreshCw, ChevronRight,
+  Plus, ChevronDown,
+  AlertTriangle, RefreshCw, ChevronRight, Gift, Copy, Check,
 } from 'lucide-react';
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
+/** Open palm — reads as a friendly wave next to the greeting */
+function WavingHandIcon({ size = 34, className = '' }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M10.2 14.2V8.6a1.85 1.85 0 0 1 3.7 0v4.4"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M13.9 12.8V6.4a1.85 1.85 0 0 1 3.7 0v7.2"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M17.6 13.6V7.5a1.85 1.85 0 1 1 3.7 0v8.1"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M21.3 15.4v-3.2a1.85 1.85 0 1 1 3.7 0v7.6c0 3.8-2.7 6.8-6.4 6.8h-2.1c-2.1 0-4.1-.9-5.5-2.5l-5.2-5.9a2.15 2.15 0 0 1 3.2-2.9l2.4 2.6V14.2"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 const fmt = (n) =>
   n >= 1_000_000
@@ -27,15 +77,6 @@ const fmt = (n) =>
     : n >= 1_000
     ? `${(n / 1_000).toFixed(0)}K`
     : String(n ?? 0);
-
-const fmtCFA = (n) =>
-  new Intl.NumberFormat('fr-FR').format(n ?? 0) + ' FCFA';
-
-const monthLabel = (iso) => {
-  if (!iso) return '';
-  const d = new Date(iso + '-01');
-  return d.toLocaleDateString('fr-FR', { month: 'short' });
-};
 
 const getInitials = (name = '') =>
   name.split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2);
@@ -46,15 +87,10 @@ const avatarColors = [
 const avatarColor = (name = '') =>
   avatarColors[name.charCodeAt(0) % avatarColors.length];
 
-// ─── Skeleton ───────────────────────────────────────────────────────────────
 const Skeleton = ({ w = '100%', h = 20, r = 8 }) => (
-  <div
-    className="skeleton"
-    style={{ width: w, height: h, borderRadius: r }}
-  />
+  <div className="skeleton" style={{ width: w, height: h, borderRadius: r }} />
 );
 
-// ─── KPI Card ───────────────────────────────────────────────────────────────
 const KpiCard = ({ icon, iconBg, label, value, sub, subColor = '#10B981', loading, delay = 0 }) => (
   <motion.div
     className="kpi-card"
@@ -62,98 +98,132 @@ const KpiCard = ({ icon, iconBg, label, value, sub, subColor = '#10B981', loadin
     animate={{ opacity: 1, y: 0 }}
     transition={{ duration: 0.45, ease: [0.23, 1, 0.32, 1], delay }}
   >
-    <div className="kpi-icon" style={{ background: iconBg }}>
-      {icon}
-    </div>
+    <div className="kpi-icon" style={{ background: iconBg }}>{icon}</div>
     <div className="kpi-body">
       <span className="kpi-label">{label}</span>
       {loading ? <Skeleton h={28} w="60%" /> : <span className="kpi-value">{value}</span>}
-      {loading ? (
-        <Skeleton h={14} w="80%" />
-      ) : (
-        <span className="kpi-sub" style={{ color: subColor }}>
-          {sub}
-        </span>
+      {loading ? <Skeleton h={14} w="80%" /> : (
+        <span className="kpi-sub" style={{ color: subColor }}>{sub}</span>
       )}
     </div>
   </motion.div>
 );
 
-// ─── Badge ──────────────────────────────────────────────────────────────────
-const Badge = ({ type }) => {
-  const map = {
-    Réunion: { bg: '#EEF2FF', color: '#4F46E5' },
-    Examen: { bg: '#FFF7ED', color: '#F97316' },
-    Paiement: { bg: '#FFFBEB', color: '#D97706' },
-    Événement: { bg: '#F0FDF4', color: '#16A34A' },
-  };
-  const s = map[type] || { bg: '#F3F4F6', color: '#6B7280' };
+const EVENT_STYLES = {
+  meeting: { bg: '#EEF2FF', color: '#4F46E5' },
+  exam: { bg: '#FFF7ED', color: '#F97316' },
+  payment: { bg: '#FFFBEB', color: '#D97706' },
+  event: { bg: '#F0FDF4', color: '#16A34A' },
+};
+
+const EventBadge = ({ typeKey, label }) => {
+  const s = EVENT_STYLES[typeKey] || { bg: '#F3F4F6', color: '#6B7280' };
   return (
-    <span
-      className="event-badge"
-      style={{ background: s.bg, color: s.color }}
-    >
-      {type}
+    <span className="event-badge" style={{ background: s.bg, color: s.color }}>
+      {label}
     </span>
   );
 };
 
-// ─── PERIOD OPTIONS ─────────────────────────────────────────────────────────
-const PERIOD_OPTIONS = [
-  { label: '3 derniers mois', value: 3 },
-  { label: '6 derniers mois', value: 6 },
-  { label: '12 derniers mois', value: 12 },
-];
-
-// ─── PIE COLORS ─────────────────────────────────────────────────────────────
 const PIE_COLORS = ['#10B981', '#4F46E5', '#EF4444', '#F59E0B'];
 
-// ─── Dashboard Component ────────────────────────────────────────────────────
-const Dashboard = () => {
-  const { user } = useAuth();
+const SchoolAdminDashboard = () => {
+  const { t, i18n } = useTranslation();
+  const { user, effectiveRole } = useAuth();
+  const locale = dateLocaleFromI18n(i18n.language);
+  const isAccountant = effectiveRole === 'accountant';
+  const canRecordPayment = effectiveRole === 'admin';
+
+  const fmtCFA = useCallback(
+    (n) => `${new Intl.NumberFormat(locale).format(n ?? 0)} FCFA`,
+    [locale],
+  );
+
+  const monthLabel = useCallback(
+    (iso) => {
+      if (!iso) return '';
+      const d = new Date(`${iso}-01`);
+      return d.toLocaleDateString(locale, { month: 'short' });
+    },
+    [locale],
+  );
+
+  const periodOptions = useMemo(
+    () => [
+      { label: t('dashboard.period3m'), value: 3 },
+      { label: t('dashboard.period6m'), value: 6 },
+      { label: t('dashboard.period12m'), value: 12 },
+    ],
+    [t],
+  );
+
+  const eventTypeLabel = useCallback(
+    (typeKey) => {
+      const map = {
+        meeting: t('dashboard.eventMeeting'),
+        exam: t('dashboard.eventExam'),
+        payment: t('dashboard.eventPayment'),
+        event: t('dashboard.eventGeneric'),
+      };
+      return map[typeKey] || typeKey;
+    },
+    [t],
+  );
+
   const [dash, setDash] = useState(null);
   const [charts, setCharts] = useState(null);
   const [payments, setPayments] = useState([]);
+  const [upcomingEvents, setUpcomingEvents] = useState([]);
   const [loadingDash, setLoadingDash] = useState(true);
   const [loadingCharts, setLoadingCharts] = useState(true);
   const [chartPeriod, setChartPeriod] = useState(6);
   const [showPeriodMenu, setShowPeriodMenu] = useState(false);
   const [error, setError] = useState(null);
-
-  // Fake upcoming events (à remplacer quand /api/exams/sessions/ est prêt)
-  const upcomingEvents = [
-    { day: '15', month: 'MAI', title: 'Réunion parents-professeurs', desc: '15 Mai 2025 à 10:00', type: 'Réunion' },
-    { day: '20', month: 'MAI', title: 'Composition 2ème trimestre', desc: '20 Mai 2025 – 24 Mai 2025', type: 'Examen' },
-    { day: '05', month: 'JUIN', title: 'Paiement 3ème tranche', desc: '5 Juin 2025', type: 'Paiement' },
-    { day: '20', month: 'JUIN', title: "Fin d'année scolaire", desc: '20 Juin 2025', type: 'Événement' },
-  ];
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimMsg, setClaimMsg] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     setLoadingDash(true);
     setError(null);
     try {
-      const [dashData, paymentsData] = await Promise.all([
+      const [dashData, paymentsData, examsData] = await Promise.all([
         fetchDashboard(),
         fetchRecentPayments(4).catch(() => ({ results: [] })),
+        fetchUpcomingExams().catch(() => ({ results: [] })),
       ]);
       setDash(dashData);
       setPayments(paymentsData?.results ?? []);
-    } catch (e) {
-      setError('Impossible de charger le tableau de bord. Vérifiez la connexion au serveur.');
+      const sessions = examsData?.results ?? (Array.isArray(examsData) ? examsData : []);
+      const loc = dateLocaleFromI18n(i18n.language);
+      setUpcomingEvents(
+        sessions.slice(0, 5).map((s) => {
+          const start = s.date_debut || s.start_date || s.date;
+          const d = start ? new Date(start) : null;
+          return {
+            day: d ? String(d.getDate()).padStart(2, '0') : '—',
+            month: d ? d.toLocaleDateString(loc, { month: 'short' }).toUpperCase() : '',
+            title: s.nom || s.name || s.title || t('dashboard.examSession'),
+            desc: d
+              ? d.toLocaleDateString(loc, { day: 'numeric', month: 'long', year: 'numeric' })
+              : '',
+            typeKey: 'exam',
+          };
+        }),
+      );
+    } catch {
+      setError(t('errors.loadDashboard'));
     } finally {
       setLoadingDash(false);
     }
-  }, []);
+  }, [i18n.language, t]);
 
   const loadCharts = useCallback(async (months) => {
     setLoadingCharts(true);
     try {
-      const annees = months <= 6 ? 1 : 1;
-      const data = await fetchFinanceCharts('month', annees);
-      // Slice to requested months
+      const data = await fetchFinanceCharts('month', 1);
       const series = data?.series ?? [];
-      const sliced = series.slice(-months);
-      setCharts({ ...data, series: sliced });
+      setCharts({ ...data, series: series.slice(-months) });
     } catch {
       setCharts(null);
     } finally {
@@ -169,166 +239,307 @@ const Dashboard = () => {
     loadCharts(chartPeriod);
   }, [chartPeriod, loadCharts]);
 
-  // ── Derived KPIs (avec fallbacks fictifs de démonstration si backend vide/non connecté) ──────────────────────
-  const totalStudents = dash?.eleves?.total || 1245;
-  const newStudents = dash?.eleves?.nouveaux_ce_mois || 48;
-  const totalClasses = dash?.eleves?.total_classes || 32;
-  const totalProfs = dash?.professeurs?.total || 64;
-  const revenueMois = dash?.finances?.encaisse_ce_mois || 4250000;
-  const nbPaiementsAttente = dash?.creances?.eleves_sans_paiement || 14;
-  const totalCreances = dash?.creances?.total_creances_estimees || 1850000;
-  const alertes = dash?.alertes ?? [];
+  const totalStudents = dash?.eleves?.total ?? 0;
+  const newStudents = dash?.eleves?.nouveaux_ce_mois ?? 0;
+  const totalClasses = dash?.eleves?.total_classes ?? 0;
+  const totalProfs = dash?.professeurs?.total ?? 0;
+  const revenueMois = dash?.finances?.encaisse_ce_mois ?? 0;
+  const nbPaiementsAttente = dash?.creances?.eleves_sans_paiement ?? 0;
+  const totalCreances = dash?.creances?.total_creances_estimees ?? 0;
+  const [alertes, setAlertes] = useState([]);
+  useEffect(() => {
+    setAlertes(dash?.alertes ?? []);
+  }, [dash?.alertes]);
+  const referral = dash?.referral;
+  const referralProgress = referral?.progress;
+  const referralCount = referralProgress?.count ?? 0;
+  const referralTarget = referralProgress?.target ?? 3;
+  const referralPercent = referralProgress?.percent ?? 0;
+  const canClaimBonus = Boolean(referral?.can_claim);
+  const hasReferralBonus = Boolean(referral?.has_bonus || referralProgress?.unlocked);
+  const showReferralPanel = dash?.role === 'admin' && referral;
 
-  // ── Finance chart data (avec données factices réalistes si non retournées par l'API) ──────────────────────
-  const defaultChartData = [
-    { name: 'Jan', Revenus: 3200000, Dépenses: 2100000 },
-    { name: 'Fév', Revenus: 3800000, Dépenses: 2300000 },
-    { name: 'Mar', Revenus: 4100000, Dépenses: 2400000 },
-    { name: 'Avr', Revenus: 3600000, Dépenses: 2200000 },
-    { name: 'Mai', Revenus: 4500000, Dépenses: 2600000 },
-    { name: 'Juin', Revenus: 4250000, Dépenses: 2500000 },
-  ];
+  const copyReferralCode = async () => {
+    if (!referral?.code) return;
+    try {
+      await navigator.clipboard.writeText(referral.code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      /* ignore */
+    }
+  };
 
-  const chartData = (charts?.series ?? []).length > 0 
-    ? (charts.series.map((item) => ({
-        name: monthLabel(item.label),
-        Revenus: item.total,
-        Dépenses: Math.round(item.total * 0.65),
-      })))
-    : defaultChartData;
+  const handleClaimBonus = async () => {
+    setClaimBusy(true);
+    setClaimMsg('');
+    try {
+      const result = await claimReferralBonus();
+      setClaimMsg(result.message || t('dashboard.referralClaimSuccess'));
+      await loadDashboard();
+    } catch (err) {
+      setClaimMsg(err?.response?.data?.error || t('errors.saveFailed'));
+    } finally {
+      setClaimBusy(false);
+    }
+  };
 
-  // ── Student distribution (par niveau depuis backend) ──────────────────────
-  const repartition = dash?.eleves?.repartition_classes ?? [
-    { name: 'Seconde', value: 395 },
-    { name: 'Première', value: 348 },
-    { name: 'Terminale', value: 372 },
-    { name: 'Autres', value: 130 },
-  ];
+  const revenueLabel = t('common.revenue');
 
-  // Greeting
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? '☀️' : hour < 18 ? '👋' : '🌙';
-  const firstName = user?.first_name || user?.name?.split(' ')[0] || 'Admin';
+  const chartData = (charts?.series ?? []).map((item) => ({
+    name: monthLabel(item.label),
+    [revenueLabel]: item.total,
+  }));
+
+  const repartition = dash?.eleves?.repartition_classes ?? [];
+  const sexeMap = dash?.eleves?.repartition_sexe ?? {};
+  const pieData =
+    repartition.length > 0
+      ? repartition
+      : Object.entries(sexeMap).map(([k, v]) => ({
+          name: k === 'F' ? t('common.girls') : k === 'M' ? t('common.boys') : k,
+          value: v,
+        }));
+
+  const greetingText = getDaypartGreeting(t);
+  const firstName = displayFirstName(user, t('nav.userFallback'));
 
   return (
     <div className="db-root">
-      {/* ── Top Bar ── */}
       <div className="db-topbar">
         <div className="db-greeting">
           <h1>
-            {greeting} Bonjour, <strong>{firstName}</strong>
+            <WavingHandIcon className="db-greeting-icon" size={34} />
+            <span>
+              {greetingText}, <strong>{firstName}</strong>
+            </span>
           </h1>
-          <p>Voici ce qui se passe dans votre établissement aujourd'hui.</p>
+          <p>{t('dashboard.subtitle')}</p>
         </div>
         <div className="db-topbar-actions">
-          <div className="db-search-wrap">
-            <svg width="16" height="16" fill="none" stroke="#9CA3AF" strokeWidth="2" viewBox="0 0 24 24">
-              <circle cx="11" cy="11" r="8" /><path d="M21 21l-4.35-4.35" />
-            </svg>
-            <input placeholder="Rechercher..." className="db-search" />
-          </div>
-          <button className="db-icon-btn" aria-label="Notifications">
-            <Bell size={20} />
-            {alertes.length > 0 && (
-              <span className="db-badge-dot">{alertes.length}</span>
-            )}
-          </button>
-          <button className="db-icon-btn" aria-label="Messages">
-            <MessageSquare size={20} />
-          </button>
-          <Link to="/finances/new" className="db-btn-primary">
-            <Plus size={16} /> Nouvelle action
-            <ChevronDown size={14} />
-          </Link>
+          <GlobalSearch
+            className="db-search-wrap"
+            inputClassName="db-search"
+            placeholder={t('common.search')}
+            compact
+          />
+          <NotificationBell
+            buttonClassName="db-icon-btn"
+            iconSize={20}
+            items={alertes}
+            autoFetch={false}
+            onItemsChange={setAlertes}
+          />
+          {canRecordPayment ? (
+            <Link to="/finances/new" className="db-btn-primary">
+              <Plus size={16} /> {t('dashboard.newAction')}
+              <ChevronDown size={14} />
+            </Link>
+          ) : isAccountant ? (
+            <Link to="/finances" className="db-btn-primary">
+              <Wallet size={16} /> {t('nav.finances')}
+            </Link>
+          ) : null}
         </div>
       </div>
 
-      {/* ── Error Banner ── */}
       {error && (
         <div className="db-error-banner">
           <AlertTriangle size={16} />
           <span>{error}</span>
-          <button onClick={loadDashboard} className="db-retry-btn">
-            <RefreshCw size={14} /> Réessayer
+          <button type="button" onClick={loadDashboard} className="db-retry-btn">
+            <RefreshCw size={14} /> {t('common.retry')}
           </button>
         </div>
       )}
 
-      {/* ── KPI Cards ── */}
+      {showReferralPanel ? (
+        <motion.div
+          className={`db-referral-card${canClaimBonus || hasReferralBonus ? ' is-ready' : ''}`}
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: [0.23, 1, 0.32, 1] }}
+        >
+          <div className="db-referral-main">
+            <div className="db-referral-icon" aria-hidden="true">
+              <Gift size={20} />
+            </div>
+            <div className="db-referral-copy">
+              <h2>{t('dashboard.referralTitle')}</h2>
+              <p>{t('dashboard.referralLede')}</p>
+              {referral?.code ? (
+                <button
+                  type="button"
+                  className="db-referral-code"
+                  onClick={copyReferralCode}
+                  title={t('common.copy')}
+                >
+                  <code>{referral.code}</code>
+                  {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <div
+            className="db-referral-meter"
+            aria-label={t('common.referralsProgress', {
+              count: referralCount,
+              target: referralTarget,
+            })}
+          >
+            <span className="db-referral-count">
+              {referralCount}
+              <small>/{referralTarget}</small>
+            </span>
+            <div className="db-referral-bar">
+              <span style={{ width: `${Math.min(100, referralPercent)}%` }} />
+            </div>
+          </div>
+          {(canClaimBonus || hasReferralBonus || claimMsg || (!hasReferralBonus && !canClaimBonus)) ? (
+            <div className="db-referral-actions">
+              {!hasReferralBonus && !canClaimBonus ? (
+                <span className="db-referral-msg" style={{ color: '#64748b' }}>
+                  {t('common.referralsRemaining', {
+                    count: referralProgress?.remaining ?? Math.max(0, referralTarget - referralCount),
+                  })}
+                </span>
+              ) : null}
+              {canClaimBonus ? (
+                <button
+                  type="button"
+                  className="db-btn-primary db-referral-cta"
+                  disabled={claimBusy}
+                  onClick={handleClaimBonus}
+                >
+                  <Gift size={16} />
+                  {claimBusy ? t('dashboard.referralClaiming') : t('dashboard.referralClaimCta')}
+                </button>
+              ) : null}
+              {hasReferralBonus ? (
+                <Link
+                  to="/settings?tab=subscription&months=12"
+                  className="db-btn-primary db-referral-cta"
+                >
+                  {t('dashboard.referralEnjoyCta')}
+                  <ChevronRight size={16} />
+                </Link>
+              ) : null}
+              {claimMsg ? <p className="db-referral-msg">{claimMsg}</p> : null}
+            </div>
+          ) : null}
+        </motion.div>
+      ) : null}
+
       <div className="db-kpi-grid">
-        <KpiCard
-          loading={loadingDash}
-          delay={0}
-          icon={<Users size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#6366f1,#7c3aed)"
-          label="Élèves inscrits"
-          value={new Intl.NumberFormat('fr-FR').format(totalStudents)}
-          sub={newStudents > 0 ? `↑ ${newStudents} ce mois` : '—'}
-          subColor="#6ee7b7"
-        />
-        <KpiCard
-          loading={loadingDash}
-          delay={0.07}
-          icon={<GraduationCap size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#0ea5e9,#06b6d4)"
-          label="Professeurs"
-          value={totalProfs || '—'}
-          sub={totalProfs > 0 ? `↑ ${Math.max(0, totalProfs - 55)} ce mois` : 'Non disponible'}
-          subColor="#6ee7b7"
-        />
-        <KpiCard
-          loading={loadingDash}
-          delay={0.14}
-          icon={<Building2 size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#8b5cf6,#a855f7)"
-          label="Classes"
-          value={totalClasses || '—'}
-          sub="— 0 ce mois"
-          subColor="#94a3b8"
-        />
-        <KpiCard
-          loading={loadingDash}
-          delay={0.21}
-          icon={<Wallet size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#f59e0b,#fbbf24)"
-          label="Revenus du mois"
-          value={fmtCFA(revenueMois)}
-          sub={`↑ ${dash?.finances?.pct_evolution ?? '18.5'}% vs mois dernier`}
-          subColor="#6ee7b7"
-        />
-        <KpiCard
-          loading={loadingDash}
-          delay={0.28}
-          icon={<Clock size={22} color="#fff" />}
-          iconBg="linear-gradient(135deg,#10b981,#34d399)"
-          label="Paiements en attente"
-          value={nbPaiementsAttente}
-          sub={totalCreances > 0 ? `⚠ ${fmtCFA(totalCreances)}` : '—'}
-          subColor="#fcd34d"
-        />
+        {isAccountant ? (
+          <>
+            <KpiCard
+              loading={loadingDash}
+              delay={0}
+              icon={<Wallet size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#f59e0b,#fbbf24)"
+              label={t('dashboard.kpiRevenue')}
+              value={fmtCFA(revenueMois)}
+              sub={revenueMois > 0 ? t('common.confirmedPayments') : t('common.noPayment')}
+              subColor="#94a3b8"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.07}
+              icon={<Clock size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#10b981,#34d399)"
+              label={t('dashboard.kpiPendingPayments')}
+              value={nbPaiementsAttente}
+              sub={totalCreances > 0 ? `⚠ ${fmtCFA(totalCreances)}` : t('common.upToDate')}
+              subColor={totalCreances > 0 ? '#fcd34d' : '#94a3b8'}
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.14}
+              icon={<GraduationCap size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#0ea5e9,#06b6d4)"
+              label={t('dashboard.kpiTeachers')}
+              value={totalProfs}
+              sub={totalProfs > 0 ? t('common.teachersCount', { count: totalProfs }) : t('common.noTeacher')}
+              subColor="#94a3b8"
+            />
+          </>
+        ) : (
+          <>
+            <KpiCard
+              loading={loadingDash}
+              delay={0}
+              icon={<Users size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#6366f1,#7c3aed)"
+              label={t('dashboard.kpiStudents')}
+              value={new Intl.NumberFormat(locale).format(totalStudents)}
+              sub={newStudents > 0 ? t('common.newThisMonth', { count: newStudents }) : '—'}
+              subColor="#6ee7b7"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.07}
+              icon={<GraduationCap size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#0ea5e9,#06b6d4)"
+              label={t('dashboard.kpiTeachers')}
+              value={totalProfs}
+              sub={totalProfs > 0 ? t('common.teachersCount', { count: totalProfs }) : t('common.noTeacher')}
+              subColor="#94a3b8"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.14}
+              icon={<Building2 size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#8b5cf6,#a855f7)"
+              label={t('dashboard.kpiClasses')}
+              value={totalClasses}
+              sub={totalClasses > 0 ? t('common.classesActive', { count: totalClasses }) : t('common.noClass')}
+              subColor="#94a3b8"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.21}
+              icon={<Wallet size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#f59e0b,#fbbf24)"
+              label={t('dashboard.kpiRevenue')}
+              value={fmtCFA(revenueMois)}
+              sub={revenueMois > 0 ? t('common.confirmedPayments') : t('common.noPayment')}
+              subColor="#94a3b8"
+            />
+            <KpiCard
+              loading={loadingDash}
+              delay={0.28}
+              icon={<Clock size={22} color="#fff" />}
+              iconBg="linear-gradient(135deg,#10b981,#34d399)"
+              label={t('dashboard.kpiPendingPayments')}
+              value={nbPaiementsAttente}
+              sub={totalCreances > 0 ? `⚠ ${fmtCFA(totalCreances)}` : t('common.upToDate')}
+              subColor={totalCreances > 0 ? '#fcd34d' : '#94a3b8'}
+            />
+          </>
+        )}
       </div>
 
-      {/* ── Main Grid ── */}
       <div className="db-main-grid">
-        {/* LEFT col */}
         <div className="db-left-col">
-          {/* Finance Chart */}
           <div className="db-card">
             <div className="db-card-header">
-              <h2 className="db-card-title">Aperçu des finances</h2>
-              <div className="db-period-selector" style={{ position: 'relative' }}>
+              <h2 className="db-card-title">{t('dashboard.financeOverview')}</h2>
+              <div className="db-period-selector">
                 <button
+                  type="button"
                   className="db-period-btn"
                   onClick={() => setShowPeriodMenu((v) => !v)}
                 >
-                  {PERIOD_OPTIONS.find((o) => o.value === chartPeriod)?.label}
+                  {periodOptions.find((o) => o.value === chartPeriod)?.label}
                   <ChevronDown size={14} />
                 </button>
                 {showPeriodMenu && (
                   <div className="db-period-menu">
-                    {PERIOD_OPTIONS.map((o) => (
+                    {periodOptions.map((o) => (
                       <button
                         key={o.value}
+                        type="button"
                         className={`db-period-option ${o.value === chartPeriod ? 'active' : ''}`}
                         onClick={() => { setChartPeriod(o.value); setShowPeriodMenu(false); }}
                       >
@@ -339,20 +550,19 @@ const Dashboard = () => {
                 )}
               </div>
             </div>
-            <div style={{ height: 260 }}>
+            <div className="db-chart-body" style={{ height: 260 }}>
               {loadingCharts ? (
                 <div className="db-chart-skeleton">
                   <Skeleton h="100%" w="100%" r={12} />
                 </div>
               ) : chartData.length === 0 ? (
-                <div className="db-empty-chart">Aucune donnée disponible</div>
+                <div className="db-empty-chart">{t('dashboard.noChartData')}</div>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                     <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11 }}
-                      tickFormatter={(v) => fmt(v)} />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11 }} tickFormatter={(v) => fmt(v)} />
                     <Tooltip
                       formatter={(v, name) => [fmtCFA(v), name]}
                       contentStyle={{
@@ -361,74 +571,77 @@ const Dashboard = () => {
                         background: '#FFFFFF',
                         boxShadow: '0 10px 25px rgba(0,0,0,0.08)',
                         fontSize: 13,
-                        color: '#0F172A'
+                        color: '#0F172A',
                       }}
                       labelStyle={{ color: '#64748B', fontWeight: 600 }}
                     />
                     <Legend wrapperStyle={{ fontSize: 13, color: '#64748b' }} />
-                    <Line type="monotone" dataKey="Revenus" stroke="#10b981" strokeWidth={2.5} dot={{ r: 4, fill: '#10b981', strokeWidth: 0 }} activeDot={{ r: 6, fill: '#6ee7b7' }} />
-                    <Line type="monotone" dataKey="Dépenses" stroke="#ef4444" strokeWidth={2.5} dot={{ r: 4, fill: '#ef4444', strokeWidth: 0 }} activeDot={{ r: 6 }} strokeDasharray="5 3" />
+                    <Line
+                      type="monotone"
+                      dataKey={revenueLabel}
+                      stroke="#10b981"
+                      strokeWidth={2.5}
+                      dot={{ r: 4, fill: '#10b981', strokeWidth: 0 }}
+                      activeDot={{ r: 6, fill: '#6ee7b7' }}
+                    />
                   </LineChart>
                 </ResponsiveContainer>
               )}
             </div>
           </div>
 
-          {/* Bottom row */}
           <div className="db-bottom-row">
-            {/* Student Distribution */}
             <div className="db-card db-card-sm">
-              <h2 className="db-card-title" style={{ marginBottom: 16 }}>Répartition des élèves</h2>
-              <div className="db-pie-wrap">
-                <div style={{ position: 'relative', width: 160, height: 160, flexShrink: 0 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={repartition}
-                        cx="50%" cy="50%"
-                        innerRadius={52} outerRadius={72}
-                        paddingAngle={3}
-                        dataKey="value"
-                      >
-                        {repartition.map((_, i) => (
-                          <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(v) => [v, 'élèves']} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                  <div className="db-pie-center">
-                    <span className="db-pie-total">{new Intl.NumberFormat('fr-FR').format(totalStudents)}</span>
-                    <span className="db-pie-label">Total</span>
+              <h2 className="db-card-title" style={{ marginBottom: 16 }}>{t('dashboard.studentDistribution')}</h2>
+              {pieData.length === 0 ? (
+                <div className="db-empty-list">{t('dashboard.noStudents')}</div>
+              ) : (
+                <div className="db-pie-wrap">
+                  <div style={{ position: 'relative', width: 160, height: 160, flexShrink: 0 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie data={pieData} cx="50%" cy="50%" innerRadius={52} outerRadius={72} paddingAngle={3} dataKey="value">
+                          {pieData.map((_, i) => (
+                            <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+                          ))}
+                        </Pie>
+                        <Tooltip formatter={(v) => [v, t('dashboard.studentsTooltip')]} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    <div className="db-pie-center">
+                      <span className="db-pie-total">{new Intl.NumberFormat(locale).format(totalStudents)}</span>
+                      <span className="db-pie-label">{t('common.total')}</span>
+                    </div>
+                  </div>
+                  <div className="db-pie-legend">
+                    {pieData.map((item, i) => {
+                      const pct = totalStudents > 0 ? Math.round((item.value / totalStudents) * 100) : 0;
+                      return (
+                        <div key={i} className="db-legend-row">
+                          <span className="db-legend-dot" style={{ background: PIE_COLORS[i % PIE_COLORS.length] }} />
+                          <span className="db-legend-name">{item.name}</span>
+                          <span className="db-legend-pct">
+                            {pct}% ({new Intl.NumberFormat(locale).format(item.value)})
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-                <div className="db-pie-legend">
-                  {repartition.map((item, i) => {
-                    const pct = totalStudents > 0 ? Math.round(item.value / totalStudents * 100) : 0;
-                    return (
-                      <div key={i} className="db-legend-row">
-                        <span className="db-legend-dot" style={{ background: PIE_COLORS[i % PIE_COLORS.length] }} />
-                        <span className="db-legend-name">{item.name}</span>
-                        <span className="db-legend-pct">{pct}% ({new Intl.NumberFormat('fr-FR').format(item.value)})</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              )}
             </div>
 
-            {/* Recent Payments */}
             <div className="db-card db-card-sm">
               <div className="db-card-header" style={{ marginBottom: 12 }}>
-                <h2 className="db-card-title">Paiements récents</h2>
-                <Link to="/finances" className="db-link-more">Voir tout</Link>
+                <h2 className="db-card-title">{t('dashboard.recentPayments')}</h2>
+                <Link to="/finances" className="db-link-more">{t('common.viewAll')}</Link>
               </div>
               {loadingDash ? (
                 <div className="db-payments-list">
-                  {[1,2,3,4].map((k) => (
+                  {[1, 2, 3, 4].map((k) => (
                     <div key={k} className="db-payment-row">
                       <Skeleton w={38} h={38} r={50} />
-                      <div style={{ flex: 1, display:'flex', flexDirection:'column', gap:4 }}>
+                      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
                         <Skeleton h={14} w="60%" />
                         <Skeleton h={12} w="40%" />
                       </div>
@@ -437,11 +650,11 @@ const Dashboard = () => {
                   ))}
                 </div>
               ) : payments.length === 0 ? (
-                <div className="db-empty-list">Aucun paiement récent</div>
+                <div className="db-empty-list">{t('dashboard.noRecentPayments')}</div>
               ) : (
                 <div className="db-payments-list">
                   {payments.map((p, i) => {
-                    const name = `${p.student__nom || p.student_nom || 'Élève'} ${p.student__prenom || p.student_prenom || ''}`.trim();
+                    const name = `${p.student__nom || p.student_nom || t('dashboard.defaultStudent')} ${p.student__prenom || p.student_prenom || ''}`.trim();
                     const isPaid = p.status === 'confirmed';
                     return (
                       <div key={p.id ?? i} className="db-payment-row">
@@ -450,15 +663,17 @@ const Dashboard = () => {
                         </div>
                         <div className="db-payment-info">
                           <span className="db-payment-name">{name}</span>
-                          <span className="db-payment-class">{p.fee_type__name || p.fee_type_name || 'Frais scolaires'}</span>
+                          <span className="db-payment-class">
+                            {p.fee_type__name || p.fee_type_name || t('dashboard.schoolFees')}
+                          </span>
                         </div>
                         <div className="db-payment-right">
                           <span className="db-payment-amount">{fmtCFA(p.amount)}</span>
                           <span className={`db-status-badge ${isPaid ? 'paid' : 'pending'}`}>
-                            {isPaid ? 'Payé' : 'En attente'}
+                            {isPaid ? t('common.paid') : t('common.pending')}
                           </span>
                           <span className="db-payment-date">
-                            {p.created_at ? new Date(p.created_at).toLocaleDateString('fr-FR') : ''}
+                            {p.created_at ? new Date(p.created_at).toLocaleDateString(locale) : ''}
                           </span>
                         </div>
                       </div>
@@ -470,87 +685,62 @@ const Dashboard = () => {
           </div>
         </div>
 
-        {/* RIGHT col */}
         <div className="db-right-col">
-          {/* Upcoming Events */}
           <div className="db-card">
             <div className="db-card-header" style={{ marginBottom: 12 }}>
-              <h2 className="db-card-title">Prochains événements</h2>
-              <Link to="/exams" className="db-link-more">Voir tout</Link>
+              <h2 className="db-card-title">{t('dashboard.upcomingEvents')}</h2>
+              <Link to="/exams" className="db-link-more">{t('common.viewAll')}</Link>
             </div>
             <div className="db-events-list">
-              {upcomingEvents.map((ev, i) => (
-                <div key={i} className="db-event-row">
-                  <div className="db-event-date">
-                    <span className="db-event-day">{ev.day}</span>
-                    <span className="db-event-month">{ev.month}</span>
-                  </div>
-                  <div className="db-event-body">
-                    <span className="db-event-title">{ev.title}</span>
-                    <span className="db-event-desc">{ev.desc}</span>
-                  </div>
-                  <Badge type={ev.type} />
+              {loadingDash ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {[1, 2, 3].map((k) => <Skeleton key={k} h={56} r={10} />)}
                 </div>
-              ))}
+              ) : upcomingEvents.length === 0 ? (
+                <div className="db-empty-list">{t('dashboard.noUpcomingExams')}</div>
+              ) : (
+                upcomingEvents.map((ev, i) => (
+                  <div key={i} className="db-event-row">
+                    <div className="db-event-date">
+                      <span className="db-event-day">{ev.day}</span>
+                      <span className="db-event-month">{ev.month}</span>
+                    </div>
+                    <div className="db-event-body">
+                      <span className="db-event-title">{ev.title}</span>
+                      <span className="db-event-desc">{ev.desc}</span>
+                    </div>
+                    <EventBadge typeKey={ev.typeKey} label={eventTypeLabel(ev.typeKey)} />
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
-          {/* Alerts */}
           <div className="db-card">
             <div className="db-card-header" style={{ marginBottom: 12 }}>
-              <h2 className="db-card-title">Alertes &amp; notifications</h2>
-              <Link to="/finances" className="db-link-more">Voir tout</Link>
+              <h2 className="db-card-title">{t('dashboard.alerts')}</h2>
+              <Link to="/finances" className="db-link-more">{t('common.viewAll')}</Link>
             </div>
             {loadingDash ? (
-              <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
-                {[1,2,3].map((k) => <Skeleton key={k} h={56} r={10} />)}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {[1, 2, 3].map((k) => <Skeleton key={k} h={56} r={10} />)}
               </div>
             ) : alertes.length === 0 ? (
-              /* Default alerts when none from backend */
-              <div className="db-alerts-list">
-                {nbPaiementsAttente > 0 && (
-                  <div className="db-alert-row warning">
-                    <div className="db-alert-icon" style={{ background:'#FFF7ED' }}>
-                      <Bell size={16} color="#F59E0B" />
-                    </div>
-                    <div className="db-alert-body">
-                      <span className="db-alert-title">{nbPaiementsAttente} paiements en attente</span>
-                      <span className="db-alert-sub">Montant total : {fmtCFA(totalCreances)}</span>
-                    </div>
-                    <ChevronRight size={16} color="#9CA3AF" />
-                  </div>
-                )}
-                <div className="db-alert-row info">
-                  <div className="db-alert-icon" style={{ background:'#EFF6FF' }}>
-                    <Users size={16} color="#3B82F6" />
-                  </div>
-                  <div className="db-alert-body">
-                    <span className="db-alert-title">3 professeurs absents aujourd'hui</span>
-                    <span className="db-alert-sub">Veuillez consulter la liste</span>
-                  </div>
-                  <ChevronRight size={16} color="#9CA3AF" />
-                </div>
-                <div className="db-alert-row danger">
-                  <div className="db-alert-icon" style={{ background:'#FEF2F2' }}>
-                    <AlertTriangle size={16} color="#EF4444" />
-                  </div>
-                  <div className="db-alert-body">
-                    <span className="db-alert-title">Stock faible</span>
-                    <span className="db-alert-sub">12 articles sont en stock faible</span>
-                  </div>
-                  <ChevronRight size={16} color="#9CA3AF" />
-                </div>
-              </div>
+              <div className="db-empty-list">{t('dashboard.noAlerts')}</div>
             ) : (
               <div className="db-alerts-list">
                 {alertes.map((al, i) => (
                   <div key={i} className={`db-alert-row ${al.type}`}>
-                    <div className="db-alert-icon" style={{
-                      background: al.type === 'danger' ? '#FEF2F2' : al.type === 'warning' ? '#FFF7ED' : '#EFF6FF'
-                    }}>
-                      <AlertTriangle size={16} color={
-                        al.type === 'danger' ? '#EF4444' : al.type === 'warning' ? '#F59E0B' : '#3B82F6'
-                      } />
+                    <div
+                      className="db-alert-icon"
+                      style={{
+                        background: al.type === 'danger' ? '#FEF2F2' : al.type === 'warning' ? '#FFF7ED' : '#EFF6FF',
+                      }}
+                    >
+                      <AlertTriangle
+                        size={16}
+                        color={al.type === 'danger' ? '#EF4444' : al.type === 'warning' ? '#F59E0B' : '#3B82F6'}
+                      />
                     </div>
                     <div className="db-alert-body">
                       <span className="db-alert-title">{al.title}</span>
@@ -565,13 +755,14 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {/* ── Footer ── */}
-      <div className="db-footer">
-        <span>© 2025 EduCore — Tous droits réservés</span>
-        <span>Version 1.0.0</span>
-      </div>
     </div>
   );
 };
 
-export default Dashboard;
+export default function Dashboard() {
+  const { effectiveRole } = useAuth();
+  if (effectiveRole === 'teacher' || effectiveRole === 'surveillant') {
+    return <TeacherDashboard />;
+  }
+  return <SchoolAdminDashboard />;
+}

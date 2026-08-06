@@ -1,56 +1,99 @@
-import React, { useState } from 'react';
-import { Link, useLocation, Outlet } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, Outlet, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard, Building2, Users, CreditCard, BarChart3,
-  Settings, Bell, Search, LogOut, ChevronRight,
-  Ticket, Database, Activity, Menu, Zap
+  Settings, LogOut, ChevronRight,
+  Ticket, Database, Activity, Menu, Zap, KeyRound,
 } from 'lucide-react';
-import logo from '../assets/EduCore_Logo.png';
+import logo from '../assets/EduCore_Logo_Transparent.png';
+import LanguageSelector from '../components/LanguageSelector';
+import AccessibilityScale from '../components/AccessibilityScale';
+import AppShellFooter from '../components/AppShellFooter';
+import SwooshNavBar from '../components/SwooshNavBar';
+import { useLanguagePreference } from '../hooks/useLanguagePreference';
+import { useAuth } from '../context/AuthContext';
 import './SuperAdminLayout.css';
 
-const navGroups = [
-  {
-    label: 'Gestion globale',
-    items: [
-      { name: 'Tableau de bord', path: '/superadmin',              icon: LayoutDashboard, exact: true },
-      { name: 'Établissements',  path: '/superadmin/schools',      icon: Building2 },
-      { name: 'Abonnements',     path: '/superadmin/subscriptions',icon: CreditCard },
-      { name: 'Utilisateurs',    path: '/superadmin/users',        icon: Users },
-    ]
-  },
-  {
-    label: 'Finances & Paiements',
-    items: [
-      { name: 'Transactions', path: '/superadmin/transactions', icon: CreditCard },
-      { name: 'Revenus',      path: '/superadmin/revenues',    icon: BarChart3 },
-    ]
-  },
-  {
-    label: 'Système',
-    items: [
-      { name: 'Rapports globaux', path: '/superadmin/reports',   icon: Activity },
-      { name: 'Sauvegardes',      path: '/superadmin/backups',   icon: Database },
-      { name: 'Tickets support',  path: '/superadmin/tickets',   icon: Ticket },
-      { name: 'Paramètres',       path: '/superadmin/settings',  icon: Settings },
-    ]
-  }
-];
-
 const SuperAdminLayout = () => {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { languageCode, setLanguage } = useLanguagePreference();
+  const { user, logout } = useAuth();
   const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const displayName =
+    user?.first_name || user?.username || t('nav.saBadge');
+  const initials = (displayName || 'SA')
+    .split(' ')
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
 
-  const isActive = (path, exact = false) =>
-    exact ? location.pathname === path : location.pathname.startsWith(path);
+  const navGroups = [
+    {
+      label: t('nav.saGroupGlobal'),
+      items: [
+        { name: t('nav.saDashboard'), path: '/superadmin', icon: LayoutDashboard },
+        { name: t('nav.saSchools'), path: '/superadmin/schools', icon: Building2 },
+        { name: t('nav.saSubscriptions'), path: '/superadmin/subscriptions', icon: CreditCard },
+        { name: t('nav.saUsers'), path: '/superadmin/users', icon: Users },
+      ],
+    },
+    {
+      label: t('nav.saGroupFinance'),
+      items: [
+        { name: t('nav.saTransactions'), path: '/superadmin/transactions', icon: CreditCard },
+        { name: t('nav.saRevenues'), path: '/superadmin/revenues', icon: BarChart3 },
+      ],
+    },
+    {
+      label: t('nav.saGroupSystem'),
+      items: [
+        { name: t('nav.saReports'), path: '/superadmin/reports', icon: Activity },
+        { name: t('nav.saBackups'), path: '/superadmin/backups', icon: Database },
+        { name: t('nav.saTickets'), path: '/superadmin/tickets', icon: Ticket },
+        { name: t('nav.saPasswordResets'), path: '/superadmin/password-resets', icon: KeyRound },
+        { name: t('nav.saSettings'), path: '/superadmin/settings', icon: Settings },
+      ],
+    },
+  ];
+
+  const allNavPaths = navGroups.flatMap((g) => g.items.map((item) => item.path));
+
+  /** Active si match exact, ou préfixe — sans activer un parent quand un enfant plus précis matche. */
+  const isNavPathActive = (itemPath) => {
+    const pathname = location.pathname;
+    if (pathname === itemPath) return true;
+    if (!pathname.startsWith(`${itemPath}/`)) return false;
+    return !allNavPaths.some(
+      (p) =>
+        p !== itemPath
+        && p.startsWith(`${itemPath}/`)
+        && (pathname === p || pathname.startsWith(`${p}/`)),
+    );
+  };
+
+  useEffect(() => {
+    setIsSidebarOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth >= 1024) setIsSidebarOpen(false);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   return (
     <div className="sa-root">
-      {/* ── Background ── */}
       <div className="sa-bg-orb sa-bg-orb-1" aria-hidden="true" />
       <div className="sa-bg-orb sa-bg-orb-2" aria-hidden="true" />
 
-      {/* ── Mobile overlay ── */}
       <AnimatePresence>
         {isSidebarOpen && (
           <motion.div
@@ -66,38 +109,36 @@ const SuperAdminLayout = () => {
         )}
       </AnimatePresence>
 
-      {/* ── Sidebar ── */}
       <motion.aside
-        className="sa-sidebar glass-sidebar"
+        className="sa-sidebar"
         initial={false}
         animate={{ x: isSidebarOpen || window.innerWidth >= 1024 ? 0 : -280 }}
         transition={{ type: 'spring', bounce: 0, duration: 0.4 }}
       >
-        {/* Logo + badge */}
         <div className="sa-logo-bar">
-          <div className="sa-logo-wrap">
+          <Link to="/" className="sa-logo-wrap" aria-label={t('landing.brandHome')}>
             <img src={logo} alt="EduCore" className="sa-logo" />
-          </div>
+          </Link>
           <div className="sa-admin-badge">
             <Zap size={10} aria-hidden="true" />
-            Super Admin
+            {t('nav.saBadge')}
           </div>
         </div>
 
-        {/* Nav groups */}
-        <nav className="sa-nav" aria-label="Navigation super admin">
+        <nav className="sa-nav" aria-label={t('nav.saNav')}>
           {navGroups.map((group) => (
             <div key={group.label} className="sa-nav-group">
               <p className="label-caps sa-group-label">{group.label}</p>
               {group.items.map((item) => {
                 const Icon = item.icon;
-                const active = isActive(item.path, item.exact);
+                const active = isNavPathActive(item.path);
                 return (
                   <Link
                     key={item.path}
                     to={item.path}
                     onClick={() => setIsSidebarOpen(false)}
                     className={`sa-nav-item ${active ? 'active' : ''}`}
+                    aria-current={active ? 'page' : undefined}
                   >
                     {active && (
                       <motion.div
@@ -116,65 +157,75 @@ const SuperAdminLayout = () => {
           ))}
         </nav>
 
-        {/* Footer */}
         <div className="sa-sidebar-footer">
           <div className="sa-user-row">
-            <div className="sa-avatar">SA</div>
+            <div className="sa-avatar">{initials}</div>
             <div className="sa-user-info">
-              <p className="sa-user-name">Super Admin</p>
+              <p className="sa-user-name">{displayName}</p>
               <p className="sa-user-status">
                 <span className="sa-online-dot" aria-hidden="true" />
-                En ligne
+                {t('common.online')}
               </p>
             </div>
           </div>
-          <Link to="/dashboard" className="sa-back-btn" title="Retour au dashboard école">
-            <LogOut size={15} aria-hidden="true" />
-            <span>Quitter</span>
-          </Link>
+          <div className="sa-sidebar-actions">
+            <AccessibilityScale />
+            <button
+              type="button"
+              className="sa-back-btn"
+              disabled={loggingOut}
+              title={t('common.logout')}
+              aria-label={t('common.logout')}
+              onClick={async () => {
+                if (loggingOut) return;
+                setLoggingOut(true);
+                try {
+                  await logout();
+                  navigate('/login/platform', { replace: true });
+                } finally {
+                  setLoggingOut(false);
+                }
+              }}
+            >
+              <LogOut size={15} aria-hidden="true" />
+              <span>{loggingOut ? t('common.loading') : t('common.logout')}</span>
+            </button>
+          </div>
         </div>
       </motion.aside>
 
-      {/* ── Content ── */}
       <div className="sa-content-area">
-        {/* Header */}
-        <header className="sa-header glass-header">
-          <div className="sa-header-left">
-            <button
-              className="sa-menu-btn"
-              onClick={() => setIsSidebarOpen(v => !v)}
-              aria-label="Toggle menu"
-            >
-              <Menu size={18} aria-hidden="true" />
-            </button>
-            <div className="sa-search-wrap">
-              <Search size={14} className="sa-search-icon" aria-hidden="true" />
-              <input
-                type="search"
-                className="sa-search-input"
-                placeholder="Rechercher un établissement, utilisateur..."
-                aria-label="Rechercher"
-              />
-              <kbd className="sa-kbd">Ctrl+K</kbd>
+        <div className="sa-header-shell">
+          <SwooshNavBar className="sa-header">
+            <div className="sa-header-left">
+              <button
+                type="button"
+                className="sa-menu-btn"
+                onClick={() => setIsSidebarOpen((v) => !v)}
+                aria-label={t('nav.openMenu')}
+              >
+                <Menu size={18} aria-hidden="true" />
+              </button>
             </div>
-          </div>
 
-          <div className="sa-header-right">
-            <button className="sa-icon-btn" aria-label="Notifications">
-              <Bell size={17} aria-hidden="true" />
-              <span className="sa-notif-dot" aria-hidden="true" />
-            </button>
-            <div className="sa-header-user">
-              <div className="sa-header-avatar">SA</div>
-              <div className="sa-header-user-info">
-                <p className="sa-header-name">Super Admin</p>
-                <p className="sa-header-role">Administrateur</p>
+            <div className="sa-header-right">
+              <LanguageSelector
+                compact
+                value={languageCode}
+                onChange={setLanguage}
+                label={t('common.language')}
+              />
+              <div className="sa-header-user">
+                <div className="sa-header-avatar">{initials}</div>
+                <div className="sa-header-user-info">
+                  <p className="sa-header-name">{displayName}</p>
+                  <p className="sa-header-role">{t('nav.saBadge')}</p>
+                </div>
               </div>
             </div>
-          </div>
-        </header>
+          </SwooshNavBar>
+        </div>
 
-        {/* Page content */}
         <main className="sa-main">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
@@ -188,6 +239,7 @@ const SuperAdminLayout = () => {
               <Outlet />
             </motion.div>
           </AnimatePresence>
+          <AppShellFooter />
         </main>
       </div>
     </div>

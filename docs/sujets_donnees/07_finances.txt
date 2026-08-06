@@ -1,0 +1,98 @@
+================================================================================
+SUJETS 34–36 — FINANCES ÉCOLE
+================================================================================
+
+################################################################################
+34 — TYPE DE FRAIS
+################################################################################
+Description
+  Catalogue des frais facturables (scolarité, inscription, tenue…).
+  Montant de référence en FCFA. Création = admin ; lecture = accountant.
+
+SQL
+----
+CREATE TABLE finances_feetype (
+  id            BIGSERIAL PRIMARY KEY,
+  school_id     BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at    TIMESTAMPTZ NOT NULL,
+  updated_at    TIMESTAMPTZ NOT NULL,
+  name          VARCHAR(100) NOT NULL,
+  amount        NUMERIC(10,2) NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  is_active     BOOLEAN NOT NULL DEFAULT TRUE,
+  is_recurring  BOOLEAN NOT NULL DEFAULT FALSE,
+  UNIQUE (school_id, name)
+);
+
+################################################################################
+35 — TRANSACTION / PAIEMENT
+################################################################################
+Description
+  Paiement d'un élève — APPEND-ONLY (jamais de DELETE).
+  Chaîne de hash GLOBALE par école (previous_hash = hash de la TX précédente,
+  tous élèves confondus).
+  hash_n = SHA256(previous_hash + id + student_id + montant + timestamp + recu_numero)
+  signature = RSA-PSS(clé privée serveur, hash_n)
+  Vérification auditeur : clé publique + rejeu de toute la chaîne.
+  Annulation = nouvelle TX tx_type=reversal qui référence reverses_tx ;
+  l'originale passe en status=cancelled via cancelled_by_tx — jamais de
+  suppression.
+
+SQL
+----
+CREATE TABLE finances_transaction (
+  id                  BIGSERIAL PRIMARY KEY,
+  school_id           BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at          TIMESTAMPTZ NOT NULL,
+  updated_at          TIMESTAMPTZ NOT NULL,
+  uuid                UUID NOT NULL UNIQUE,
+  receipt_number      VARCHAR(50) NOT NULL UNIQUE,
+  offline_uuid        UUID NULL,
+  tx_type             VARCHAR(20) NOT NULL DEFAULT 'payment',
+                      -- payment|reversal
+  student_id          BIGINT NOT NULL REFERENCES students_student(id) ON DELETE PROTECT,
+  fee_type_id         BIGINT NOT NULL REFERENCES finances_feetype(id) ON DELETE PROTECT,
+  amount              NUMERIC(10,2) NOT NULL,
+  payment_method      VARCHAR(20) NOT NULL DEFAULT 'cash',
+                      -- cash|mobile_money|bank|check
+  recorded_by_id      BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  academic_year       VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  notes               TEXT NOT NULL DEFAULT '',
+  status              VARCHAR(20) NOT NULL DEFAULT 'pending',
+                      -- pending|confirmed|cancelled
+  previous_hash       VARCHAR(64) NOT NULL,
+                      -- hash TX précédente école (chaîne globale) ou GENESIS
+  payload_json        TEXT NOT NULL,
+                      -- entrée de hash : previous_hash+id+student_id+montant+timestamp+recu
+  hash                VARCHAR(64) NOT NULL UNIQUE,
+  signature           TEXT NOT NULL,
+                      -- RSA-PSS(clé privée, hash_n)
+  signed_at           TIMESTAMPTZ NULL,
+  reverses_tx_id      BIGINT NULL
+                      REFERENCES finances_transaction(id) ON DELETE PROTECT,
+                      -- sur REVERSAL : TX annulée
+  cancelled_by_tx_id  BIGINT NULL UNIQUE
+                      REFERENCES finances_transaction(id) ON DELETE SET NULL
+                      -- sur originale : pointe vers la REVERSAL
+);
+CREATE INDEX ON finances_transaction (school_id, created_at);
+CREATE INDEX ON finances_transaction (school_id, student_id);
+CREATE INDEX ON finances_transaction (receipt_number);
+CREATE INDEX ON finances_transaction (uuid);
+CREATE INDEX ON finances_transaction (offline_uuid);
+
+################################################################################
+36 — REÇU PDF (généré)
+################################################################################
+Description
+  Pas de table. Document généré à la volée depuis finances_transaction
+  (+ logo école). Stockage éventuel hors schéma (fichier temporaire /
+  téléchargement HTTP).
+
+SQL
+----
+-- Aucune table. Clé d'accès : transaction.uuid / receipt_number
+
+================================================================================
+Fin 07 — finances
+================================================================================

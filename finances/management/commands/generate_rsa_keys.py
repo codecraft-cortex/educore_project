@@ -1,5 +1,5 @@
 """
-Gescole – Commande de génération des clés RSA
+EduCore – Commande de génération des clés RSA
 Usage : python manage.py generate_rsa_keys
 """
 import os
@@ -20,8 +20,8 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        private_path = getattr(settings, 'GESCOLE_PRIVATE_KEY_PATH', '/etc/gescole/private_key.pem')
-        public_path  = getattr(settings, 'GESCOLE_PUBLIC_KEY_PATH', '/etc/gescole/public_key.pem')
+        private_path = getattr(settings, 'EDUCORE_PRIVATE_KEY_PATH', '/etc/educore/private_key.pem')
+        public_path  = getattr(settings, 'EDUCORE_PUBLIC_KEY_PATH', '/etc/educore/public_key.pem')
 
         if os.path.exists(private_path) and not options['force']:
             self.stdout.write(self.style.WARNING(

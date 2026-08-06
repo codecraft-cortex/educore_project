@@ -1,0 +1,482 @@
+================================================================================
+ACTEUR : ADMIN (école) — Structure base de données
+================================================================================
+Identification
+  accounts_userschool.role = 'admin'
+  JWT : school_id + active_role=admin
+
+Affiliation
+--------------------------------------------------------------------------------
+CREATE TABLE accounts_userschool (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE CASCADE,
+  school_id   BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  role        VARCHAR(20) NOT NULL DEFAULT 'readonly',
+              -- admin|accountant|teacher|surveillant|readonly
+  is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL,
+  CONSTRAINT accounts_userschool_user_school_role_uniq UNIQUE (user_id, school_id, role)
+);
+
+L'admin gère (RW) TOUTES les tables tenant filtrées par school_id.
+
+--------------------------------------------------------------------------------
+1. PROFIL ÉCOLE / ANNÉES
+--------------------------------------------------------------------------------
+schools_school              (voir 01 — PATCH profil, logo, theme…)
+schools_schoolacademicyear
+  id, school_id, label VARCHAR(9), start_date, end_date,
+  source VARCHAR(20), catalog_id → schools_academicyearcatalog,
+  is_current BOOLEAN, created_at, updated_at
+
+schools_subscription        R (renouvellement via checkout)
+schools_subscriptionpayment R/W initiation checkout
+schools_schoolnotification  R/W
+
+--------------------------------------------------------------------------------
+2. STRUCTURE ACADÉMIQUE
+--------------------------------------------------------------------------------
+CREATE TABLE students_niveau (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  nom VARCHAR(50) NOT NULL,
+  ordre INTEGER NOT NULL DEFAULT 0,
+  catalog_level_id BIGINT NULL REFERENCES students_cataloglevel(id) ON DELETE SET NULL,
+  UNIQUE (school_id, nom)
+);
+
+CREATE TABLE students_serie (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  nom VARCHAR(50) NOT NULL,
+  description VARCHAR(200) NOT NULL DEFAULT '',
+  niveau_id BIGINT NOT NULL REFERENCES students_niveau(id) ON DELETE CASCADE,
+  catalog_variant_id BIGINT NULL REFERENCES students_catalogvariant(id) ON DELETE SET NULL,
+  UNIQUE (school_id, nom, niveau_id)
+);
+
+CREATE TABLE students_classe (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  nom VARCHAR(50) NOT NULL,
+  niveau_id BIGINT NOT NULL REFERENCES students_niveau(id) ON DELETE PROTECT,
+  serie_id BIGINT NULL REFERENCES students_serie(id) ON DELETE SET NULL,
+  section VARCHAR(10) NOT NULL DEFAULT '',
+  catalog_level_id BIGINT NULL,
+  catalog_variant_id BIGINT NULL,
+  group_code VARCHAR(10) NOT NULL DEFAULT '',
+  annee_scolaire VARCHAR(9) NOT NULL DEFAULT '',
+  titulaire_id BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  effectif_max INTEGER NOT NULL DEFAULT 60,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, nom)
+);
+
+CREATE TABLE students_schoolclassoffer (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  annee_scolaire VARCHAR(9) NOT NULL,
+  catalog_level_id BIGINT NOT NULL REFERENCES students_cataloglevel(id) ON DELETE CASCADE,
+  catalog_variant_id BIGINT NULL REFERENCES students_catalogvariant(id) ON DELETE CASCADE,
+  group_code VARCHAR(10) NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  classe_id BIGINT NULL UNIQUE REFERENCES students_classe(id) ON DELETE SET NULL
+  -- UNIQUE (school, annee, level, variant, group_code)
+);
+
+CREATE TABLE students_matiere (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  nom VARCHAR(100) NOT NULL,
+  code VARCHAR(20) NOT NULL DEFAULT '',
+  coefficient NUMERIC(4,2) NOT NULL DEFAULT 1,
+  classe_id BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  catalog_subject_id BIGINT NULL REFERENCES students_catalogsubject(id) ON DELETE SET NULL,
+  enseignant_id BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL, -- legacy
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, classe_id, nom)
+);
+
+-- M2M enseignants
+CREATE TABLE students_matiere_enseignants (
+  id BIGSERIAL PRIMARY KEY,
+  matiere_id BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE CASCADE,
+  customuser_id BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE CASCADE,
+  UNIQUE (matiere_id, customuser_id)
+);
+
+CREATE TABLE students_schoolsubjectoffer (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  catalog_subject_id BIGINT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  UNIQUE (school_id, catalog_subject_id)
+);
+
+CREATE TABLE students_periodeevaluation (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  nom VARCHAR(50) NOT NULL,
+  type_periode VARCHAR(20) NOT NULL DEFAULT 'trimestre', -- trimestre|sequence|annuel
+  numero INTEGER NOT NULL,
+  annee_scolaire VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  date_debut DATE NULL,
+  date_fin DATE NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  is_closed BOOLEAN NOT NULL DEFAULT FALSE,
+  UNIQUE (school_id, annee_scolaire, type_periode, numero)
+);
+
+--------------------------------------------------------------------------------
+3. ÉLÈVES / NOTES / BULLETINS
+--------------------------------------------------------------------------------
+CREATE TABLE students_student (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  matricule VARCHAR(50) NOT NULL,
+  nom VARCHAR(100) NOT NULL,
+  prenom VARCHAR(100) NOT NULL,
+  sexe VARCHAR(1) NOT NULL DEFAULT 'M',          -- M|F
+  date_naissance DATE NULL,
+  lieu_naissance VARCHAR(100) NOT NULL DEFAULT '',
+  nationalite VARCHAR(50) NOT NULL DEFAULT 'Camerounaise',
+  photo VARCHAR(100) NULL,
+  education_system VARCHAR(5) NOT NULL DEFAULT '', -- fr|en
+  track VARCHAR(20) NOT NULL DEFAULT '',            -- general|technical
+  is_redoublant BOOLEAN NOT NULL DEFAULT FALSE,
+  classe_id BIGINT NULL REFERENCES students_classe(id) ON DELETE SET NULL,
+  annee_scolaire VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  date_inscription DATE NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'active',
+         -- active|inactive|transferred|graduated
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  champs_custom JSONB NOT NULL DEFAULT '{}',
+  nom_parent VARCHAR(200) NOT NULL DEFAULT '',
+  phone_parent VARCHAR(20) NOT NULL DEFAULT '',
+  email_parent VARCHAR(254) NOT NULL DEFAULT '',
+  profession_parent VARCHAR(100) NOT NULL DEFAULT '',
+  UNIQUE (school_id, matricule)
+);
+
+CREATE TABLE students_note (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  student_id BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  matiere_id BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE CASCADE,
+  periode_id BIGINT NOT NULL REFERENCES students_periodeevaluation(id) ON DELETE CASCADE,
+  note NUMERIC(5,2) NOT NULL,
+  note_max NUMERIC(5,2) NOT NULL DEFAULT 20,
+  appreciation VARCHAR(200) NOT NULL DEFAULT '',
+  saisie_par_id BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  UNIQUE (school_id, student_id, matiere_id, periode_id)
+);
+
+CREATE TABLE students_bulletin (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  uuid UUID NOT NULL UNIQUE,
+  student_id BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  periode_id BIGINT NOT NULL REFERENCES students_periodeevaluation(id) ON DELETE CASCADE,
+  classe_id BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE PROTECT,
+  moyenne_generale NUMERIC(5,2) NULL,
+  rang INTEGER NULL,
+  effectif_classe INTEGER NULL,
+  mention VARCHAR(50) NOT NULL DEFAULT '',
+  appreciation_generale TEXT NOT NULL DEFAULT '',
+  absences_justifiees INTEGER NOT NULL DEFAULT 0,
+  absences_injustifiees INTEGER NOT NULL DEFAULT 0,
+  retards INTEGER NOT NULL DEFAULT 0,
+  signe_par_id BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  signature_date TIMESTAMPTZ NULL,
+  signature_hash VARCHAR(64) NOT NULL DEFAULT '',
+  pdf_path VARCHAR(500) NOT NULL DEFAULT '',
+  generated_at TIMESTAMPTZ NULL,
+  UNIQUE (school_id, student_id, periode_id)
+);
+
+--------------------------------------------------------------------------------
+4. PRÉSENCES
+--------------------------------------------------------------------------------
+CREATE TABLE attendance_attendance (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  student_id BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  classe_id BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  recorded_by_id BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  date DATE NOT NULL,
+  status VARCHAR(10) NOT NULL DEFAULT 'present', -- present|absent|late|excused
+  notes TEXT NOT NULL DEFAULT '',
+  offline_uuid UUID NULL,
+  is_synced BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, student_id, date, classe_id)
+);
+
+CREATE TABLE attendance_attendancesession (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  classe_id BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  date DATE NOT NULL,
+  recorded_by_id BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  is_complete BOOLEAN NOT NULL DEFAULT FALSE,
+  notes TEXT NOT NULL DEFAULT '',
+  UNIQUE (school_id, classe_id, date)
+);
+
+--------------------------------------------------------------------------------
+5. EXAMENS / EDT
+--------------------------------------------------------------------------------
+CREATE TABLE exams_salle (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  nom VARCHAR(100) NOT NULL,
+  capacite INTEGER NOT NULL DEFAULT 30,
+  type_salle VARCHAR(50) NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, nom)
+);
+
+CREATE TABLE exams_examsession (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  nom VARCHAR(200) NOT NULL,
+  type_examen VARCHAR(20) NOT NULL DEFAULT 'composition',
+              -- composition|bepc|bac|rattrapage|autre
+  annee_scolaire VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  date_debut DATE NOT NULL,
+  date_fin DATE NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  is_closed BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE exams_epreuve (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  session_id BIGINT NOT NULL REFERENCES exams_examsession(id) ON DELETE CASCADE,
+  matiere_id BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE PROTECT,
+  classe_id BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  salle_id BIGINT NULL REFERENCES exams_salle(id) ON DELETE SET NULL,
+  surveillant_id BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  date DATE NOT NULL,
+  heure_debut TIME NOT NULL,
+  heure_fin TIME NOT NULL,
+  duree_minutes INTEGER NOT NULL DEFAULT 120,
+  coefficient NUMERIC(4,2) NOT NULL DEFAULT 1,
+  notes_saisies BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE exams_emploidutemps (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  classe_id BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  matiere_id BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE PROTECT,
+  enseignant_id BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  salle_id BIGINT NULL REFERENCES exams_salle(id) ON DELETE SET NULL,
+  jour INTEGER NOT NULL,              -- 0=Lundi … 5=Samedi
+  heure_debut TIME NOT NULL,
+  heure_fin TIME NOT NULL,
+  annee_scolaire VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+--------------------------------------------------------------------------------
+6. FINANCES (append-only transactions)
+--------------------------------------------------------------------------------
+CREATE TABLE finances_feetype (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  name VARCHAR(100) NOT NULL,
+  amount NUMERIC(10,2) NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  is_recurring BOOLEAN NOT NULL DEFAULT FALSE,
+  UNIQUE (school_id, name)
+);
+
+CREATE TABLE finances_transaction (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  uuid UUID NOT NULL UNIQUE,
+  receipt_number VARCHAR(50) NOT NULL UNIQUE,
+  offline_uuid UUID NULL,
+  student_id BIGINT NOT NULL REFERENCES students_student(id) ON DELETE PROTECT,
+  fee_type_id BIGINT NOT NULL REFERENCES finances_feetype(id) ON DELETE PROTECT,
+  amount NUMERIC(10,2) NOT NULL,
+  payment_method VARCHAR(20) NOT NULL DEFAULT 'cash',
+                 -- cash|mobile_money|bank|check
+  recorded_by_id BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  academic_year VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  notes TEXT NOT NULL DEFAULT '',
+  status VARCHAR(20) NOT NULL DEFAULT 'pending', -- pending|confirmed|cancelled
+  previous_hash VARCHAR(64) NOT NULL,
+  payload_json TEXT NOT NULL,
+  hash VARCHAR(64) NOT NULL UNIQUE,
+  signature TEXT NOT NULL,
+  signed_at TIMESTAMPTZ NULL,
+  cancelled_by_tx_id BIGINT NULL UNIQUE REFERENCES finances_transaction(id) ON DELETE SET NULL
+  -- APPEND-ONLY : pas d'UPDATE/DELETE métier
+);
+
+--------------------------------------------------------------------------------
+7. RH
+--------------------------------------------------------------------------------
+CREATE TABLE hr_personnel (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  matricule VARCHAR(50) NOT NULL,
+  nom VARCHAR(100) NOT NULL,
+  prenom VARCHAR(100) NOT NULL,
+  sexe VARCHAR(1) NOT NULL DEFAULT 'M',
+  date_naissance DATE NULL,
+  lieu_naissance VARCHAR(100) NOT NULL DEFAULT '',
+  nationalite VARCHAR(50) NOT NULL DEFAULT 'Camerounaise',
+  photo VARCHAR(100) NULL,
+  telephone VARCHAR(20) NOT NULL DEFAULT '',
+  email VARCHAR(254) NOT NULL DEFAULT '',
+  adresse TEXT NOT NULL DEFAULT '',
+  type_personnel VARCHAR(20) NOT NULL DEFAULT 'enseignant',
+    -- enseignant|administratif|technique|direction|surveillance|autre
+  statut VARCHAR(20) NOT NULL DEFAULT 'actif',
+    -- actif|conge|suspendu|demission|licencie|retraite
+  poste VARCHAR(100) NOT NULL DEFAULT '',
+  diplome VARCHAR(200) NOT NULL DEFAULT '',
+  specialite VARCHAR(100) NOT NULL DEFAULT '',
+  date_embauche DATE NULL,
+  user_id BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, matricule)
+  -- UNIQUE (school_id, user_id) WHERE user_id IS NOT NULL
+);
+
+CREATE TABLE hr_contrat (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  personnel_id BIGINT NOT NULL REFERENCES hr_personnel(id) ON DELETE CASCADE,
+  type_contrat VARCHAR(20) NOT NULL DEFAULT 'cdd', -- cdd|cdi|vacation|stage|temporaire
+  statut VARCHAR(20) NOT NULL DEFAULT 'actif',    -- actif|expire|resilie
+  date_debut DATE NOT NULL,
+  date_fin DATE NULL,
+  salaire_base NUMERIC(12,2) NOT NULL,
+  primes NUMERIC(10,2) NOT NULL DEFAULT 0,
+  indemnites NUMERIC(10,2) NOT NULL DEFAULT 0,
+  description TEXT NOT NULL DEFAULT '',
+  document VARCHAR(100) NULL
+);
+
+CREATE TABLE hr_absencepersonnel (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  personnel_id BIGINT NOT NULL REFERENCES hr_personnel(id) ON DELETE CASCADE,
+  type_absence VARCHAR(25) NOT NULL DEFAULT 'conge_annuel',
+  statut VARCHAR(15) NOT NULL DEFAULT 'en_attente', -- en_attente|approuvee|refusee
+  date_debut DATE NOT NULL,
+  date_fin DATE NOT NULL,
+  motif TEXT NOT NULL DEFAULT '',
+  justificatif VARCHAR(100) NULL,
+  approuve_par_id BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL
+);
+
+CREATE TABLE hr_fichepaie (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  personnel_id BIGINT NOT NULL REFERENCES hr_personnel(id) ON DELETE CASCADE,
+  contrat_id BIGINT NOT NULL REFERENCES hr_contrat(id) ON DELETE PROTECT,
+  mois INTEGER NOT NULL,   -- 1..12
+  annee INTEGER NOT NULL,
+  salaire_base NUMERIC(12,2) NOT NULL,
+  primes NUMERIC(10,2) NOT NULL DEFAULT 0,
+  indemnites NUMERIC(10,2) NOT NULL DEFAULT 0,
+  heures_sup NUMERIC(10,2) NOT NULL DEFAULT 0,
+  retenues NUMERIC(10,2) NOT NULL DEFAULT 0,
+  cotisations NUMERIC(10,2) NOT NULL DEFAULT 0,
+  net_a_payer NUMERIC(12,2) NOT NULL,
+  is_paid BOOLEAN NOT NULL DEFAULT FALSE,
+  paid_at TIMESTAMPTZ NULL,
+  payment_method VARCHAR(20) NOT NULL DEFAULT '', -- cash|mobile_money|virement|cheque
+  notes TEXT NOT NULL DEFAULT '',
+  UNIQUE (school_id, personnel_id, mois, annee)
+);
+
+--------------------------------------------------------------------------------
+8. STOCK
+--------------------------------------------------------------------------------
+CREATE TABLE stock_articlestock (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  nom VARCHAR(150) NOT NULL,
+  reference VARCHAR(50) NOT NULL DEFAULT '',
+  categorie VARCHAR(20) NOT NULL DEFAULT 'uniforme',
+            -- uniforme|livre|materiel|fourniture|autre
+  description TEXT NOT NULL DEFAULT '',
+  quantite_actuelle INTEGER NOT NULL DEFAULT 0,
+  seuil_alerte INTEGER NOT NULL DEFAULT 10,
+  prix_achat NUMERIC(10,2) NOT NULL DEFAULT 0,
+  prix_vente NUMERIC(10,2) NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, nom, reference)
+);
+
+CREATE TABLE stock_mouvementstock (
+  id BIGSERIAL PRIMARY KEY,
+  school_id BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL,
+  article_id BIGINT NOT NULL REFERENCES stock_articlestock(id) ON DELETE CASCADE,
+  type_mvt VARCHAR(15) NOT NULL DEFAULT 'entree', -- entree|sortie|retour
+  quantite INTEGER NOT NULL,
+  date_mvt TIMESTAMPTZ NOT NULL,
+  motif VARCHAR(200) NOT NULL DEFAULT '',
+  enregistre_par_id BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  transaction_liee_id BIGINT NULL REFERENCES finances_transaction(id) ON DELETE SET NULL
+);
+
+================================================================================
+Fin — admin SQL (couverture complète tenant)
+================================================================================

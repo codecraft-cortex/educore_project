@@ -1,0 +1,122 @@
+.px-sel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.px-sel-offers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.px-sel-offers.is-triple {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.px-sel-offer {
+  border: 1px solid color-mix(in srgb, var(--color-ink, #0f172a) 14%, transparent);
+  background: color-mix(in srgb, var(--color-surface, #fff) 88%, transparent);
+  border-radius: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  color: inherit;
+}
+
+.px-sel-offer.is-active {
+  border-color: var(--color-brand, #1b4fd8);
+  background: color-mix(in srgb, var(--color-brand, #1b4fd8) 12%, transparent);
+  color: var(--color-brand, #1b4fd8);
+}
+
+.px-sel-offer-test.is-active {
+  border-color: #b45309;
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #92400e;
+}
+
+.px-sel-hint-test {
+  color: #92400e;
+  font-weight: 600;
+}
+
+.px-sel-offer:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.px-sel-bubbles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.px-sel-bubble {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 5.25rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--color-ink, #0f172a) 14%, transparent);
+  background: color-mix(in srgb, var(--color-surface, #fff) 90%, transparent);
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.px-sel-bubble:hover {
+  border-color: color-mix(in srgb, var(--color-brand, #1b4fd8) 55%, transparent);
+}
+
+.px-sel-bubble.is-active {
+  border-color: var(--color-brand, #1b4fd8);
+  background: color-mix(in srgb, var(--color-brand, #1b4fd8) 10%, transparent);
+  transform: translateY(-1px);
+}
+
+.px-sel-bubble-label {
+  font-weight: 650;
+  font-size: 0.92rem;
+}
+
+.px-sel-bubble-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #047857;
+}
+
+.px-sel-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.px-sel-total {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.px-sel-saving {
+  margin: 0;
+  color: #047857;
+  font-weight: 600;
+}
+
+.px-sel-promo {
+  margin: 0;
+  color: var(--color-brand, #1b4fd8);
+  font-weight: 650;
+}
+
+.px-sel-hint,
+.px-sel-terms {
+  margin: 0;
+  font-size: 0.85rem;
+  opacity: 0.78;
+  line-height: 1.4;
+}

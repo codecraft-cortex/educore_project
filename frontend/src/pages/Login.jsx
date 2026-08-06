@@ -1,35 +1,60 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
 import { Eye, EyeOff, BookOpen, ShieldCheck, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import logo from '../assets/EduCore_Logo_Transparent.png';
+import managementBg from '../assets/management.png';
+import LanguageSelector from '../components/LanguageSelector';
+import CodeCraftCredit from '../components/CodeCraftCredit';
+import { useLanguagePreference } from '../hooks/useLanguagePreference';
+import { homePathForRole } from '../utils/portal';
 import './Login.css';
 
-const FEATURES = [
-  { icon: BookOpen, title: 'Gestion académique',  desc: 'Classes, élèves, notes en un seul endroit' },
-  { icon: ShieldCheck, title: 'Sécurisé',         desc: 'Données chiffrées et accès contrôlé' },
-  { icon: Zap, title: 'Performant',                desc: 'Interface rapide, disponible hors-ligne' },
-];
-
 const Login = () => {
-  const [username, setUsername]         = useState('');
-  const [password, setPassword]         = useState('');
+  const { t } = useTranslation();
+  const { languageCode, setLanguage } = useLanguagePreference();
+  const location = useLocation();
+  const [username, setUsername] = useState(location.state?.username || '');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError]               = useState('');
-  const [isLoading, setIsLoading]       = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
+  const [error, setError] = useState('');
+  const [info, setInfo] = useState(location.state?.message || '');
+  const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
   const { login } = useAuth();
+
+  const FEATURES = [
+    { icon: BookOpen, title: t('login.featureAcademicTitle'), desc: t('login.featureAcademicDesc') },
+    { icon: ShieldCheck, title: t('login.featureSecureTitle'), desc: t('login.featureSecureDesc') },
+    { icon: Zap, title: t('login.featureFastTitle'), desc: t('login.featureFastDesc') },
+  ];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setIsLoading(true);
     try {
-      await login(username, password);
-      navigate('/dashboard');
+      const result = await login(username, password, rememberMe);
+      if (!result.success) {
+        if (result.platformLogin) {
+          navigate('/login/platform', {
+            state: { message: result.message, username },
+          });
+          return;
+        }
+        setError(result.message || t('errors.invalidCredentials'));
+        return;
+      }
+      if (result.needsSchoolSelection) {
+        navigate('/select-school');
+      } else {
+        navigate(homePathForRole(result.activeRole));
+      }
     } catch {
-      setError('Identifiants invalides. Vérifiez vos informations.');
+      setError(t('errors.invalidCredentials'));
     } finally {
       setIsLoading(false);
     }
@@ -37,42 +62,40 @@ const Login = () => {
 
   return (
     <div className="login-root">
-      {/* ── Ambient orbs ── */}
       <div className="login-orb login-orb-1" aria-hidden="true" />
       <div className="login-orb login-orb-2" aria-hidden="true" />
       <div className="login-orb login-orb-3" aria-hidden="true" />
 
-      {/* ── Left panel ── */}
-      <div className="login-left">
+      <div
+        className="login-left"
+        style={{ '--login-bg-image': `url(${managementBg})` }}
+      >
         <motion.div
           className="login-left-inner"
           initial={{ opacity: 0, x: -40 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.7, ease: [0.23, 1, 0.32, 1] }}
         >
-          {/* Brand */}
           <div className="login-brand">
-            <img src={logo} alt="EduCore" className="login-logo" />
+            <Link to="/" aria-label={t('landing.brandHome')}>
+              <img src={logo} alt="EduCore" className="login-logo" />
+            </Link>
           </div>
 
-          {/* Hero text */}
           <div className="login-hero">
             <h1 className="login-hero-title">
-              Gérez votre école<br />
-              <span className="gradient-text">avec élégance.</span>
+              {t('login.heroTitle')}<br />
+              <span className="gradient-text">{t('login.heroTitleAccent')}</span>
             </h1>
-            <p className="login-hero-sub">
-              EduCore est la plateforme tout-en-un pour les établissements scolaires modernes.
-            </p>
+            <p className="login-hero-sub">{t('login.heroSub')}</p>
           </div>
 
-          {/* Feature pills */}
           <motion.div
             className="login-features"
             initial="hidden"
             animate="visible"
             variants={{
-              visible: { transition: { staggerChildren: 0.12, delayChildren: 0.4 } }
+              visible: { transition: { staggerChildren: 0.12, delayChildren: 0.4 } },
             }}
           >
             {FEATURES.map(({ icon: Icon, title, desc }) => (
@@ -80,8 +103,8 @@ const Login = () => {
                 key={title}
                 className="login-feature-card glass"
                 variants={{
-                  hidden:   { opacity: 0, y: 16 },
-                  visible:  { opacity: 1, y: 0, transition: { duration: 0.5, ease: [0.23,1,0.32,1] } }
+                  hidden: { opacity: 0, y: 16 },
+                  visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: [0.23, 1, 0.32, 1] } },
                 }}
               >
                 <div className="login-feature-icon">
@@ -95,15 +118,10 @@ const Login = () => {
             ))}
           </motion.div>
 
-          {/* Testimonial */}
-          <blockquote className="login-quote glass">
-            <p>"EduCore a transformé la gestion de notre lycée. Tout est centralisé et accessible."</p>
-            <footer>— Directeur, Lycée Excellence, Dakar</footer>
-          </blockquote>
+          <p className="login-quote-note">{t('login.roleNote')}</p>
         </motion.div>
       </div>
 
-      {/* ── Right panel — form ── */}
       <div className="login-right">
         <motion.div
           className="login-form-container glass-card"
@@ -112,12 +130,36 @@ const Login = () => {
           transition={{ duration: 0.6, ease: [0.23, 1, 0.32, 1], delay: 0.1 }}
         >
           <div className="login-form-header">
-            <h2 className="login-form-title">Connexion</h2>
-            <p className="login-form-sub">Entrez vos identifiants pour accéder à votre espace</p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+              <div>
+                <h2 className="login-form-title">{t('login.title')}</h2>
+                <p className="login-form-sub">{t('login.subtitle')}</p>
+              </div>
+              <LanguageSelector
+                compact
+                value={languageCode}
+                onChange={setLanguage}
+                label={t('common.language')}
+              />
+            </div>
           </div>
 
           <form onSubmit={handleSubmit} className="login-form" noValidate>
-            {/* Error */}
+            <AnimatePresence>
+              {info && !error && (
+                <motion.div
+                  className="login-error"
+                  style={{ background: '#ECFDF5', color: '#065F46', borderColor: '#A7F3D0' }}
+                  initial={{ opacity: 0, height: 0, scale: 0.97 }}
+                  animate={{ opacity: 1, height: 'auto', scale: 1 }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.25 }}
+                >
+                  {info}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <AnimatePresence>
               {error && (
                 <motion.div
@@ -132,10 +174,9 @@ const Login = () => {
               )}
             </AnimatePresence>
 
-            {/* Username */}
             <div className="login-field">
               <label htmlFor="username" className="login-label">
-                Nom d'utilisateur
+                {t('common.username')}
               </label>
               <input
                 id="username"
@@ -144,16 +185,15 @@ const Login = () => {
                 autoComplete="username"
                 required
                 className="login-input"
-                placeholder="votre.nom"
+                placeholder={t('login.usernamePlaceholder')}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
               />
             </div>
 
-            {/* Password */}
             <div className="login-field">
               <label htmlFor="password" className="login-label">
-                Mot de passe
+                {t('common.password')}
               </label>
               <div className="login-input-wrap">
                 <input
@@ -163,15 +203,15 @@ const Login = () => {
                   autoComplete="current-password"
                   required
                   className="login-input"
-                  placeholder="••••••••"
+                  placeholder={t('login.passwordPlaceholder')}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
                 <button
                   type="button"
                   className="login-eye-btn"
-                  onClick={() => setShowPassword(v => !v)}
-                  aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? t('login.hidePassword') : t('login.showPassword')}
                 >
                   {showPassword
                     ? <EyeOff size={16} aria-hidden="true" />
@@ -181,7 +221,6 @@ const Login = () => {
               </div>
             </div>
 
-            {/* Options */}
             <div className="login-options">
               <label className="login-remember-toggle">
                 <input
@@ -189,14 +228,17 @@ const Login = () => {
                   name="remember-me"
                   id="remember-me"
                   className="login-toggle-input"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
                 />
                 <span className="login-toggle-slider" />
-                <span className="login-toggle-label">Se souvenir de moi</span>
+                <span className="login-toggle-label">{t('login.rememberMe')}</span>
               </label>
-              <a href="#" className="login-forgot">Mot de passe oublié ?</a>
+              <Link to="/forgot-password" className="login-forgot">
+                {t('login.forgotPassword')}
+              </Link>
             </div>
 
-            {/* Submit */}
             <motion.button
               type="submit"
               className="login-submit"
@@ -207,12 +249,24 @@ const Login = () => {
               {isLoading ? (
                 <span className="login-spinner" aria-hidden="true" />
               ) : null}
-              {isLoading ? 'Connexion en cours...' : 'Se connecter'}
+              {isLoading ? t('login.submitting') : t('login.submit')}
             </motion.button>
           </form>
 
+          <p className="login-register">
+            {t('login.newSchool')}{' '}
+            <Link to="/register">{t('login.seePricing')}</Link>
+          </p>
+
+          <div className="login-home-wrap">
+            <Link to="/" className="login-home-box">
+              {t('common.backToHome')}
+            </Link>
+          </div>
+
+          <CodeCraftCredit className="ccc-credit--app" />
           <p className="login-footer-text">
-            © {new Date().getFullYear()} EduCore — Tous droits réservés
+            {t('common.copyright', { year: new Date().getFullYear() })}
           </p>
         </motion.div>
       </div>

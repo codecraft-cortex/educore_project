@@ -1,0 +1,243 @@
+================================================================================
+ACTEUR MÉTIER : ÉLÈVE — Structure base de données
+================================================================================
+Table pivot : students_student
+Pas de ligne accounts_userschool pour l'élève (pas de login actuel).
+
+--------------------------------------------------------------------------------
+1. TABLE PRINCIPALE
+--------------------------------------------------------------------------------
+
+CREATE TABLE students_student (
+  id                  BIGSERIAL PRIMARY KEY,
+  school_id           BIGINT NOT NULL
+                      REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at          TIMESTAMPTZ NOT NULL,
+  updated_at          TIMESTAMPTZ NOT NULL,
+
+  -- Identité
+  matricule           VARCHAR(50) NOT NULL,
+  nom                 VARCHAR(100) NOT NULL,
+  prenom              VARCHAR(100) NOT NULL,
+  sexe                VARCHAR(1) NOT NULL DEFAULT 'M',     -- M | F
+  date_naissance      DATE NULL,
+  lieu_naissance      VARCHAR(100) NOT NULL DEFAULT '',
+  nationalite         VARCHAR(50) NOT NULL DEFAULT 'Camerounaise',
+  photo               VARCHAR(100) NULL,                   -- ImageField path
+
+  -- Parcours
+  education_system    VARCHAR(5) NOT NULL DEFAULT '',      -- fr | en
+  track               VARCHAR(20) NOT NULL DEFAULT '',     -- general | technical
+  is_redoublant       BOOLEAN NOT NULL DEFAULT FALSE,
+  classe_id           BIGINT NULL
+                      REFERENCES students_classe(id) ON DELETE SET NULL,
+  annee_scolaire      VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  date_inscription    DATE NOT NULL,
+  status              VARCHAR(20) NOT NULL DEFAULT 'active',
+                      -- active | inactive | transferred | graduated
+  is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+  champs_custom       JSONB NOT NULL DEFAULT '{}',
+
+  -- Parent / tuteur (dénormalisé sur le dossier)
+  nom_parent          VARCHAR(200) NOT NULL DEFAULT '',
+  phone_parent        VARCHAR(20) NOT NULL DEFAULT '',
+  email_parent        VARCHAR(254) NOT NULL DEFAULT '',
+  profession_parent   VARCHAR(100) NOT NULL DEFAULT '',
+
+  UNIQUE (school_id, matricule)
+);
+
+CREATE INDEX ON students_student (school_id);
+CREATE INDEX ON students_student (classe_id);
+
+-- Propriété calculée applicative (pas une colonne) :
+--   solde = SUM(finances_transaction.amount)
+--           WHERE student_id = X AND status = 'confirmed'
+
+--------------------------------------------------------------------------------
+2. TABLES EN AMONT (affectation scolaire)
+--------------------------------------------------------------------------------
+
+students_classe (
+  id, school_id, nom, niveau_id → students_niveau,
+  serie_id → students_serie, section, group_code,
+  annee_scolaire, titulaire_id → accounts_customuser,
+  effectif_max, is_active, …
+)  -- l'élève y est rattaché via classe_id
+
+students_niveau (id, school_id, nom, ordre, catalog_level_id, …)
+students_serie  (id, school_id, nom, niveau_id, catalog_variant_id, …)
+
+--------------------------------------------------------------------------------
+3. TABLES EN AVAL — ACADÉMIQUE
+--------------------------------------------------------------------------------
+
+CREATE TABLE students_note (
+  id              BIGSERIAL PRIMARY KEY,
+  school_id       BIGINT NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL,
+  updated_at      TIMESTAMPTZ NOT NULL,
+  student_id      BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  matiere_id      BIGINT NOT NULL REFERENCES students_matiere(id) ON DELETE CASCADE,
+  periode_id      BIGINT NOT NULL REFERENCES students_periodeevaluation(id) ON DELETE CASCADE,
+  note            NUMERIC(5,2) NOT NULL,
+  note_max        NUMERIC(5,2) NOT NULL DEFAULT 20,
+  appreciation    VARCHAR(200) NOT NULL DEFAULT '',
+  saisie_par_id   BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  UNIQUE (school_id, student_id, matiere_id, periode_id)
+);
+
+CREATE TABLE students_bulletin (
+  id                      BIGSERIAL PRIMARY KEY,
+  school_id               BIGINT NOT NULL,
+  created_at              TIMESTAMPTZ NOT NULL,
+  updated_at              TIMESTAMPTZ NOT NULL,
+  uuid                    UUID NOT NULL UNIQUE,
+  student_id              BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  periode_id              BIGINT NOT NULL REFERENCES students_periodeevaluation(id) ON DELETE CASCADE,
+  classe_id               BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE PROTECT,
+  moyenne_generale        NUMERIC(5,2) NULL,
+  rang                    INTEGER NULL,
+  effectif_classe         INTEGER NULL,
+  mention                 VARCHAR(50) NOT NULL DEFAULT '',
+  appreciation_generale   TEXT NOT NULL DEFAULT '',
+  absences_justifiees     INTEGER NOT NULL DEFAULT 0,
+  absences_injustifiees   INTEGER NOT NULL DEFAULT 0,
+  retards                 INTEGER NOT NULL DEFAULT 0,
+  signe_par_id            BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  signature_date          TIMESTAMPTZ NULL,
+  signature_hash          VARCHAR(64) NOT NULL DEFAULT '',
+  pdf_path                VARCHAR(500) NOT NULL DEFAULT '',
+  generated_at            TIMESTAMPTZ NULL,
+  UNIQUE (school_id, student_id, periode_id)
+);
+
+students_periodeevaluation — périodes (trimestre/séquence/annuel)
+students_matiere           — matières de la classe de l'élève
+
+--------------------------------------------------------------------------------
+4. TABLES EN AVAL — PRÉSENCES
+--------------------------------------------------------------------------------
+
+CREATE TABLE attendance_attendance (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  student_id       BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  classe_id        BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  recorded_by_id   BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  date             DATE NOT NULL,
+  status           VARCHAR(10) NOT NULL DEFAULT 'present',
+                   -- present | absent | late | excused
+  notes            TEXT NOT NULL DEFAULT '',
+  offline_uuid     UUID NULL,
+  is_synced        BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, student_id, date, classe_id)
+);
+
+-- Session d'appel de la classe (pas une ligne par élève, mais contexte)
+attendance_attendancesession (school_id, classe_id, date, recorded_by_id, is_complete, …)
+
+--------------------------------------------------------------------------------
+5. TABLES EN AVAL — FINANCES
+--------------------------------------------------------------------------------
+
+CREATE TABLE finances_transaction (
+  id                 BIGSERIAL PRIMARY KEY,
+  school_id          BIGINT NOT NULL,
+  created_at         TIMESTAMPTZ NOT NULL,
+  updated_at         TIMESTAMPTZ NOT NULL,
+  uuid               UUID NOT NULL UNIQUE,
+  receipt_number     VARCHAR(50) NOT NULL UNIQUE,
+  offline_uuid       UUID NULL,
+  student_id         BIGINT NOT NULL REFERENCES students_student(id) ON DELETE PROTECT,
+  fee_type_id        BIGINT NOT NULL REFERENCES finances_feetype(id) ON DELETE PROTECT,
+  amount             NUMERIC(10,2) NOT NULL,
+  payment_method     VARCHAR(20) NOT NULL DEFAULT 'cash',
+  recorded_by_id     BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  academic_year      VARCHAR(9) NOT NULL DEFAULT '2025-2026',
+  notes              TEXT NOT NULL DEFAULT '',
+  status             VARCHAR(20) NOT NULL DEFAULT 'pending',
+                     -- pending | confirmed | cancelled
+  previous_hash      VARCHAR(64) NOT NULL,
+  payload_json       TEXT NOT NULL,
+  hash               VARCHAR(64) NOT NULL UNIQUE,
+  signature          TEXT NOT NULL,
+  signed_at          TIMESTAMPTZ NULL,
+  cancelled_by_tx_id BIGINT NULL UNIQUE REFERENCES finances_transaction(id)
+  -- APPEND-ONLY
+);
+
+finances_feetype — catalogue des frais de l'école (pas propre à l'élève,
+                   mais référencé par chaque paiement)
+
+--------------------------------------------------------------------------------
+6. TABLES EN AVAL — EXAMENS (classe de l'élève)
+--------------------------------------------------------------------------------
+
+exams_epreuve (
+  session_id, matiere_id, classe_id, salle_id, surveillant_id,
+  date, heure_debut, heure_fin, duree_minutes, coefficient, …
+)
+-- L'élève d'une classe est convoqué aux épreuves de cette classe
+-- (pas de FK student_id sur epreuve ; lien via classe_id)
+
+exams_emploidutemps (classe_id, matiere_id, enseignant_id, salle_id, jour, …)
+exams_examsession / exams_salle
+
+--------------------------------------------------------------------------------
+7. DIAGRAMME ÉLÈVE AU CENTRE
+--------------------------------------------------------------------------------
+
+                    schools_school
+                          │
+                          ▼
+                  students_student ◄──── matricule UNIQUE/école
+                     │        │
+         classe_id   │        │
+                     ▼        │
+              students_classe │
+                     │        │
+     ┌───────────────┼────────┼──────────────────┐
+     ▼               ▼        ▼                  ▼
+ students_note   attendance_  finances_      exams_epreuve
+ students_       attendance   transaction    (via classe)
+ bulletin
+
+--------------------------------------------------------------------------------
+8. REQUÊTES TYPIQUES
+--------------------------------------------------------------------------------
+
+-- Dossier élève
+SELECT * FROM students_student
+WHERE school_id = :sid AND matricule = :mat;
+
+-- Notes d'une période
+SELECT m.nom, n.note, n.note_max, n.appreciation
+FROM students_note n
+JOIN students_matiere m ON m.id = n.matiere_id
+WHERE n.school_id = :sid AND n.student_id = :eid AND n.periode_id = :pid;
+
+-- Présences du mois
+SELECT date, status, notes
+FROM attendance_attendance
+WHERE school_id = :sid AND student_id = :eid
+  AND date >= :debut AND date < :fin
+ORDER BY date;
+
+-- Total payé
+SELECT COALESCE(SUM(amount), 0) AS total_paye
+FROM finances_transaction
+WHERE school_id = :sid AND student_id = :eid AND status = 'confirmed';
+
+--------------------------------------------------------------------------------
+9. ÉVOLUTION PORTAIL (non implémenté — pour conception future)
+--------------------------------------------------------------------------------
+Option A — ajouter role 'student' | 'parent' dans UserSchool
+Option B — students_student.user_id FK → accounts_customuser (nullable)
+Tables inchangées pour notes/présences/finances ; seul le canal d'accès change.
+
+================================================================================
+Fin — élève SQL
+================================================================================

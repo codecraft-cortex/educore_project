@@ -1,39 +1,95 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, UserCheck, FileSignature, TrendingDown, ClipboardList } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { BookOpen, UserCheck, FileSignature, ClipboardList, Award } from 'lucide-react';
+import { fetchAttendanceStats } from '../../services/dashboardService';
+import { fetchBulletins, fetchNotes, fetchPeriodes } from '../../services/academicService';
+import { fetchClassesList } from '../../services/classesService';
 
 const AcademicsDashboard = () => {
+  const { t } = useTranslation();
+  const [stats, setStats] = useState({
+    absenceRate: null,
+    notesPct: null,
+    bulletins: null,
+    classesTotal: 0,
+  });
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const [att, classesData, periodesData, notesData, bulletinsData] = await Promise.all([
+          fetchAttendanceStats().catch(() => null),
+          fetchClassesList().catch(() => []),
+          fetchPeriodes().catch(() => []),
+          fetchNotes({ page_size: 1 }).catch(() => null),
+          fetchBulletins({ page_size: 1 }).catch(() => null),
+        ]);
+        if (cancelled) return;
+
+        const classes = Array.isArray(classesData) ? classesData : classesData?.results ?? [];
+        const periodes = Array.isArray(periodesData) ? periodesData : periodesData?.results ?? [];
+        const activePeriode = periodes.find((p) => p.is_active) || periodes[0];
+
+        const g = att?.global ?? att ?? {};
+        const present = g.present ?? g.presents ?? 0;
+        const absent = g.absent ?? g.absents ?? 0;
+        const late = g.late ?? 0;
+        const total = g.total ?? (present + absent + late);
+        const absenceRate = total > 0
+          ? (((absent + late) / total) * 100).toFixed(1)
+          : (g.taux_presence != null ? (100 - Number(g.taux_presence)).toFixed(1) : null);
+
+        const notesCount = notesData?.count ?? notesData?.results?.length ?? 0;
+        const expectedNotes = Math.max(classes.length * (activePeriode ? 1 : 0), 1);
+        const notesPct = Math.min(100, Math.round((notesCount / expectedNotes) * 100));
+
+        const bulletinsDone = bulletinsData?.count ?? bulletinsData?.results?.length ?? 0;
+
+        setStats({
+          absenceRate,
+          notesPct: notesData ? notesPct : null,
+          bulletins: `${bulletinsDone} / ${classes.length || 0}`,
+          classesTotal: classes.length,
+        });
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Espace Pédagogie</h1>
-        <p className="text-gray-500 text-sm mt-1">Gérez les présences, les notes et éditez les bulletins.</p>
+        <h1 className="text-2xl font-bold text-gray-900">{t('academics.dashboardTitle')}</h1>
+        <p className="text-gray-500 text-sm mt-1">{t('academics.dashboardLede')}</p>
       </div>
 
-      {/* KPI Row */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
           <div>
-            <p className="text-sm font-medium text-gray-500">Taux d'absentéisme global</p>
-            <h3 className="text-2xl font-bold text-gray-900 mt-1">4.2%</h3>
-            <div className="mt-1 flex items-center text-sm">
-              <span className="text-green-500 font-medium flex items-center">
-                <TrendingDown className="w-4 h-4 mr-1" />
-                -0.5%
-              </span>
-              <span className="text-gray-400 ml-2">ce mois</span>
-            </div>
+            <p className="text-sm font-medium text-gray-500">{t('academics.absenceRate')}</p>
+            <h3 className="text-2xl font-bold text-gray-900 mt-1">
+              {loading ? '…' : stats.absenceRate != null ? `${stats.absenceRate}%` : '—'}
+            </h3>
+            <p className="text-xs text-gray-400 mt-2">{t('academics.attendanceData')}</p>
           </div>
           <div className="w-12 h-12 bg-red-50 rounded-full flex items-center justify-center text-red-500">
             <UserCheck className="w-6 h-6" />
           </div>
         </div>
-        
+
         <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
           <div>
-            <p className="text-sm font-medium text-gray-500">Notes saisies (T1)</p>
-            <h3 className="text-2xl font-bold text-gray-900 mt-1">68%</h3>
-            <p className="text-xs text-gray-400 mt-2">En attente de 4 classes</p>
+            <p className="text-sm font-medium text-gray-500">{t('academics.gradesEntered')}</p>
+            <h3 className="text-2xl font-bold text-gray-900 mt-1">
+              {loading ? '…' : stats.notesPct != null ? `${stats.notesPct}%` : '—'}
+            </h3>
+            <p className="text-xs text-gray-400 mt-2">{t('academics.activePeriodProgress')}</p>
           </div>
           <div className="w-12 h-12 bg-blue-50 rounded-full flex items-center justify-center text-blue-500">
             <ClipboardList className="w-6 h-6" />
@@ -42,9 +98,13 @@ const AcademicsDashboard = () => {
 
         <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
           <div>
-            <p className="text-sm font-medium text-gray-500">Bulletins générés</p>
-            <h3 className="text-2xl font-bold text-gray-900 mt-1">12 / 18</h3>
-            <p className="text-xs text-gray-400 mt-2">Classes complétées</p>
+            <p className="text-sm font-medium text-gray-500">{t('academics.reportCardsGenerated')}</p>
+            <h3 className="text-2xl font-bold text-gray-900 mt-1">
+              {loading ? '…' : stats.bulletins || '0 / 0'}
+            </h3>
+            <p className="text-xs text-gray-400 mt-2">
+              {t('common.classesCount', { count: stats.classesTotal })}
+            </p>
           </div>
           <div className="w-12 h-12 bg-secondary/10 rounded-full flex items-center justify-center text-secondary">
             <FileSignature className="w-6 h-6" />
@@ -52,30 +112,37 @@ const AcademicsDashboard = () => {
         </div>
       </div>
 
-      {/* Quick Actions Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-8">
         <Link to="/academics/attendance" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
           <div className="w-12 h-12 bg-primary/10 text-primary rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
             <UserCheck className="w-6 h-6" />
           </div>
-          <h3 className="text-lg font-bold text-gray-900 mb-2">Pointage des Présences</h3>
-          <p className="text-sm text-gray-500">Faire l'appel, marquer les absences et les retards par classe.</p>
+          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.attendanceTitle')}</h3>
+          <p className="text-sm text-gray-500">{t('academics.attendanceCardDesc')}</p>
         </Link>
-        
+
         <Link to="/academics/grades" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
           <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
             <BookOpen className="w-6 h-6" />
           </div>
-          <h3 className="text-lg font-bold text-gray-900 mb-2">Saisie des Notes</h3>
-          <p className="text-sm text-gray-500">Entrer les notes par matière pour un trimestre ou une évaluation.</p>
+          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.gradesTitle')}</h3>
+          <p className="text-sm text-gray-500">{t('academics.gradesCardDesc')}</p>
         </Link>
-        
+
         <Link to="/academics/reports" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
           <div className="w-12 h-12 bg-secondary/10 text-secondary rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
             <FileSignature className="w-6 h-6" />
           </div>
-          <h3 className="text-lg font-bold text-gray-900 mb-2">Bulletins & Signatures</h3>
-          <p className="text-sm text-gray-500">Générer les bulletins PDF, valider et signer électroniquement.</p>
+          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.reportsTitle')}</h3>
+          <p className="text-sm text-gray-500">{t('academics.reportsCardDesc')}</p>
+        </Link>
+
+        <Link to="/academics/honor-roll" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
+          <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+            <Award className="w-6 h-6" />
+          </div>
+          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.honorRollTitle')}</h3>
+          <p className="text-sm text-gray-500">{t('academics.honorRollCardDesc')}</p>
         </Link>
       </div>
     </div>

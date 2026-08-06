@@ -1,33 +1,63 @@
 """
-Gescole – Vues Schools, Subscription, Parrainage
+EduCore – Vues Schools, Subscription, Parrainage, NotchPay
 """
+import json
 import logging
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated, AllowAny
 
-from core.permissions import IsSchoolAdmin
-from .models import School, Subscription, Referral
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
+from rest_framework.views import APIView
+
+from core.permissions import IsSchoolAdmin, IsSameSchool
+from .models import School, Referral
+from .notchpay import NotchPayError, verify_webhook_signature
+from .payments import (
+    create_renewal_checkout,
+    create_signup_checkout,
+    handle_webhook_event,
+    verify_local_payment,
+)
+from .pricing import public_pricing_payload
 from .serializers import (
-    SchoolSerializer, SubscriptionSerializer,
-    RenewSubscriptionSerializer, ApplyReferralSerializer,
+    ApplyReferralSerializer,
     ReferralSerializer,
+    SchoolRegisterSerializer,
+    SchoolSerializer,
+    SubscriptionCheckoutSerializer,
+    SubscriptionSerializer,
 )
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ─────────────────────────────────────────────
 # Profil école
 # ─────────────────────────────────────────────
 class SchoolProfileView(APIView):
-    permission_classes = [IsAuthenticated]
+    """GET : tout utilisateur de l'école. PATCH : admin uniquement."""
+
+    def get_permissions(self):
+        if self.request.method == 'PATCH':
+            return [IsAuthenticated(), IsSchoolAdmin()]
+        return [IsAuthenticated(), IsSameSchool()]
 
     def get(self, request):
-        return Response(SchoolSerializer(request.school).data)
+        return Response(
+            SchoolSerializer(request.school, context={'request': request}).data,
+        )
 
     def patch(self, request):
-        s = SchoolSerializer(request.school, data=request.data, partial=True)
+        # JSON ou multipart (upload logo)
+        data = request.data.copy() if hasattr(request.data, 'copy') else request.data
+        s = SchoolSerializer(
+            request.school,
+            data=data,
+            partial=True,
+            context={'request': request},
+        )
         if not s.is_valid():
             return Response(s.errors, status=400)
         s.validated_data.pop('subdomain', None)
@@ -39,7 +69,7 @@ class SchoolProfileView(APIView):
 # Abonnement
 # ─────────────────────────────────────────────
 class SubscriptionStatusView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         sub = getattr(request.school, 'subscription', None)
@@ -65,42 +95,49 @@ class RenewSubscriptionView(APIView):
         })
 
     def post(self, request):
-        """Effectuer le renouvellement."""
-        sub = getattr(request.school, 'subscription', None)
-        if not sub:
-            return Response({"error": "Aucun abonnement trouvé."}, status=404)
+        return Response({
+            "error": (
+                "Le renouvellement direct n'est plus accepté. "
+                "Utilisez POST /api/schools/subscription/checkout/ (NotchPay)."
+            ),
+            "checkout": "/api/schools/subscription/checkout/",
+        }, status=400)
 
-        s = RenewSubscriptionSerializer(
-            data=request.data, context={'request': request}
+
+class SubscriptionCheckoutView(APIView):
+    """Initie un paiement NotchPay pour renouveler l'abonnement."""
+
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        serializer = SubscriptionCheckoutSerializer(
+            data=request.data, context={'request': request},
         )
-        if not s.is_valid():
-            return Response(s.errors, status=400)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=400)
 
-        data = s.validated_data
+        data = serializer.validated_data
         try:
-            result = sub.renew(
+            result = create_renewal_checkout(
+                school=request.school,
                 plan=data['plan'],
-                payment_amount=data['payment_amount'],
+                duration_months=data.get('duration_months', 1),
+                currency=data.get('currency', 'XAF'),
             )
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
-
-        logger.info(
-            f"[Subscription] Renouvellement #{sub.renewal_count} | "
-            f"{request.school.name} | {data['plan']} | "
-            f"{data['payment_amount']} FCFA"
-        )
+        except NotchPayError as e:
+            return Response({"error": str(e)}, status=502)
 
         return Response({
-            "success":       True,
-            "message":       result['message'],
-            "plan":          result['plan'],
-            "new_end_date":  result['new_end_date'],
-            "amount_paid":   result['amount_paid'],
-            "duration_days": result['duration_days'],
-            "bonus_days":    result['bonus_days'],
-            "subscription":  SubscriptionSerializer(sub).data,
-        })
+            "success": True,
+            "authorization_url": result['authorization_url'],
+            "reference": result['reference'],
+            "amount": result['amount'],
+            "currency": result['currency'],
+            "plan": result['plan'],
+            "duration_months": result.get('duration_months'),
+        }, status=201)
 
 
 # ─────────────────────────────────────────────
@@ -108,7 +145,7 @@ class RenewSubscriptionView(APIView):
 # ─────────────────────────────────────────────
 class ReferralStatusView(APIView):
     """Statut et progression du parrainage de l'école."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsSameSchool]
 
     def get(self, request):
         school   = request.school
@@ -126,7 +163,7 @@ class ReferralStatusView(APIView):
             "referred_by":      school.referred_by.name if school.referred_by else None,
             "instructions": (
                 f"Partagez votre code {school.referral_code} à d'autres écoles. "
-                f"Après 3 parrainages validés, vous débloquez l'annuel à 100 000 FCFA à vie !"
+                f"Après 3 parrainages validés, vous débloquez un avantage exclusif !"
             ),
         })
 
@@ -157,6 +194,51 @@ class ApplyReferralView(APIView):
         })
 
 
+class ClaimReferralBonusView(APIView):
+    """Active le bonus parrainage lorsque 3 écoles ont été parrainées."""
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        ok, message = request.school.claim_referral_bonus()
+        if not ok:
+            return Response({"error": message}, status=400)
+        request.school.refresh_from_db()
+        logger.info(
+            "[Referral] Bonus claimé par %s (%s)",
+            request.school.name,
+            request.user.username,
+        )
+        return Response({
+            "success": True,
+            "message": message,
+            "has_bonus": request.school.has_referral_bonus,
+            "eligible_promo": request.school.eligible_for_promo_annual,
+            "referral_progress": request.school.referral_progress,
+        })
+
+
+class ValidateReferralView(APIView):
+    """Vérifie un code de parrainage (inscription publique, AllowAny)."""
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'referral'
+
+    def get(self, request):
+        code = (request.query_params.get('code') or '').strip().upper()
+        if len(code) < 6:
+            return Response({"valid": False, "error": "Code trop court"})
+
+        school = School.objects.filter(referral_code__iexact=code).first()
+        if not school:
+            return Response({"valid": False, "error": "Code inconnu"})
+
+        return Response({
+            "valid": True,
+            "referrer_name": school.name,
+            "referral_code": school.referral_code,
+        })
+
+
 # ─────────────────────────────────────────────
 # Grille tarifaire publique (page vitrine)
 # ─────────────────────────────────────────────
@@ -164,70 +246,107 @@ class PublicPricingView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        # Compter les early adopters restants
-        early_adopters_left = max(0, 20 - School.objects.filter(is_early_adopter=True).count())
+        return Response(public_pricing_payload())
+
+
+# ─────────────────────────────────────────────
+# Inscription publique → checkout NotchPay
+# ─────────────────────────────────────────────
+class SchoolRegisterView(APIView):
+    """
+    Valide l'inscription, crée un PendingRegistration et renvoie
+    l'URL Collect NotchPay. L'école est créée au webhook payment.complete.
+    """
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'register'
+
+    def post(self, request):
+        serializer = SchoolRegisterSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=400)
+
+        try:
+            result = create_signup_checkout(serializer.validated_data)
+        except ValueError as e:
+            return Response({"error": str(e)}, status=400)
+        except NotchPayError as e:
+            return Response({"error": str(e)}, status=502)
+
+        logger.info(
+            "[Register] Checkout NotchPay | %s | ref=%s | %s %s",
+            serializer.validated_data.get('school_name'),
+            result['reference'],
+            result['amount'],
+            result['currency'],
+        )
 
         return Response({
-            "plans": [
-                {
-                    "id":          "monthly_classic",
-                    "label":       "Mensuel Classique",
-                    "price":       20_000,
-                    "currency":    "FCFA",
-                    "duration":    "30 jours",
-                    "description": "Accès complet, sans engagement",
-                    "highlight":   False,
-                },
-                {
-                    "id":          "monthly_loyalty",
-                    "label":       "Mensuel Fidélité",
-                    "price":       15_000,
-                    "currency":    "FCFA",
-                    "duration":    "30 jours",
-                    "description": "Prix réduit pour les écoles qui renouvellent dans les délais",
-                    "highlight":   True,
-                    "badge":       "-25%",
-                },
-                {
-                    "id":          "annual_standard",
-                    "label":       "Annuel Standard",
-                    "price":       120_000,
-                    "currency":    "FCFA",
-                    "duration":    "365 jours",
-                    "description": "12 mois d'accès — économisez 2 mois",
-                    "highlight":   False,
-                },
-                {
-                    "id":          "annual_promo",
-                    "label":       "Annuel Promotionnel",
-                    "price":       100_000,
-                    "currency":    "FCFA",
-                    "duration":    "365 jours",
-                    "description": "Pour les 20 premières écoles ou les parrains actifs",
-                    "highlight":   True,
-                    "badge":       "PROMO",
-                    "available":   early_adopters_left > 0,
-                    "slots_left":  early_adopters_left,
-                },
-            ],
-            "bonus_offert": {
-                "title":       "2 mois offerts à l'inscription",
-                "description": "Tout premier abonnement inclut 2 mois gratuits, quel que soit le plan choisi.",
-                "applies_to":  "Tous les plans — une seule fois par école",
-            },
-            "referral": {
-                "title":       "Programme de parrainage",
-                "description": "Parrainez 3 écoles et débloquez l'annuel à 100 000 FCFA à vie.",
-                "reward":      "Annuel 100 000 FCFA à vie (au lieu de 120 000 FCFA)",
-            },
-            "features": [
-                "Gestion illimitée des élèves",
-                "Traçabilité financière SHA-256 + RSA",
-                "Reçus PDF signés avec QR code",
-                "Bulletins de notes PDF",
-                "Pointage des présences",
-                "Import CSV/Excel des élèves",
-                "Mode hors-ligne (PWA)",
-                "Support WhatsApp",
-            ],
-        })
+            "success": True,
+            "message": "Paiement initialisé. Redirection vers NotchPay.",
+            "authorization_url": result['authorization_url'],
+            "reference": result['reference'],
+            "amount": result['amount'],
+            "currency": result['currency'],
+            "plan": result['plan'],
+            "duration_months": result.get('duration_months'),
+        }, status=201)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class NotchPayWebhookView(APIView):
+    """Webhook NotchPay — vérifie la signature HMAC puis applique le paiement."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'webhook'
+
+    def post(self, request):
+        raw = request.body
+        signature = (
+            request.headers.get('x-notch-signature')
+            or request.META.get('HTTP_X_NOTCH_SIGNATURE')
+            or ''
+        )
+        if not verify_webhook_signature(raw, signature):
+            logger.warning('[NotchPay] Signature webhook invalide')
+            return Response({"error": "Invalid signature"}, status=403)
+
+        try:
+            event = json.loads(raw.decode('utf-8') or '{}')
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return Response({"error": "Invalid JSON"}, status=400)
+
+        try:
+            result = handle_webhook_event(event)
+        except ValueError as e:
+            logger.exception('[NotchPay] Webhook processing error')
+            return Response({"error": str(e)}, status=400)
+        except Exception:
+            logger.exception('[NotchPay] Webhook unexpected error')
+            return Response({"error": "Processing failed"}, status=500)
+
+        return Response({"received": True, **result}, status=200)
+
+
+class NotchPayVerifyView(APIView):
+    """Vérifie le statut d'un paiement (callback SPA)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        reference = (
+            request.query_params.get('reference')
+            or request.query_params.get('trxref')
+            or ''
+        ).strip()
+        if not reference:
+            return Response({"error": "reference requis"}, status=400)
+
+        data = verify_local_payment(reference)
+        if data is None:
+            return Response({"error": "Paiement introuvable"}, status=404)
+
+        return Response(data)

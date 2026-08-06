@@ -1,17 +1,24 @@
 """
-Gescole – Vues Examens & Emploi du temps
+EduCore – Vues Examens & Emploi du temps
 """
 import logging
 from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from core.permissions import IsSchoolAdmin, IsTeacherOrAbove
+from core.permissions import IsSchoolAdmin, IsTeacherOrAbove, AdminWriteTeacherReadMixin
+from schools.academic_year import resolve_current_year
 from .models import Salle, ExamSession, Epreuve, EmploiDuTemps
 from .serializers import SalleSerializer, ExamSessionSerializer, EpreuveSerializer, EmploiDuTempsSerializer
-from .services import generate_convocation_pdf, check_all_conflicts, export_emploi_du_temps_excel
+from .services import (
+    generate_convocation_pdf,
+    check_all_conflicts,
+    export_emploi_du_temps_excel,
+    export_emploi_du_temps_pdf,
+    export_emploi_du_temps_word,
+)
 
-logger = logging.getLogger('gescole')
+logger = logging.getLogger('educore')
 
 
 # ── Salles ──────────────────────────────────
@@ -58,7 +65,7 @@ class SalleDetailView(APIView):
 
 
 # ── Sessions d'examen ────────────────────────
-class ExamSessionListCreateView(APIView):
+class ExamSessionListCreateView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
@@ -68,13 +75,13 @@ class ExamSessionListCreateView(APIView):
         return Response(ExamSessionSerializer(qs, many=True).data)
 
     def post(self, request):
-        s = ExamSessionSerializer(data=request.data)
+        s = ExamSessionSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save(school=request.school)
         return Response(s.data, status=201)
 
 
-class ExamSessionDetailView(APIView):
+class ExamSessionDetailView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def _get(self, pk, school):
@@ -86,7 +93,9 @@ class ExamSessionDetailView(APIView):
         if not obj: return Response({"error": "Session introuvable."}, status=404)
         data = ExamSessionSerializer(obj).data
         data['epreuves'] = EpreuveSerializer(
-            obj.epreuves.select_related('matiere', 'classe', 'salle', 'surveillant'), many=True
+            obj.epreuves.select_related('matiere', 'classe', 'salle', 'surveillant'),
+            many=True,
+            context={'request': request},
         ).data
         return Response(data)
 
@@ -116,18 +125,13 @@ class EpreuveListCreateView(APIView):
         if request.query_params.get('session'): qs = qs.filter(session_id=request.query_params['session'])
         if request.query_params.get('classe'):  qs = qs.filter(classe_id=request.query_params['classe'])
         if request.query_params.get('date'):    qs = qs.filter(date=request.query_params['date'])
-        return Response(EpreuveSerializer(qs, many=True).data)
+        return Response(EpreuveSerializer(qs, many=True, context={'request': request}).data)
 
     def post(self, request):
         s = EpreuveSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         epreuve = s.save(school=request.school)
-        conflicts = epreuve.check_conflicts()
-        resp = s.data
-        resp['conflicts'] = conflicts
-        if conflicts:
-            logger.warning(f"[Exams] Conflits détectés : {epreuve}")
-        return Response(resp, status=201)
+        return Response(EpreuveSerializer(epreuve, context={'request': request}).data, status=201)
 
 
 class EpreuveDetailView(APIView):
@@ -140,12 +144,12 @@ class EpreuveDetailView(APIView):
     def get(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Épreuve introuvable."}, status=404)
-        return Response(EpreuveSerializer(obj).data)
+        return Response(EpreuveSerializer(obj, context={'request': request}).data)
 
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Épreuve introuvable."}, status=404)
-        s = EpreuveSerializer(obj, data=request.data, partial=True)
+        s = EpreuveSerializer(obj, data=request.data, partial=True, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
@@ -184,28 +188,25 @@ class ConflictsView(APIView):
 
 
 # ── Emploi du temps ───────────────────────────
-class EmploiDuTempsListCreateView(APIView):
+class EmploiDuTempsListCreateView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def get(self, request):
         qs = EmploiDuTemps.objects.for_school(request.school).select_related('classe', 'matiere', 'enseignant', 'salle')
-        annee = request.query_params.get('annee', request.school.current_year)
+        annee = request.query_params.get('annee') or resolve_current_year(request.school)
         qs = qs.filter(annee_scolaire=annee, is_active=True)
         if request.query_params.get('classe'): qs = qs.filter(classe_id=request.query_params['classe'])
         if request.query_params.get('jour') is not None: qs = qs.filter(jour=request.query_params['jour'])
-        return Response(EmploiDuTempsSerializer(qs, many=True).data)
+        return Response(EmploiDuTempsSerializer(qs, many=True, context={'request': request}).data)
 
     def post(self, request):
         s = EmploiDuTempsSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         edt = s.save(school=request.school)
-        conflicts = edt.check_conflicts()
-        resp = s.data
-        resp['conflicts'] = conflicts
-        return Response(resp, status=201)
+        return Response(EmploiDuTempsSerializer(edt, context={'request': request}).data, status=201)
 
 
-class EmploiDuTempsDetailView(APIView):
+class EmploiDuTempsDetailView(AdminWriteTeacherReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def _get(self, pk, school):
@@ -215,12 +216,12 @@ class EmploiDuTempsDetailView(APIView):
     def get(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Créneau introuvable."}, status=404)
-        return Response(EmploiDuTempsSerializer(obj).data)
+        return Response(EmploiDuTempsSerializer(obj, context={'request': request}).data)
 
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
         if not obj: return Response({"error": "Créneau introuvable."}, status=404)
-        s = EmploiDuTempsSerializer(obj, data=request.data, partial=True)
+        s = EmploiDuTempsSerializer(obj, data=request.data, partial=True, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
         s.save()
         return Response(s.data)
@@ -235,13 +236,140 @@ class EmploiDuTempsDetailView(APIView):
 class ExportEmploiDuTempsView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
+    EXPORT_FORMATS = {
+        'excel': (
+            export_emploi_du_temps_excel,
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'xlsx',
+        ),
+        'pdf': (
+            export_emploi_du_temps_pdf,
+            'application/pdf',
+            'pdf',
+        ),
+        'word': (
+            export_emploi_du_temps_word,
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'docx',
+        ),
+    }
+
     def get(self, request):
-        annee     = request.query_params.get('annee', request.school.current_year)
+        annee = request.query_params.get('annee') or resolve_current_year(request.school)
         classe_id = request.query_params.get('classe')
-        excel     = export_emploi_du_temps_excel(request.school, annee, classe_id)
-        resp = HttpResponse(
-            excel,
-            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        fmt = (request.query_params.get('format') or 'excel').lower()
+        if fmt in ('xlsx', 'xls'):
+            fmt = 'excel'
+        if fmt in ('docx', 'doc'):
+            fmt = 'word'
+        if fmt not in self.EXPORT_FORMATS:
+            return Response(
+                {"error": "format invalide. Utilisez excel, pdf ou word."},
+                status=400,
+            )
+
+        exporter, content_type, ext = self.EXPORT_FORMATS[fmt]
+        payload = exporter(request.school, annee, classe_id)
+        resp = HttpResponse(payload, content_type=content_type)
+        resp['Content-Disposition'] = (
+            f'attachment; filename="emploi_du_temps_{annee}.{ext}"'
         )
-        resp['Content-Disposition'] = f'attachment; filename="emploi_du_temps_{annee}.xlsx"'
         return resp
+
+
+def _excel_import_response(result):
+    code = 201 if result.get('success') else 400
+    return Response(result, status=code)
+
+
+def _excel_template_response(excel_bytes, filename):
+    response = HttpResponse(
+        excel_bytes,
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+class ImportSallesView(APIView):
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_salles_from_file
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        return _excel_import_response(import_salles_from_file(
+            s.validated_data['fichier'], request.school, maj_existants=maj,
+        ))
+
+    def get(self, request):
+        from .excel_import import generate_salles_template
+        return _excel_template_response(
+            generate_salles_template(), 'template_import_salles.xlsx',
+        )
+
+
+class ImportEmploiDuTempsView(APIView):
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_edt_from_file
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        return _excel_import_response(import_edt_from_file(
+            s.validated_data['fichier'], request.school, maj_existants=maj,
+        ))
+
+    def get(self, request):
+        from .excel_import import generate_edt_template
+        return _excel_template_response(
+            generate_edt_template(), 'template_import_edt.xlsx',
+        )
+
+
+class ImportExamSessionsView(APIView):
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_sessions_from_file
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        return _excel_import_response(import_sessions_from_file(
+            s.validated_data['fichier'], request.school, maj_existants=maj,
+        ))
+
+    def get(self, request):
+        from .excel_import import generate_sessions_template
+        return _excel_template_response(
+            generate_sessions_template(), 'template_import_sessions_examen.xlsx',
+        )
+
+
+class ImportEpreuvesView(APIView):
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request):
+        from core.serializers import ImportExcelFileSerializer
+        from .excel_import import import_epreuves_from_file
+        s = ImportExcelFileSerializer(data=request.data, context={'request': request})
+        if not s.is_valid():
+            return Response(s.errors, status=400)
+        maj = str(request.data.get('maj_existants', 'true')).lower() in ('true', '1', 'oui', 'yes')
+        return _excel_import_response(import_epreuves_from_file(
+            s.validated_data['fichier'], request.school, maj_existants=maj,
+        ))
+
+    def get(self, request):
+        from .excel_import import generate_epreuves_template
+        return _excel_template_response(
+            generate_epreuves_template(), 'template_import_epreuves.xlsx',
+        )

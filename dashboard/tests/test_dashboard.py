@@ -1,5 +1,5 @@
 """
-Gescole – Tests étape 5c : Dashboard & Statistiques
+EduCore – Tests étape 5c : Dashboard & Statistiques
 """
 import uuid
 from django.test import TestCase
@@ -26,16 +26,20 @@ User = get_user_model()
 def make_school(name="École Dashboard", subdomain="dashboard"):
     s = School.objects.create(name=name, subdomain=subdomain)
     Subscription.objects.create(
-        school=s, plan='monthly_classic',
+        school=s, plan='classic', duration_months=1,
         end_date=timezone.now() + timedelta(days=30),
     )
     return s
 
 
 def make_users(school):
-    admin = User.objects.create_user(username='admin_d', password='test', school=school, role='admin')
-    comptable = User.objects.create_user(username='compta_d', password='test', school=school, role='accountant')
-    prof = User.objects.create_user(username='prof_d', password='test', school=school, role='teacher')
+    from accounts.models import UserSchool
+    admin = User.objects.create_user(username='admin_d', password='test', role='readonly')
+    comptable = User.objects.create_user(username='compta_d', password='test', role='readonly')
+    prof = User.objects.create_user(username='prof_d', password='test', role='readonly')
+    UserSchool.objects.create(user=admin, school=school, role='admin')
+    UserSchool.objects.create(user=comptable, school=school, role='accountant')
+    UserSchool.objects.create(user=prof, school=school, role='teacher')
     return admin, comptable, prof
 
 
@@ -84,8 +88,10 @@ class AdminDashboardTests(TestCase):
 
     def test_dashboard_contient_sections_requises(self):
         data = get_admin_dashboard(self.school)
-        for key in ['eleves', 'finances', 'presences', 'creances', 'abonnement', 'alertes']:
+        for key in ['eleves', 'finances', 'presences', 'creances', 'abonnement', 'alertes', 'referral']:
             self.assertIn(key, data)
+        self.assertIn('progress', data['referral'])
+        self.assertIn('can_claim', data['referral'])
 
     def test_eleves_total_correct(self):
         data = get_admin_dashboard(self.school)

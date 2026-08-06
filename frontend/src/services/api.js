@@ -1,4 +1,11 @@
 import axios from 'axios';
+import { DEFAULT_LANGUAGE, readStoredLanguage } from '../data/languages';
+import {
+  clearAuthTokens,
+  getAccessToken,
+  getRefreshToken,
+  updateAuthTokens,
+} from './authStorage';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 
@@ -9,19 +16,28 @@ const api = axios.create({
   },
 });
 
-// Intercepteur pour ajouter le token JWT à chaque requête
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('access_token');
+    const token = getAccessToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    // Laisser le navigateur poser le boundary multipart
+    if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+      if (config.headers && typeof config.headers.delete === 'function') {
+        config.headers.delete('Content-Type');
+      } else if (config.headers) {
+        delete config.headers['Content-Type'];
+      }
+    }
+    // FR/EN only — aligns Django LocaleMiddleware with UI preference
+    const lng = readStoredLanguage() || DEFAULT_LANGUAGE;
+    config.headers['Accept-Language'] = lng;
     return config;
   },
   (error) => Promise.reject(error)
 );
 
-// Intercepteur pour gérer le refresh token automatiquement (Optionnel pour plus tard)
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -29,17 +45,18 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true;
       try {
-        const refreshToken = localStorage.getItem('refresh_token');
+        const refreshToken = getRefreshToken();
         if (refreshToken) {
           const res = await axios.post(`${API_URL}/auth/refresh/`, { refresh: refreshToken });
-          localStorage.setItem('access_token', res.data.access);
+          updateAuthTokens({
+            access: res.data.access,
+            refresh: res.data.refresh,
+          });
           api.defaults.headers.common.Authorization = `Bearer ${res.data.access}`;
           return api(originalRequest);
         }
-      } catch (refreshError) {
-        // En cas d'échec du refresh, déconnecter l'utilisateur
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
+      } catch {
+        clearAuthTokens();
         window.location.href = '/login';
       }
     }

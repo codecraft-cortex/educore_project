@@ -1,5 +1,5 @@
 """
-Gescole – Modèles Stocks
+EduCore – Modèles Stocks
 Gestion des uniformes, fournitures, etc.
 """
 from django.db import models
@@ -80,15 +80,3 @@ class MouvementStock(TenantModel):
 
     def __str__(self):
         return f"{self.get_type_mvt_display()} - {self.quantite}x {self.article.nom}"
-
-    def save(self, *args, **kwargs):
-        is_new = self.pk is None
-        super().save(*args, **kwargs)
-        
-        # Mettre à jour la quantité de l'article si c'est un nouveau mouvement
-        if is_new:
-            if self.type_mvt in ['entree', 'retour']:
-                self.article.quantite_actuelle += self.quantite
-            elif self.type_mvt == 'sortie':
-                self.article.quantite_actuelle -= self.quantite
-            self.article.save(update_fields=['quantite_actuelle'])

@@ -1,5 +1,5 @@
 """
-Gescole – Tests étape 5e : Examens & Emploi du temps
+EduCore – Tests étape 5e : Examens & Emploi du temps
 """
 from datetime import date, time, timedelta
 from django.test import TestCase
@@ -8,18 +8,26 @@ from django.utils import timezone
 from schools.models import School, Subscription
 from students.models import Niveau, Classe, Matiere, Student
 from exams.models import Salle, ExamSession, Epreuve, EmploiDuTemps
-from exams.services import generate_convocation_pdf, check_all_conflicts, export_emploi_du_temps_excel
+from exams.services import (
+    generate_convocation_pdf,
+    check_all_conflicts,
+    export_emploi_du_temps_excel,
+    export_emploi_du_temps_pdf,
+    export_emploi_du_temps_word,
+)
 
 User = get_user_model()
 
 
 def make_school():
     s = School.objects.create(name="École Exams", subdomain="exams")
-    Subscription.objects.create(school=s, plan='monthly_classic', end_date=timezone.now()+timedelta(days=30))
+    Subscription.objects.create(school=s, plan='classic', duration_months=1, end_date=timezone.now()+timedelta(days=30))
     return s
 
 def make_structure(school):
-    user    = User.objects.create_user(username='prof_e', password='test', school=school, role='teacher')
+    from accounts.models import UserSchool
+    user = User.objects.create_user(username='prof_e', password='test', role='readonly')
+    UserSchool.objects.create(user=user, school=school, role='teacher')
     niveau  = Niveau.objects.create(school=school, nom='Terminale', ordre=1)
     classe  = Classe.objects.create(school=school, nom='Tle A', niveau=niveau)
     classe2 = Classe.objects.create(school=school, nom='Tle B', niveau=niveau)
@@ -201,6 +209,26 @@ class EmploiDuTempsTests(TestCase):
         excel = export_emploi_du_temps_excel(self.school, '2025-2026')
         self.assertIsInstance(excel, bytes)
         self.assertEqual(excel[:2], b'PK')
+
+    def test_export_pdf(self):
+        EmploiDuTemps.objects.create(
+            school=self.school, classe=self.classe, matiere=self.matiere,
+            salle=self.salle, jour=0,
+            heure_debut=time(8, 0), heure_fin=time(10, 0), annee_scolaire='2025-2026',
+        )
+        pdf = export_emploi_du_temps_pdf(self.school, '2025-2026')
+        self.assertIsInstance(pdf, bytes)
+        self.assertEqual(pdf[:4], b'%PDF')
+
+    def test_export_word(self):
+        EmploiDuTemps.objects.create(
+            school=self.school, classe=self.classe, matiere=self.matiere,
+            salle=self.salle, jour=0,
+            heure_debut=time(8, 0), heure_fin=time(10, 0), annee_scolaire='2025-2026',
+        )
+        docx = export_emploi_du_temps_word(self.school, '2025-2026')
+        self.assertIsInstance(docx, bytes)
+        self.assertEqual(docx[:2], b'PK')
 
 
 class ConvocationPDFTests(TestCase):

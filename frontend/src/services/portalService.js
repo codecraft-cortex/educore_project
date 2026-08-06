@@ -1,0 +1,51 @@
+import api from './api';
+
+export async function fetchPortalMe() {
+  const { data } = await api.get('/portal/me/');
+  return data;
+}
+
+export async function fetchPortalGrades(params = {}) {
+  const { data } = await api.get('/portal/grades/', { params });
+  return data.results ?? [];
+}
+
+export async function fetchPortalAttendance(params = {}) {
+  const { data } = await api.get('/portal/attendance/', { params });
+  return data.results ?? [];
+}
+
+export async function fetchPortalPayments(params = {}) {
+  const { data } = await api.get('/portal/payments/', { params });
+  return data.results ?? [];
+}
+
+export async function fetchPortalBulletins(params = {}) {
+  const { data } = await api.get('/portal/bulletins/', { params });
+  return data.results ?? [];
+}
+
+export function portalBulletinDownloadUrl(id) {
+  const base = api.defaults.baseURL || '/api';
+  return `${base.replace(/\/$/, '')}/portal/bulletins/${id}/download/`;
+}
+
+export async function fetchPortalLinkStatus(studentId) {
+  const { data } = await api.get('/portal/link/', { params: { student_id: studentId } });
+  return data;
+}
+
+export async function linkPortalAccount(payload) {
+  const { data } = await api.post('/portal/link/', payload);
+  return data;
+}
+
+export async function unlinkPortalAccount(payload) {
+  const { data } = await api.delete('/portal/link/', { data: payload });
+  return data;
+}
+
+export async function invitePortalParent(payload) {
+  const { data } = await api.post('/portal/invite/', payload);
+  return data;
+}

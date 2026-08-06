@@ -1,5 +1,5 @@
 """
-Gescole – Modèles abstraits de base
+EduCore – Modèles abstraits de base
 """
 from django.db import models
 from .managers import TenantManager

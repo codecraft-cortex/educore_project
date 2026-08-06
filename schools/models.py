@@ -1,12 +1,29 @@
 """
-Gescole – Modèles School, Subscription, Parrainage
-Politique tarifaire complète et définitive
+EduCore – Modèles School, Subscription, Parrainage
+Politique tarifaire Cameroun (XAF) — janvier 2027
 """
 import random
 import string
 from datetime import timedelta
+from decimal import Decimal
 from django.db import models
 from django.utils import timezone
+
+from .pricing import (
+    BONUS_FREE_MONTHS as WELCOME_BONUS_MONTHS,
+    CLASSIC_MONTHLY_REF,
+    CLASSIC_PRICES,
+    PLAN_CLASSIC,
+    PLAN_LOYALTY,
+    PLAN_SANDBOX,
+    REFERRAL_ANNUAL_PRICE,
+    SANDBOX_PRICE,
+    add_months,
+    classic_grid,
+    get_plan_amount,
+    normalize_duration,
+    resolve_plan_alias,
+)
 
 
 def generate_referral_code():
@@ -21,11 +38,86 @@ class School(models.Model):
     is_active    = models.BooleanField(default=True, verbose_name="Active")
     address      = models.TextField(blank=True)
     city         = models.CharField(max_length=100, blank=True)
+    country      = models.CharField(max_length=100, blank=True, verbose_name="Pays")
     phone        = models.CharField(max_length=20, blank=True)
     email        = models.EmailField(blank=True)
-    logo         = models.ImageField(upload_to='logos/', blank=True, null=True)
+    logo         = models.ImageField(
+        upload_to='logos/%Y/%m/',
+        blank=True,
+        null=True,
+        verbose_name="Logo (documents officiels)",
+        help_text="PNG transparent généré à l'upload (JPG/WebP/HEIC convertis).",
+    )
     theme_color  = models.CharField(max_length=7, default='#1B4FD8', verbose_name="Couleur principale (Hex)")
     current_year = models.CharField(max_length=9, default='2025-2026')
+    has_used_trial = models.BooleanField(
+        default=False,
+        verbose_name="A déjà bénéficié des 2 mois offerts",
+        help_text="True après la première souscription (bonus bienvenue consommé).",
+    )
+
+    EDUCATION_SYSTEM_CHOICES = [
+        ('fr', 'Francophone'),
+        ('en', 'Anglophone'),
+        ('bilingual', 'Bilingue'),
+    ]
+    FORM4_MODE_CHOICES = [
+        ('', 'Non configuré'),
+        ('groups', 'Form 4 par groupes A/B/C'),
+        ('stream', 'Form 4 Arts / Science'),
+    ]
+    education_system = models.CharField(
+        max_length=20,
+        choices=EDUCATION_SYSTEM_CHOICES,
+        blank=True,
+        default='',
+        verbose_name="Système éducatif",
+    )
+    form4_mode = models.CharField(
+        max_length=10,
+        choices=FORM4_MODE_CHOICES,
+        blank=True,
+        default='',
+        verbose_name="Mode Form 4",
+    )
+
+    MODE_PAIE_FIXE = 'fixe'
+    MODE_PAIE_HORAIRE = 'horaire'
+    MODE_PAIE_CHOICES = [
+        (MODE_PAIE_FIXE, 'Salaire fixe (lycée public)'),
+        (MODE_PAIE_HORAIRE, 'Paie horaire (collège / privé)'),
+    ]
+    mode_paie = models.CharField(
+        max_length=10,
+        choices=MODE_PAIE_CHOICES,
+        default=MODE_PAIE_FIXE,
+        verbose_name="Mode de paie des enseignants",
+        help_text="Fixe = salaire mensuel contrat. Horaire = heures confirmées × taux/heure matière-classe.",
+    )
+
+    MODE_BULLETIN_SEQUENTIEL = 'sequentiel'
+    MODE_BULLETIN_TRIMESTRIEL = 'trimestriel'
+    MODE_BULLETIN_CHOICES = [
+        (MODE_BULLETIN_SEQUENTIEL, 'Séquentiel (S1–S6 + Annuel)'),
+        (MODE_BULLETIN_TRIMESTRIEL, 'Trimestriel hybride (S1, T1, S3, T2, S5, Annuel)'),
+    ]
+    mode_bulletin = models.CharField(
+        max_length=12,
+        choices=MODE_BULLETIN_CHOICES,
+        default=MODE_BULLETIN_TRIMESTRIEL,
+        verbose_name="Mode bulletin",
+        help_text=(
+            "Séquentiel : bulletins remis pour chaque séquence + annuel. "
+            "Trimestriel : S1, T1, S3, T2, S5 et annuel (pas de bulletin autonome S2/S4/S6)."
+        ),
+    )
+    seuil_admission = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal('10.00'),
+        verbose_name="Seuil d'admission",
+        help_text="Moyenne annuelle minimale pour la décision « admis ».",
+    )
 
     # Parrainage
     referral_code    = models.CharField(
@@ -92,89 +184,118 @@ class School(models.Model):
 
     @property
     def eligible_for_promo_annual(self):
-        """Éligible au tarif annuel 100 000 FCFA."""
+        """Conservé pour compat : early adopter ou bonus parrainage."""
         return self.is_early_adopter or self.has_referral_bonus
 
     @property
     def referral_progress(self):
         """Progression du parrainage (pour la barre de progression)."""
-        count = min(self.referral_count, 3)
+        raw = self.referral_count or 0
+        count = min(raw, 3)
+        ready = raw >= 3 and not self.has_referral_bonus
         return {
-            "count":     count,
-            "target":    3,
-            "percent":   round(count / 3 * 100),
-            "unlocked":  self.has_referral_bonus,
-            "remaining": max(0, 3 - count),
+            "count":          count,
+            "raw_count":      raw,
+            "target":         3,
+            "percent":        round(count / 3 * 100),
+            "unlocked":       self.has_referral_bonus,
+            "ready_to_claim": ready,
+            "remaining":      max(0, 3 - count),
+            "annual_promo_price": 100_000,
         }
+
+    def claim_referral_bonus(self):
+        """
+        Active le bonus parrainage (annuel promo à vie) si ≥ 3 parrainages.
+        Retourne (ok, message).
+        """
+        if self.has_referral_bonus:
+            return True, "Bonus parrainage déjà activé."
+        if (self.referral_count or 0) < 3:
+            return False, (
+                f"Encore {3 - (self.referral_count or 0)} parrainage(s) "
+                "nécessaire(s) pour activer le bonus."
+            )
+        self.has_referral_bonus = True
+        self.save(update_fields=['has_referral_bonus'])
+        return True, (
+            "Bonus activé ! Vous pouvez souscrire l'annuel à 100 000 FCFA à vie."
+        )
 
 
 class Subscription(models.Model):
     """
-    Abonnement d'une école.
+    Abonnement d'une école — grille Cameroun (XAF).
 
-    ┌─────────────────────────────────────────────────────────┐
-    │ Plans :                                                 │
-    │  monthly_classic  → 20 000 FCFA / 30j                 │
-    │  monthly_loyalty  → 15 000 FCFA / 30j (fidélité)      │
-    │  annual_standard  → 120 000 FCFA / 365j               │
-    │  annual_promo     → 100 000 FCFA / 365j               │
-    │                    (early adopter OU bonus parrainage) │
-    │                                                         │
-    │ 2 mois offerts → uniquement au 1er abonnement (tous   │
-    │                   plans confondus)                      │
-    │                                                         │
-    │ Fidélité mensuelle :                                    │
-    │  → Dans les délais (actif ou 7j grâce) → 15 000 FCFA  │
-    │  → Mois sauté → 20 000 FCFA ce mois                   │
-    │                  MAIS revient à 15 000 le mois suivant │
-    └─────────────────────────────────────────────────────────┘
+    ┌──────────────────────────────────────────────────────────┐
+    │ Offre Classique (duration_months ∈ 1,3,6,9,12)         │
+    │   1 → 20 000 · 3 → 54 000 · 6 → 96 000                 │
+    │   9 → 135 000 · 12 → 120 000 FCFA                      │
+    │                                                          │
+    │ 2 mois offerts → 1ʳᵉ souscription (has_used_trial)     │
+    │ Pas de remboursement anticipé                          │
+    └──────────────────────────────────────────────────────────┘
     """
 
     PLAN_CHOICES = [
-        ('monthly_classic', 'Mensuel Classique — 20 000 FCFA'),
-        ('monthly_loyalty', 'Mensuel Fidélité — 15 000 FCFA'),
-        ('annual_standard', 'Annuel Standard — 120 000 FCFA'),
-        ('annual_promo',    'Annuel Promotionnel — 100 000 FCFA'),
+        (PLAN_CLASSIC, 'Offre Classique'),
+        (PLAN_LOYALTY, 'Offre Fidélité (legacy)'),
+        (PLAN_SANDBOX, 'Test paiement (100 FCFA)'),
     ]
 
-    # ── Tarifs ────────────────────────────────────
+    DURATION_CHOICES = [(m, f'{m} mois') for m in (1, 3, 6, 9, 12)]
+
+    # Alias historiques pour code / admin encore non migrés
     PRICES = {
-        'monthly_classic': 20_000,
-        'monthly_loyalty': 15_000,
-        'annual_standard': 120_000,
-        'annual_promo':    100_000,
+        PLAN_CLASSIC: CLASSIC_PRICES[1],
+        PLAN_SANDBOX: SANDBOX_PRICE,
+        'monthly_classic': CLASSIC_PRICES[1],
+        'annual_standard': CLASSIC_PRICES[12],
     }
 
-    # ── Durées en jours ───────────────────────────
-    DURATIONS = {
-        'monthly_classic': 30,
-        'monthly_loyalty': 30,
-        'annual_standard': 365,
-        'annual_promo':    365,
-    }
+    GRACE_DAYS = 7
+    BONUS_FREE_MONTHS = WELCOME_BONUS_MONTHS
+    BONUS_FREE_DAYS = 60  # approx. affichage legacy
+    REFERRAL_TARGET = 3
 
-    GRACE_DAYS        = 7
-    BONUS_FREE_DAYS   = 60   # 2 mois offerts au 1er abonnement
-    REFERRAL_TARGET   = 3    # Nombre de parrainages pour débloquer le bonus
-
-    school      = models.OneToOneField(School, on_delete=models.CASCADE, related_name='subscription')
-    plan        = models.CharField(max_length=20, choices=PLAN_CHOICES, default='monthly_classic')
-    start_date  = models.DateTimeField(default=timezone.now)
-    end_date    = models.DateTimeField()
-    is_active   = models.BooleanField(default=True)
+    school = models.OneToOneField(School, on_delete=models.CASCADE, related_name='subscription')
+    plan = models.CharField(max_length=20, choices=PLAN_CHOICES, default=PLAN_CLASSIC)
+    duration_months = models.PositiveSmallIntegerField(
+        default=1,
+        choices=DURATION_CHOICES,
+        verbose_name="Durée payée (mois)",
+        help_text="Durée facturée (sans les mois offerts).",
+    )
+    start_date = models.DateTimeField(default=timezone.now)
+    end_date = models.DateTimeField()
+    is_active = models.BooleanField(default=True)
 
     # Historique
-    amount_paid       = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    is_first_payment  = models.BooleanField(default=True,
-                        help_text="True = jamais encore souscrit. Passe à False dès le 1er paiement.")
-    renewal_count     = models.PositiveIntegerField(default=0)
-    last_renewed_at   = models.DateTimeField(null=True, blank=True)
+    amount_paid = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    is_first_payment = models.BooleanField(
+        default=True,
+        help_text="True = jamais encore souscrit. Passe à False dès le 1er paiement.",
+    )
+    renewal_count = models.PositiveIntegerField(default=0)
+    last_renewed_at = models.DateTimeField(null=True, blank=True)
+    last_renewal_reminder_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Dernier rappel de renouvellement",
+    )
 
     # Fidélité mensuelle
-    loyalty_active    = models.BooleanField(default=False,
-                        help_text="True = en cours de fidélité mensuelle (15 000 FCFA)")
-    missed_month      = models.BooleanField(default=False,
-                        help_text="True = a raté un mois → paye 20 000 ce mois mais fidélité restaurée le suivant")
+    loyalty_active = models.BooleanField(
+        default=False,
+        help_text="True = en cours de fidélité mensuelle (15 000 FCFA)",
+    )
+    missed_month = models.BooleanField(
+        default=False,
+        help_text=(
+            "True = a raté un mois → paye 20 000 ce mois "
+            "mais fidélité restaurée le suivant"
+        ),
+    )
 
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -185,7 +306,10 @@ class Subscription(models.Model):
         verbose_name_plural = "Abonnements"
 
     def __str__(self):
-        return f"{self.school.name} — {self.get_plan_display()}"
+        return (
+            f"{self.school.name} — {self.get_plan_display()} "
+            f"({self.duration_months} mois)"
+        )
 
     # ─────────────────────────────────────────────
     # Propriétés d'état
@@ -193,36 +317,70 @@ class Subscription(models.Model):
 
     @property
     def grace_limit(self):
+        if not self.end_date:
+            return None
         return self.end_date + timedelta(days=self.GRACE_DAYS)
 
     @property
     def is_currently_active(self):
-        return self.is_active and timezone.now() <= self.end_date
+        if not self.end_date:
+            return False
+        return bool(self.is_active) and timezone.now() <= self.end_date
 
     @property
     def is_in_grace_period(self):
+        if not self.end_date:
+            return False
         now = timezone.now()
-        return self.end_date < now <= self.grace_limit
+        limit = self.grace_limit
+        return self.end_date < now <= limit
 
     @property
     def is_expired(self):
-        return timezone.now() > self.grace_limit
+        limit = self.grace_limit
+        if not limit:
+            return True
+        return timezone.now() > limit
 
     @property
     def is_monthly(self):
-        return self.plan in ('monthly_classic', 'monthly_loyalty')
+        return self.duration_months == 1
 
     @property
     def is_annual(self):
-        return self.plan in ('annual_standard', 'annual_promo')
+        return self.plan == PLAN_CLASSIC and self.duration_months == 12
+
+    @property
+    def max_users(self):
+        return None
+
+    @property
+    def max_students(self):
+        return None
+
+    @property
+    def has_finance_module(self):
+        return True
 
     @property
     def days_remaining(self):
+        if not self.end_date:
+            return 0
         return max(0, (self.end_date - timezone.now()).days)
 
     @property
     def grace_days_remaining(self):
-        return max(0, (self.grace_limit - timezone.now()).days)
+        limit = self.grace_limit
+        if not limit:
+            return 0
+        return max(0, (limit - timezone.now()).days)
+
+    @property
+    def welcome_bonus_eligible(self):
+        """2 mois offerts si l'école n'a pas encore consommé le trial."""
+        if self.school.has_used_trial:
+            return False
+        return bool(self.is_first_payment)
 
     # ─────────────────────────────────────────────
     # Calcul des prix disponibles au renouvellement
@@ -230,177 +388,160 @@ class Subscription(models.Model):
 
     def get_available_plans(self):
         """
-        Retourne tous les plans disponibles au renouvellement
-        avec leurs prix et conditions.
+        Plans / durées disponibles au renouvellement (ou première souscription).
+        Clés : classic_<n> uniquement (offre Classique).
         """
-        school    = self.school
-        in_time   = not self.is_expired   # Dans les délais (actif ou grâce)
-        can_promo = school.eligible_for_promo_annual
-
         plans = {}
 
-        # ── Mensuel classique ──────────────────────
-        plans['monthly_classic'] = {
-            "plan":        "monthly_classic",
-            "label":       "Mensuel Classique",
-            "price":       self.PRICES['monthly_classic'],
-            "duration":    30,
-            "available":   True,
-            "description": "Accès mensuel standard",
-        }
-
-        # ── Mensuel fidélité ───────────────────────
-        # Disponible si : dans les délais ET (loyalty_active ou missed_month résolu)
-        loyalty_eligible = in_time and not self.missed_month
-        plans['monthly_loyalty'] = {
-            "plan":        "monthly_loyalty",
-            "label":       "Mensuel Fidélité",
-            "price":       self.PRICES['monthly_loyalty'],
-            "duration":    30,
-            "available":   loyalty_eligible,
-            "description": "Prix réduit pour renouvellement fidèle",
-            "note":        None if loyalty_eligible else (
-                "Disponible si vous renouvelez avant expiration ou dans les 7j de grâce"
-                if self.missed_month else
-                "Votre fidélité a été interrompue ce mois — elle sera restaurée le mois prochain"
-            ),
-        }
-
-        # ── Annuel standard ────────────────────────
-        plans['annual_standard'] = {
-            "plan":        "annual_standard",
-            "label":       "Annuel Standard",
-            "price":       self.PRICES['annual_standard'],
-            "duration":    365,
-            "available":   True,
-            "description": "12 mois au prix de 10",
-        }
-
-        # ── Annuel promotionnel ────────────────────
-        plans['annual_promo'] = {
-            "plan":        "annual_promo",
-            "label":       "Annuel Promotionnel",
-            "price":       self.PRICES['annual_promo'],
-            "duration":    365,
-            "available":   can_promo,
-            "description": "Tarif exclusif — Early adopter ou bonus parrainage",
-            "reason":      (
-                "Early adopter (20 premières écoles)" if school.is_early_adopter
-                else "Bonus parrainage (3 écoles parrainées)" if school.has_referral_bonus
-                else None
-            ),
-        }
+        promo = self.school.eligible_for_promo_annual
+        for row in classic_grid():
+            key = f"classic_{row['months']}"
+            price = row['price']
+            saving = row['saving']
+            saving_pct = row['saving_pct']
+            monthly_equiv = row['monthly_equiv']
+            description = (
+                "Accès mensuel standard"
+                if row['months'] == 1
+                else f"Paiement groupé — économie {saving:,} FCFA".replace(',', ' ')
+            )
+            if promo and row['months'] == 12:
+                price = REFERRAL_ANNUAL_PRICE
+                saving = CLASSIC_MONTHLY_REF * 12 - price
+                saving_pct = round(100 * saving / (CLASSIC_MONTHLY_REF * 12))
+                monthly_equiv = price // 12
+                description = (
+                    f"Tarif promo parrainage / early adopter — {price:,} FCFA à vie"
+                    .replace(',', ' ')
+                )
+            plans[key] = {
+                "plan": PLAN_CLASSIC,
+                "duration_months": row['months'],
+                "label": f"Classique — {row['label']}",
+                "price": price,
+                "saving": saving,
+                "saving_pct": saving_pct,
+                "monthly_equiv": monthly_equiv,
+                "duration": row['months'],
+                "available": True,
+                "description": description,
+                "is_promo": promo and row['months'] == 12,
+            }
 
         return plans
 
     def get_renewal_info(self):
         """Info complète pour le frontend."""
         plans = self.get_available_plans()
+        bonus_months = self.BONUS_FREE_MONTHS if self.welcome_bonus_eligible else 0
         return {
-            "current_plan":       self.plan,
-            "is_first_payment":   self.is_first_payment,
-            "is_in_grace":        self.is_in_grace_period,
-            "is_expired":         self.is_expired,
-            "grace_days_left":    self.grace_days_remaining,
-            "days_remaining":     self.days_remaining,
-            "loyalty_active":     self.loyalty_active,
-            "missed_month":       self.missed_month,
-            "bonus_free_days":    self.BONUS_FREE_DAYS if self.is_first_payment else 0,
-            "available_plans":    plans,
-            "referral_progress":  self.school.referral_progress,
+            "current_plan": self.plan if self.plan != PLAN_LOYALTY else PLAN_CLASSIC,
+            "current_duration_months": self.duration_months,
+            "is_first_payment": self.is_first_payment,
+            "has_used_trial": self.school.has_used_trial,
+            "is_in_grace": self.is_in_grace_period,
+            "is_expired": self.is_expired,
+            "grace_days_left": self.grace_days_remaining,
+            "days_remaining": self.days_remaining,
+            "bonus_free_months": bonus_months,
+            "bonus_free_days": bonus_months * 30,
+            "available_plans": plans,
+            "classic_durations": classic_grid(),
+            "referral_progress": self.school.referral_progress,
+            "no_early_refund": (
+                "L'abonnement est dû pour toute la période choisie, "
+                "même en cas d'arrêt anticipé."
+            ),
         }
 
     # ─────────────────────────────────────────────
     # Action de renouvellement
     # ─────────────────────────────────────────────
 
-    def renew(self, plan, payment_amount=None):
+    def renew(self, plan, duration_months=1, payment_amount=None):
         """
-        Renouvelle l'abonnement avec le plan choisi.
+        Renouvelle l'abonnement.
 
         Règles :
-        - Valide le plan et le montant
-        - Applique les 2 mois gratuits si 1er abonnement
-        - Gère la fidélité mensuelle
-        - Met à jour le end_date correctement
+        - Valide plan + durée + montant
+        - Applique 2 mois gratuits si 1ʳᵉ souscription
+        - end_date = start + (durée payée + bonus) mois
         """
         now = timezone.now()
+        plan, duration_months = resolve_plan_alias(plan, duration_months)
 
-        # ── Validation du plan ─────────────────────
+        try:
+            duration_months = normalize_duration(duration_months, plan)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+
         available = self.get_available_plans()
-        if plan not in available:
-            raise ValueError(f"Plan '{plan}' invalide.")
-        if not available[plan]['available']:
+        key = f'classic_{duration_months}' if plan == PLAN_CLASSIC else plan
+        if plan == PLAN_SANDBOX:
+            # sandbox non exposé au renouvellement école standard
+            raise ValueError("Plan sandbox indisponible pour le renouvellement.")
+        if key not in available:
+            raise ValueError(f"Plan '{plan}' / durée {duration_months} invalide.")
+        if not available[key]['available']:
             raise ValueError(
-                f"Plan '{plan}' non disponible : {available[plan].get('note', '')}"
+                f"Plan non disponible : {available[key].get('note', '')}"
             )
 
-        expected_price = self.PRICES[plan]
-        if payment_amount is not None and int(payment_amount) != expected_price:
+        expected_price = available[key]['price']
+        if payment_amount is not None and int(payment_amount) != int(expected_price):
             raise ValueError(
                 f"Montant incorrect : attendu {expected_price:,} FCFA, "
                 f"reçu {payment_amount:,} FCFA.".replace(',', ' ')
             )
 
-        # ── Calcul de la durée ─────────────────────
-        base_duration = self.DURATIONS[plan]
+        apply_bonus = self.welcome_bonus_eligible
+        bonus_months = self.BONUS_FREE_MONTHS if apply_bonus else 0
+        total_months = duration_months + bonus_months
 
-        # 2 mois offerts uniquement au 1er abonnement
-        bonus_days = self.BONUS_FREE_DAYS if self.is_first_payment else 0
-        total_days = base_duration + bonus_days
+        # Extension depuis end_date si encore actif (mensuel → mensuel)
+        extend_from_end = (
+            self.is_currently_active
+            and self.is_monthly
+            and duration_months == 1
+            and plan == PLAN_CLASSIC
+        )
+        base = self.end_date if extend_from_end else now
+        new_end = add_months(base, total_months)
 
-        # Calcul du nouveau end_date
-        if self.is_currently_active and self.is_monthly and plan in ('monthly_classic', 'monthly_loyalty'):
-            # Fidèle mensuel avant expiration → +durée depuis end_date actuel
-            new_end = self.end_date + timedelta(days=total_days)
-        else:
-            # Tous les autres cas → depuis maintenant
-            new_end = now + timedelta(days=total_days)
-
-        # ── Gestion fidélité mensuelle ─────────────
-        new_loyalty = False
-        new_missed   = False
-
-        if plan == 'monthly_loyalty':
-            new_loyalty = True
-            new_missed  = False
-        elif plan == 'monthly_classic':
-            if self.loyalty_active and self.is_expired:
-                # A raté un mois → perd fidélité CE mois mais la retrouve le suivant
-                new_loyalty = False
-                new_missed  = True
-            elif self.missed_month:
-                # Mois de pénalité déjà payé → fidélité restaurée
-                new_loyalty = True
-                new_missed  = False
-            else:
-                new_loyalty = False
-                new_missed  = False
-
-        # ── Mise à jour ────────────────────────────
-        self.plan             = plan
-        self.end_date         = new_end
-        self.is_active        = True
-        self.amount_paid      = expected_price
+        self.plan = plan
+        self.duration_months = duration_months
+        self.end_date = new_end
+        self.is_active = True
+        self.amount_paid = expected_price
         self.is_first_payment = False
-        self.renewal_count   += 1
-        self.last_renewed_at  = now
-        self.loyalty_active   = new_loyalty
-        self.missed_month     = new_missed
+        self.renewal_count += 1
+        self.last_renewed_at = now
+        self.loyalty_active = False
+        self.missed_month = False
         self.save()
 
-        msg = f"Abonnement '{self.get_plan_display()}' actif jusqu'au {new_end.strftime('%d/%m/%Y')}"
-        if bonus_days:
-            msg += f" (+ {bonus_days} jours offerts)"
+        if apply_bonus and not self.school.has_used_trial:
+            self.school.has_used_trial = True
+            self.school.save(update_fields=['has_used_trial', 'updated_at'])
+
+        msg = (
+            f"Abonnement '{self.get_plan_display()}' "
+            f"({duration_months} mois) actif jusqu'au {new_end.strftime('%d/%m/%Y')}"
+        )
+        if bonus_months:
+            msg += f" (+ {bonus_months} mois offerts)"
 
         return {
-            "plan":          plan,
-            "new_end_date":  new_end,
-            "amount_paid":   expected_price,
-            "duration_days": total_days,
-            "bonus_days":    bonus_days,
+            "plan": plan,
+            "duration_months": duration_months,
+            "new_end_date": new_end,
+            "amount_paid": expected_price,
+            "total_months": total_months,
+            "bonus_months": bonus_months,
+            "bonus_days": bonus_months * 30,
+            "duration_days": total_months * 30,
             "renewal_count": self.renewal_count,
-            "message":       msg,
+            "message": msg,
         }
 
 
@@ -475,19 +616,248 @@ class Referral(models.Model):
         new_school.referred_by = referrer
         new_school.save(update_fields=['referred_by'])
 
-        # Incrémenter le compteur du parrain
+        # Incrémenter le compteur du parrain (le bonus s'active via claim)
         referrer.referral_count = Referral.objects.filter(
             referrer=referrer, is_valid=True
         ).count()
+        referrer.save(update_fields=['referral_count'])
 
-        # Débloquer le bonus si 3 parrainages atteints
-        if referrer.referral_count >= 3 and not referrer.has_referral_bonus:
-            referrer.has_referral_bonus = True
-
-        referrer.save(update_fields=['referral_count', 'has_referral_bonus'])
-
+        ready = referrer.referral_count >= 3 and not referrer.has_referral_bonus
         return True, (
             f"Parrainage validé ! {referrer.name} a maintenant "
             f"{referrer.referral_count}/3 parrainage(s)."
-            + (" 🎉 Bonus annuel 100 000 FCFA débloqué à vie !" if referrer.has_referral_bonus else "")
+            + (
+                " Objectif atteint — activez le bonus depuis le tableau de bord !"
+                if ready else ""
+            )
         )
+
+
+# ─────────────────────────────────────────────
+# Paiements NotchPay (abonnement SaaS)
+# ─────────────────────────────────────────────
+
+class PendingRegistration(models.Model):
+    """Inscription en attente de confirmation de paiement NotchPay."""
+
+    STATUS_CHOICES = [
+        ('pending', 'En attente'),
+        ('completed', 'Complétée'),
+        ('expired', 'Expirée'),
+        ('failed', 'Échouée'),
+    ]
+
+    school_name = models.CharField(max_length=255)
+    contact_name = models.CharField(max_length=200, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=32, blank=True)
+    city = models.CharField(max_length=100, blank=True)
+    country = models.CharField(max_length=100, blank=True)
+    username = models.CharField(max_length=150, blank=True)
+    password_hash = models.CharField(max_length=255)
+    plan = models.CharField(max_length=20, choices=Subscription.PLAN_CHOICES)
+    duration_months = models.PositiveSmallIntegerField(default=1)
+    currency = models.CharField(max_length=3, default='XAF')
+    referral_code = models.CharField(max_length=12, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    expires_at = models.DateTimeField()
+    created_school = models.ForeignKey(
+        School, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='from_pending_registrations',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Inscription en attente"
+        verbose_name_plural = "Inscriptions en attente"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.school_name} ({self.status})"
+
+    @property
+    def is_expired(self):
+        return timezone.now() >= self.expires_at
+
+
+class SubscriptionPayment(models.Model):
+    """Intent de paiement NotchPay (inscription ou renouvellement)."""
+
+    PURPOSE_CHOICES = [
+        ('signup', 'Inscription'),
+        ('renewal', 'Renouvellement'),
+    ]
+    STATUS_CHOICES = [
+        ('pending', 'En attente'),
+        ('complete', 'Complété'),
+        ('failed', 'Échoué'),
+        ('canceled', 'Annulé'),
+        ('expired', 'Expiré'),
+    ]
+
+    purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES)
+    pending_registration = models.ForeignKey(
+        PendingRegistration, null=True, blank=True,
+        on_delete=models.CASCADE, related_name='payments',
+    )
+    school = models.ForeignKey(
+        School, null=True, blank=True,
+        on_delete=models.CASCADE, related_name='subscription_payments',
+    )
+    plan = models.CharField(max_length=20, choices=Subscription.PLAN_CHOICES)
+    duration_months = models.PositiveSmallIntegerField(default=1)
+    currency = models.CharField(max_length=3, default='XAF')
+    amount = models.PositiveIntegerField(help_text="Montant checkout en devise locale")
+    reference = models.CharField(max_length=64, unique=True, db_index=True)
+    notch_transaction = models.CharField(max_length=255, blank=True, db_index=True)
+    authorization_url = models.URLField(blank=True, max_length=500)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    raw_payload = models.JSONField(default=dict, blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Paiement abonnement"
+        verbose_name_plural = "Paiements abonnement"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.reference} ({self.purpose}/{self.status})"
+
+
+class AcademicYearCatalog(models.Model):
+    """Catalogue global d'années scolaires (plateforme)."""
+
+    label = models.CharField(max_length=9, unique=True, verbose_name="Libellé")
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(
+        default=True,
+        verbose_name="Proposé aux écoles",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Année scolaire (catalogue)"
+        verbose_name_plural = "Années scolaires (catalogue)"
+        ordering = ['-label']
+
+    def __str__(self):
+        return self.label
+
+
+class SchoolAcademicYear(models.Model):
+    """Année scolaire rattachée à une école (catalogue ou custom)."""
+
+    SOURCE_CHOICES = [
+        ('platform', 'Catalogue plateforme'),
+        ('school', "Créée par l'école"),
+    ]
+
+    school = models.ForeignKey(
+        School,
+        on_delete=models.CASCADE,
+        related_name='academic_years',
+    )
+    label = models.CharField(max_length=9, verbose_name="Libellé")
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    source = models.CharField(
+        max_length=20, choices=SOURCE_CHOICES, default='school',
+    )
+    catalog = models.ForeignKey(
+        AcademicYearCatalog,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='school_years',
+    )
+    is_current = models.BooleanField(default=False)
+    is_active = models.BooleanField(
+        default=True,
+        verbose_name="Active",
+        help_text="Désactiver masque l'année sans la supprimer.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Année scolaire école"
+        verbose_name_plural = "Années scolaires école"
+        constraints = [
+            models.UniqueConstraint(
+                fields=['school', 'label'],
+                name='schools_schoolacademicyear_school_label_uniq',
+            ),
+        ]
+        ordering = ['-label']
+
+    def __str__(self):
+        flag = ' *' if self.is_current else ''
+        return f"{self.school.name} — {self.label}{flag}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.is_current:
+            SchoolAcademicYear.objects.filter(
+                school=self.school, is_current=True,
+            ).exclude(pk=self.pk).update(is_current=False)
+            if self.school.current_year != self.label:
+                School.objects.filter(pk=self.school_id).update(
+                    current_year=self.label,
+                )
+                self.school.current_year = self.label
+
+
+class SchoolNotification(models.Model):
+    """
+    Alerte in-app destinée au tableau de bord de l'école
+    (ex. rappel de renouvellement envoyé par le superadmin).
+    """
+    TYPE_CHOICES = [
+        ('info', 'Info'),
+        ('warning', 'Avertissement'),
+        ('danger', 'Urgent'),
+    ]
+
+    school = models.ForeignKey(
+        School,
+        on_delete=models.CASCADE,
+        related_name='notifications',
+    )
+    code = models.CharField(max_length=64, default='INFO')
+    type = models.CharField(max_length=16, choices=TYPE_CHOICES, default='info')
+    title = models.CharField(max_length=200)
+    message = models.TextField()
+    priority = models.PositiveSmallIntegerField(default=5)
+    is_read = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        'accounts.CustomUser',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='school_notifications_sent',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Notification école"
+        verbose_name_plural = "Notifications école"
+        ordering = ['priority', '-created_at']
+        indexes = [
+            models.Index(fields=['school', 'is_read', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"{self.school.name} — {self.title}"
+
+    @property
+    def is_active(self):
+        if self.is_read:
+            return False
+        if self.expires_at and self.expires_at < timezone.now():
+            return False
+        return True

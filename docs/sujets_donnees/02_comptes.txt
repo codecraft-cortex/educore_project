@@ -1,0 +1,64 @@
+================================================================================
+SUJETS 09–10 — COMPTES & AFFILIATIONS
+================================================================================
+Note : ce sont à la fois des acteurs connectés ET des sujets de données
+lorsqu'un admin les crée / modifie.
+
+################################################################################
+09 — UTILISATEUR (COMPTE GLOBAL)
+################################################################################
+Description
+  Compte d'authentification Django. role=super_admin = plateforme.
+  Pour les rôles école, le rôle opérationnel vient de UserSchool (JWT),
+  pas de CustomUser.role (sauf héritage / affichage).
+
+Qui gère
+  super_admin : liste globale
+  admin école : création users de son école (+ affiliation)
+
+SQL
+----
+CREATE TABLE accounts_customuser (
+  id            BIGSERIAL PRIMARY KEY,
+  password      VARCHAR(128) NOT NULL,
+  last_login    TIMESTAMPTZ NULL,
+  is_superuser  BOOLEAN NOT NULL DEFAULT FALSE,
+  username      VARCHAR(150) NOT NULL UNIQUE,
+  first_name    VARCHAR(150) NOT NULL DEFAULT '',
+  last_name     VARCHAR(150) NOT NULL DEFAULT '',
+  email         VARCHAR(254) NOT NULL DEFAULT '',
+  is_staff      BOOLEAN NOT NULL DEFAULT FALSE,
+  is_active     BOOLEAN NOT NULL DEFAULT TRUE,
+  date_joined   TIMESTAMPTZ NOT NULL,
+  role          VARCHAR(20) NOT NULL DEFAULT 'readonly',
+                -- super_admin|admin|accountant|teacher|surveillant|readonly
+  phone         VARCHAR(20) NOT NULL DEFAULT '',
+  is_verified   BOOLEAN NOT NULL DEFAULT FALSE
+);
+-- + M2M groups / user_permissions (tables Django auth)
+
+################################################################################
+10 — AFFILIATION ÉCOLE × RÔLE
+################################################################################
+Description
+  Lien user ↔ school avec un rôle. Plusieurs rôles possibles par école
+  (contrainte unique user+school+role). is_active désactive l'accès.
+
+SQL
+----
+CREATE TABLE accounts_userschool (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE CASCADE,
+  school_id   BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  role        VARCHAR(20) NOT NULL DEFAULT 'readonly',
+              -- admin|accountant|teacher|surveillant|readonly
+  is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL,
+  CONSTRAINT accounts_userschool_user_school_role_uniq
+    UNIQUE (user_id, school_id, role)
+);
+
+================================================================================
+Fin 02 — comptes
+================================================================================

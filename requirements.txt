@@ -13,13 +13,22 @@ cryptography==43.*
 
 # Utilitaires
 python-dotenv==1.0.*
+python-dateutil==2.*
 Pillow==10.*
+# HEIC/HEIF/AVIF (optionnel — soft-import dans logo_processing.py)
+# pillow-heif==0.*
 pandas==3.*
 openpyxl==3.*
 
+# Suppression de fond logo IA (optionnel — sinon heuristique Pillow)
+# rembg==2.*
+# onnxruntime==1.*
+
 # Production
 gunicorn==23.*
+whitenoise==6.*
 
-# Génération PDF et QR codes (reçus)
+# Génération PDF, Word et QR codes (reçus / exports)
 reportlab==4.*
+python-docx==1.*
 qrcode[pil]==7.*

@@ -1,0 +1,114 @@
+================================================================================
+ACTEUR : SUPER_ADMIN (Super Administrateur EduCore)
+================================================================================
+Code rôle        : super_admin
+Couche           : PLATEFORME (pas un rôle UserSchool)
+Attribution      : CustomUser.role = 'super_admin'
+                   (+ is_staff / is_superuser via createsuperuser)
+JWT              : peut omettre school_id ; entrée support possible avec school_id
+
+--------------------------------------------------------------------------------
+1. MISSION
+--------------------------------------------------------------------------------
+Gérer la plateforme SaaS EduCore : écoles, abonnements, paiements NotchPay,
+utilisateurs globaux, backups, années scolaires catalogue, tickets / rapports.
+
+Ne gère PAS le contenu métier d'une école (élèves, notes, finances école)
+via les APIs tenant — sauf contexte support avec JWT school_id.
+
+--------------------------------------------------------------------------------
+2. MODULES UI
+--------------------------------------------------------------------------------
+  /superadmin/
+    ├── Accueil / stats (MRR, ARR, écoles actives)
+    ├── Écoles
+    ├── Abonnements
+    ├── Utilisateurs plateforme
+    ├── Transactions / paiements SaaS
+    ├── Revenus
+    ├── Rapports
+    ├── Backups (pg_dump)
+    ├── Tickets
+    └── Paramètres plateforme
+  + Django /admin/ (réservé super_admin)
+
+--------------------------------------------------------------------------------
+3. ENTITÉS PRINCIPALES
+--------------------------------------------------------------------------------
+
+  School
+  ------
+  name, subdomain (slug unique), is_active
+  address, city, country, phone, email, logo, theme_color
+  current_year, education_system (fr|en), form4_mode
+  has_used_trial, referral fields, is_early_adopter, registration_order
+
+  Subscription (1:1 School)
+  -------------------------
+  plan (classic | loyalty | sandbox…)
+  duration_months (1, 3, 6, 9, 12)
+  start_date, end_date, is_active
+  amount_paid, is_first_payment, renewal_count
+  loyalty_active, missed_month, notes
+
+  PendingRegistration / SubscriptionPayment
+  -----------------------------------------
+  Inscriptions en attente de paiement NotchPay
+  purpose, plan, amount, currency (XAF), reference, status
+
+  AcademicYearCatalog
+  -------------------
+  label (ex: 2025-2026), start_date, end_date, is_active
+
+  CustomUser (liste globale)
+  --------------------------
+  username, email, role, phone, is_active, is_verified
+
+  Backups
+  -------
+  type: full | schools | finances → fichiers dans BACKUP_DIR
+
+--------------------------------------------------------------------------------
+4. ACTIONS AUTORISÉES
+--------------------------------------------------------------------------------
+  • Créer / activer / désactiver une école
+  • Activation manuelle d'abonnement
+  • Rappels de renouvellement
+  • Consulter paiements plateforme
+  • Gérer catalogue années scolaires
+  • Lancer backups pg_dump
+  • Voir utilisateurs globaux / early adopters
+
+--------------------------------------------------------------------------------
+5. STRUCTURES EXCEL PERTINENTES POUR CET ACTEUR
+--------------------------------------------------------------------------------
+Peu d'imports métier école. Uploads utiles côté ops :
+
+  A) Export / import ops — liste des écoles (reporting)
+  ----------------------------------------------------
+  Colonnes proposées :
+    subdomain* | name* | city | country | phone | email
+    education_system | current_year | is_active
+    plan | duration_months | end_date | amount_paid | is_early_adopter
+
+  B) Catalogue années scolaires
+  -----------------------------
+    label* | start_date | end_date | is_active
+    Exemple : 2025-2026 | 2025-09-01 | 2026-06-30 | TRUE
+
+  C) Early adopters / activation manuelle (outil interne)
+  ------------------------------------------------------
+    subdomain* | plan* | duration_months* | amount_paid | notes
+
+  Formats dates : YYYY-MM-DD ou DD/MM/YYYY (à normaliser côté import)
+  Devise unique plateforme : XAF
+
+--------------------------------------------------------------------------------
+6. CE QU'IL NE FAUT PAS IMPORTER VIA CET ACTEUR
+--------------------------------------------------------------------------------
+  • Élèves, notes, présences, transactions financières école
+  • Ces fichiers relèvent de l'admin école (voir 02_admin.txt)
+
+================================================================================
+Fin — super_admin
+================================================================================

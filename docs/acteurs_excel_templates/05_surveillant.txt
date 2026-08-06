@@ -1,0 +1,125 @@
+================================================================================
+ACTEUR : SURVEILLANT
+================================================================================
+Code rôle        : surveillant
+Couche           : ÉCOLE (UserSchool.role)
+Labels FR        : Surveillant général / Surveillant
+JWT              : active_role = surveillant + school_id
+Permission DRF   : IsAttendanceStaff (admin | teacher | surveillant)
+                   Lecture listes élèves/classes via AdminWriteAttendanceReadMixin
+
+--------------------------------------------------------------------------------
+1. MISSION
+--------------------------------------------------------------------------------
+Pointage des présences et supervision quotidienne.
+Périmètre volontairement étroit : pas de notes, pas de finances, pas de settings.
+
+--------------------------------------------------------------------------------
+2. MODULES UI
+--------------------------------------------------------------------------------
+  /dashboard                 (payload type teacher, role label surveillant)
+  /students                 (liste)
+  /classes
+  /academics/attendance
+
+  PAS : /academics (notes), /exams, /finances, /hr, /stock, /settings
+
+  Écart API / UI à connaître :
+  - StudentDetailView exige IsTeacherOrAbove → surveillant BLOQUÉ sur détail API
+  - Frontend peut afficher /students/:id ; l'API peut refuser
+
+--------------------------------------------------------------------------------
+3. DOMAINES DE DONNÉES
+--------------------------------------------------------------------------------
+
+  3.1 Lecture
+  -----------
+  Classe (liste), Student (liste pour appel)
+  AttendanceSession (historique)
+
+  3.2 Écriture — Présences uniquement
+  -----------------------------------
+  Attendance
+    student, classe, date
+    status ∈ {present, absent, late, excused}
+    notes, recorded_by, offline_uuid, is_synced
+    Unique (school, student, date, classe)
+
+  AttendanceSession
+    classe, date, recorded_by, is_complete, notes
+
+  Lien examens (lecture seule éventuelle) :
+  - Epreuve.surveillant peut pointer vers un CustomUser
+  - Le rôle "surveillant" n'implique pas automatiquement
+    l'affectation aux épreuves ; c'est un FK user séparé
+
+--------------------------------------------------------------------------------
+4. ACTIONS AUTORISÉES
+--------------------------------------------------------------------------------
+  • Faire l'appel (bulk attendance)
+  • Consulter sessions / taux de présence
+  • Lister élèves et classes pour préparer l'appel
+  • Sync offline (PWA / offline_uuid)
+
+  INTERDIT :
+  • Notes, bulletins, examens (écriture)
+  • Import élèves
+  • Finances, RH, stock, settings
+  • Création / modification structure académique
+
+--------------------------------------------------------------------------------
+5. STRUCTURES EXCEL — TEMPLATES POUR SURVEILLANT
+--------------------------------------------------------------------------------
+
+  ════════════════════════════════════════════════════════════
+  A) IMPORT APPEL QUOTIDIEN  ★ PRIORITÉ (partagé avec teacher)
+  ════════════════════════════════════════════════════════════
+
+  Fichier type "registre" — une feuille par classe ou filtre classe :
+
+  Métadonnées (cellules ou lignes 1-2) :
+    date*          ex: 03/08/2026
+    classe*        ex: 3ème A
+    notes_session  ex: Appel 1ère heure
+
+  Colonnes données :
+    matricule* | nom | prenom | status* | notes
+
+  Valeurs status acceptées (normaliser à l'import) :
+    present  ← present, présent, P, 1, oui
+    absent   ← absent, A, 0, non
+    late     ← late, retard, R, en retard
+    excused  ← excused, excusé, E, justifié
+
+  Exemple :
+    date=03/08/2026  classe=3ème A
+    2026-101 | NGONO | Paul | present |
+    2026-102 | MBA   | Aline | absent  | Maladie
+    2026-103 | FOTSO | Jean  | late    | 08h15
+
+
+  ════════════════════════════════════════════════════════════
+  B) EXPORT REGISTRE MENSUEL  (à créer)
+  ════════════════════════════════════════════════════════════
+  classe | matricule | nom | prenom
+  | nb_present | nb_absent | nb_late | nb_excused | taux_%
+  | mois | annee
+
+
+  ════════════════════════════════════════════════════════════
+  C) EXPORT JOURNÉE  (à créer)
+  ════════════════════════════════════════════════════════════
+  date | classe | matricule | nom | prenom | status | notes | recorded_by
+
+--------------------------------------------------------------------------------
+6. NOTES POUR LA CONCEPTION DES UPLOADS
+--------------------------------------------------------------------------------
+  • Réutiliser le même parseur que teacher pour les présences
+    (même endpoint, permission IsAttendanceStaff).
+  • Pré-remplir le template avec la liste des matricules de la classe
+    (GET élèves filtrés + génération Excel) pour éviter les erreurs.
+  • Ne pas exposer d'import notes / paiements à ce rôle.
+
+================================================================================
+Fin — surveillant
+================================================================================

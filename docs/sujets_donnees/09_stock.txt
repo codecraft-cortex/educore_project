@@ -1,0 +1,58 @@
+================================================================================
+SUJETS 41–42 — STOCKS
+================================================================================
+
+################################################################################
+41 — ARTICLE DE STOCK
+################################################################################
+Description
+  Article géré (uniforme, livre, matériel, fourniture…).
+  Seuil d'alerte pour rupture. Prix achat/vente.
+
+SQL
+----
+CREATE TABLE stock_articlestock (
+  id                  BIGSERIAL PRIMARY KEY,
+  school_id           BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at          TIMESTAMPTZ NOT NULL,
+  updated_at          TIMESTAMPTZ NOT NULL,
+  nom                 VARCHAR(150) NOT NULL,
+  reference           VARCHAR(50) NOT NULL DEFAULT '',
+  categorie           VARCHAR(20) NOT NULL DEFAULT 'uniforme',
+                      -- uniforme|livre|materiel|fourniture|autre
+  description         TEXT NOT NULL DEFAULT '',
+  quantite_actuelle   INTEGER NOT NULL DEFAULT 0,
+  seuil_alerte        INTEGER NOT NULL DEFAULT 10,
+  prix_achat          NUMERIC(10,2) NOT NULL DEFAULT 0,
+  prix_vente          NUMERIC(10,2) NOT NULL DEFAULT 0,
+  is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, nom, reference)
+);
+
+################################################################################
+42 — MOUVEMENT DE STOCK
+################################################################################
+Description
+  Entrée / sortie / retour. Peut être lié à une transaction financière
+  (ex. vente d'uniforme).
+
+SQL
+----
+CREATE TABLE stock_mouvementstock (
+  id                    BIGSERIAL PRIMARY KEY,
+  school_id             BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at            TIMESTAMPTZ NOT NULL,
+  updated_at            TIMESTAMPTZ NOT NULL,
+  article_id            BIGINT NOT NULL REFERENCES stock_articlestock(id) ON DELETE CASCADE,
+  type_mvt              VARCHAR(15) NOT NULL DEFAULT 'entree',
+                        -- entree|sortie|retour
+  quantite              INTEGER NOT NULL,
+  date_mvt              TIMESTAMPTZ NOT NULL,
+  motif                 VARCHAR(200) NOT NULL DEFAULT '',
+  enregistre_par_id     BIGINT NULL REFERENCES accounts_customuser(id) ON DELETE SET NULL,
+  transaction_liee_id   BIGINT NULL REFERENCES finances_transaction(id) ON DELETE SET NULL
+);
+
+================================================================================
+Fin 09 — stock
+================================================================================

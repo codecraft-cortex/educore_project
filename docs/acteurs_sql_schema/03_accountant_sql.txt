@@ -1,0 +1,85 @@
+================================================================================
+ACTEUR : ACCOUNTANT — Structure base de données
+================================================================================
+Identification
+  accounts_userschool.role = 'accountant'
+  JWT : school_id + active_role=accountant
+
+Tables lues (R) — school_id = JWT
+--------------------------------------------------------------------------------
+
+FINANCES
+  finances_feetype
+    id, school_id, name, amount NUMERIC(10,2), description,
+    is_active, is_recurring, created_at, updated_at
+    UNIQUE(school_id, name)
+
+  finances_transaction          ★ lecture seule (pas d'INSERT métier)
+    id, school_id, uuid, receipt_number, offline_uuid,
+    student_id → students_student,
+    fee_type_id → finances_feetype,
+    amount NUMERIC(10,2),
+    payment_method VARCHAR(20)  -- cash|mobile_money|bank|check
+    recorded_by_id → accounts_customuser,
+    academic_year VARCHAR(9),
+    notes, status  -- pending|confirmed|cancelled
+    previous_hash, payload_json, hash, signature, signed_at,
+    cancelled_by_tx_id → finances_transaction (1:1)
+    -- APPEND-ONLY : UPDATE/DELETE interdits au niveau service
+
+RH (lecture)
+  hr_personnel
+    matricule, nom, prenom, sexe, date_naissance, lieu_naissance,
+    nationalite, photo, telephone, email, adresse,
+    type_personnel, statut, poste, diplome, specialite,
+    date_embauche, user_id, is_active
+    + school_id, created_at, updated_at
+    UNIQUE(school_id, matricule)
+
+  hr_contrat
+    personnel_id, type_contrat, statut, date_debut, date_fin,
+    salaire_base NUMERIC(12,2), primes, indemnites, description, document
+
+  hr_absencepersonnel
+    personnel_id, type_absence, statut, date_debut, date_fin,
+    motif, justificatif, approuve_par_id
+
+  hr_fichepaie
+    personnel_id, contrat_id, mois, annee,
+    salaire_base, primes, indemnites, heures_sup, retenues, cotisations,
+    net_a_payer, is_paid, paid_at, payment_method, notes
+    UNIQUE(school_id, personnel_id, mois, annee)
+
+STOCK (lecture)
+  stock_articlestock
+    nom, reference, categorie, description,
+    quantite_actuelle, seuil_alerte, prix_achat, prix_vente, is_active
+
+  stock_mouvementstock
+    article_id, type_mvt, quantite, date_mvt, motif,
+    enregistre_par_id, transaction_liee_id
+
+Tables souvent jointes en lecture (API large IsTeacherOrAbove)
+  students_student, students_classe  (pour contexte paiement / export)
+  schools_school                     (profil)
+
+Tables NON écrites par cet acteur
+  finances_transaction INSERT/CANCEL → admin
+  finances_feetype CREATE           → admin
+  hr_*, stock_* WRITE               → admin
+  attendance_*, students_note       → teacher/admin
+  accounts_userschool CREATE        → admin
+
+Requêtes typiques
+--------------------------------------------------------------------------------
+-- Solde élève (agrégat)
+SELECT student_id, SUM(amount) AS total_paye
+FROM finances_transaction
+WHERE school_id = :school AND status = 'confirmed'
+GROUP BY student_id;
+
+-- Créances = fee_types attendus − paiements (calcul applicatif)
+
+================================================================================
+Fin — accountant SQL
+================================================================================

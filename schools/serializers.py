@@ -1,8 +1,31 @@
 """
-Gescole – Serializers Schools/Subscription/Parrainage
+EduCore – Serializers Schools/Subscription/Parrainage
 """
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+
 from .models import School, Subscription, Referral
+from .pricing import (
+    PLAN_CLASSIC,
+    PLAN_SANDBOX,
+    SUPPORTED_CURRENCIES,
+    normalize_currency,
+    normalize_duration,
+    resolve_plan_alias,
+    sandbox_plan_enabled,
+)
+
+
+def _coerce_plan_fields(data):
+    """Normalise plan + duration (accepte alias historiques, dont loyalty→classic)."""
+    plan, months = resolve_plan_alias(
+        data.get('plan') or PLAN_CLASSIC,
+        data.get('duration_months', 1),
+    )
+    data['plan'] = plan
+    data['duration_months'] = normalize_duration(months, plan)
+    return data
 
 
 class ReferralProgressSerializer(serializers.Serializer):
@@ -17,25 +40,70 @@ class SchoolSerializer(serializers.ModelSerializer):
     referral_progress      = serializers.SerializerMethodField()
     eligible_for_promo_annual = serializers.BooleanField(read_only=True)
     has_active_subscription   = serializers.BooleanField(read_only=True)
+    logo_url = serializers.SerializerMethodField()
+    clear_logo = serializers.BooleanField(write_only=True, required=False, default=False)
 
     class Meta:
         model  = School
         fields = [
-            'id', 'name', 'subdomain', 'city', 'phone', 'email',
-            'logo', 'current_year', 'is_active',
+            'id', 'name', 'subdomain', 'city', 'country', 'phone', 'email',
+            'logo', 'logo_url', 'clear_logo', 'theme_color',
+            'current_year', 'education_system', 'form4_mode', 'mode_paie',
+            'mode_bulletin', 'seuil_admission', 'is_active',
             'referral_code', 'referral_count', 'has_referral_bonus',
-            'is_early_adopter', 'registration_order',
+            'is_early_adopter', 'registration_order', 'has_used_trial',
             'referral_progress', 'eligible_for_promo_annual',
             'has_active_subscription', 'created_at',
         ]
         read_only_fields = [
             'id', 'subdomain', 'referral_code', 'referral_count',
             'has_referral_bonus', 'is_early_adopter', 'registration_order',
-            'created_at',
+            'has_used_trial', 'created_at', 'logo_url',
         ]
+        extra_kwargs = {
+            'logo': {'required': False, 'allow_null': True},
+        }
 
     def get_referral_progress(self, obj):
         return obj.referral_progress
+
+    def get_logo_url(self, obj):
+        if not obj.logo:
+            return None
+        request = self.context.get('request')
+        url = obj.logo.url
+        if request is not None:
+            return request.build_absolute_uri(url)
+        return url
+
+    def update(self, instance, validated_data):
+        from .logo_processing import LogoProcessingError, process_school_logo
+
+        clear_logo = validated_data.pop('clear_logo', False)
+        logo_file = validated_data.pop('logo', serializers.empty)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        if clear_logo:
+            if instance.logo:
+                instance.logo.delete(save=False)
+            instance.logo = None
+        elif logo_file is not serializers.empty and logo_file is not None:
+            try:
+                processed = process_school_logo(
+                    logo_file,
+                    filename=getattr(logo_file, 'name', '') or 'logo.png',
+                )
+            except LogoProcessingError as exc:
+                raise serializers.ValidationError({'logo': [str(exc)]}) from exc
+            # Remplacer l'ancien fichier
+            if instance.logo:
+                instance.logo.delete(save=False)
+            instance.logo.save(processed.name, processed, save=False)
+
+        instance.save()
+        return instance
 
 
 class SubscriptionSerializer(serializers.ModelSerializer):
@@ -52,7 +120,8 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     class Meta:
         model  = Subscription
         fields = [
-            'id', 'plan', 'plan_display', 'start_date', 'end_date',
+            'id', 'plan', 'plan_display', 'duration_months',
+            'start_date', 'end_date',
             'is_active', 'amount_paid', 'is_first_payment',
             'renewal_count', 'last_renewed_at',
             'loyalty_active', 'missed_month',
@@ -66,22 +135,31 @@ class SubscriptionSerializer(serializers.ModelSerializer):
         return obj.get_renewal_info()
 
 
-class RenewSubscriptionSerializer(serializers.Serializer):
-    plan           = serializers.ChoiceField(choices=Subscription.PLAN_CHOICES)
-    payment_amount = serializers.IntegerField()
-    payment_method = serializers.ChoiceField(choices=[
-        ('mobile_money', 'Mobile Money (MTN/Orange)'),
-        ('cash',         'Espèces'),
-        ('bank',         'Virement'),
-    ])
-    transaction_ref = serializers.CharField(
-        max_length=100, required=False, allow_blank=True
+class SubscriptionCheckoutSerializer(serializers.Serializer):
+    """Initie un checkout NotchPay pour renouvellement."""
+
+    plan = serializers.CharField()
+    duration_months = serializers.IntegerField(required=False, default=1)
+    currency = serializers.ChoiceField(
+        choices=[(c, c) for c in SUPPORTED_CURRENCIES],
+        required=False,
+        default='XAF',
     )
 
+    def validate_currency(self, value):
+        return normalize_currency(value)
+
     def validate(self, data):
-        """Valider que le plan est disponible et le montant correct."""
+        try:
+            data = _coerce_plan_fields(data)
+        except ValueError as exc:
+            raise serializers.ValidationError({'duration_months': str(exc)}) from exc
+
+        if data['plan'] not in dict(Subscription.PLAN_CHOICES):
+            raise serializers.ValidationError({'plan': 'Plan invalide.'})
+
         request = self.context.get('request')
-        school  = getattr(request, 'school', None)
+        school = getattr(request, 'school', None)
         if not school:
             return data
 
@@ -90,20 +168,14 @@ class RenewSubscriptionSerializer(serializers.Serializer):
             raise serializers.ValidationError("Aucun abonnement trouvé.")
 
         available = sub.get_available_plans()
-        plan      = data['plan']
+        key = f"classic_{data['duration_months']}"
 
-        if plan not in available:
-            raise serializers.ValidationError(f"Plan '{plan}' invalide.")
+        if key not in available:
+            raise serializers.ValidationError(f"Plan '{data['plan']}' invalide.")
 
-        if not available[plan]['available']:
+        if not available[key]['available']:
             raise serializers.ValidationError(
-                f"Plan non disponible : {available[plan].get('note', '')}"
-            )
-
-        expected = Subscription.PRICES[plan]
-        if data['payment_amount'] != expected:
-            raise serializers.ValidationError(
-                f"Montant incorrect : attendu {expected:,} FCFA.".replace(',', ' ')
+                f"Plan non disponible : {available[key].get('note') or available[key].get('reason') or ''}"
             )
 
         return data
@@ -114,6 +186,62 @@ class ApplyReferralSerializer(serializers.Serializer):
 
     def validate_referral_code(self, value):
         return value.upper().strip()
+
+
+class SchoolRegisterSerializer(serializers.Serializer):
+    """Inscription publique : pending + checkout NotchPay (école après paiement)."""
+
+    school_name = serializers.CharField(max_length=255)
+    contact_name = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=32, required=False, allow_blank=True)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    country = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    plan = serializers.CharField(required=False, default=PLAN_CLASSIC)
+    duration_months = serializers.IntegerField(required=False, default=1)
+    currency = serializers.ChoiceField(
+        choices=[(c, c) for c in SUPPORTED_CURRENCIES],
+        required=False,
+        default='XAF',
+    )
+    referral_code = serializers.CharField(max_length=12, required=False, allow_blank=True)
+    username = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    password = serializers.CharField(write_only=True, min_length=8)
+    password2 = serializers.CharField(write_only=True, min_length=8)
+
+    def validate(self, data):
+        if data['password'] != data['password2']:
+            raise serializers.ValidationError(
+                {"password2": "Les mots de passe ne correspondent pas."}
+            )
+        if not (data.get('email') or '').strip() and not (data.get('phone') or '').strip():
+            raise serializers.ValidationError(
+                "Indiquez un e-mail ou un numéro de téléphone."
+            )
+        try:
+            data = _coerce_plan_fields(data)
+        except ValueError as exc:
+            raise serializers.ValidationError({'duration_months': str(exc)}) from exc
+        if data['plan'] not in dict(Subscription.PLAN_CHOICES):
+            raise serializers.ValidationError({'plan': 'Plan invalide.'})
+        if data['plan'] == PLAN_SANDBOX and not sandbox_plan_enabled():
+            raise serializers.ValidationError(
+                {'plan': 'Le plan test 100 FCFA est indisponible hors mode debug.'}
+            )
+        try:
+            validate_password(data['password'])
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)}) from exc
+        return data
+
+    def validate_email(self, value):
+        return (value or '').strip().lower()
+
+    def validate_currency(self, value):
+        return normalize_currency(value)
+
+    def validate_referral_code(self, value):
+        return (value or '').upper().strip()
 
 
 class ReferralSerializer(serializers.ModelSerializer):

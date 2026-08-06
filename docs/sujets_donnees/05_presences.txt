@@ -1,0 +1,59 @@
+================================================================================
+SUJETS 28–29 — PRÉSENCES
+================================================================================
+
+################################################################################
+28 — PRÉSENCE (ligne élève / jour / classe)
+################################################################################
+Description
+  Pointage individuel. Unique par (école, élève, date, classe).
+  offline_uuid pour sync PWA hors-ligne.
+  Saisi par teacher, surveillant ou admin (recorded_by).
+
+SQL
+----
+CREATE TABLE attendance_attendance (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  student_id       BIGINT NOT NULL REFERENCES students_student(id) ON DELETE CASCADE,
+  classe_id        BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  recorded_by_id   BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  date             DATE NOT NULL,
+  status           VARCHAR(10) NOT NULL DEFAULT 'present',
+                   -- present|absent|late|excused
+  notes            TEXT NOT NULL DEFAULT '',
+  offline_uuid     UUID NULL,
+  is_synced        BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE (school_id, student_id, date, classe_id)
+);
+CREATE INDEX ON attendance_attendance (school_id, date);
+CREATE INDEX ON attendance_attendance (school_id, classe_id, date);
+CREATE INDEX ON attendance_attendance (student_id, date);
+
+################################################################################
+29 — SESSION D'APPEL
+################################################################################
+Description
+  Regroupe l'appel d'une classe pour une date (complet ou non).
+  Permet de savoir si l'appel a été fait.
+
+SQL
+----
+CREATE TABLE attendance_attendancesession (
+  id               BIGSERIAL PRIMARY KEY,
+  school_id        BIGINT NOT NULL REFERENCES schools_school(id) ON DELETE CASCADE,
+  created_at       TIMESTAMPTZ NOT NULL,
+  updated_at       TIMESTAMPTZ NOT NULL,
+  classe_id        BIGINT NOT NULL REFERENCES students_classe(id) ON DELETE CASCADE,
+  date             DATE NOT NULL,
+  recorded_by_id   BIGINT NOT NULL REFERENCES accounts_customuser(id) ON DELETE PROTECT,
+  is_complete      BOOLEAN NOT NULL DEFAULT FALSE,
+  notes            TEXT NOT NULL DEFAULT '',
+  UNIQUE (school_id, classe_id, date)
+);
+
+================================================================================
+Fin 05 — présences
+================================================================================

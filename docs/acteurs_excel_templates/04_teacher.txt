@@ -1,0 +1,157 @@
+================================================================================
+ACTEUR : TEACHER (Enseignant)
+================================================================================
+Code rôle        : teacher
+Couche           : ÉCOLE (UserSchool.role)
+Labels FR        : Enseignant / Professeur principal
+JWT              : active_role = teacher + school_id
+Permission DRF   : IsTeacherOrAbove, IsAttendanceStaff
+                   Notes : RW ; structure académique : lecture (écriture admin)
+
+--------------------------------------------------------------------------------
+1. MISSION
+--------------------------------------------------------------------------------
+Saisie pédagogique au quotidien :
+  • Notes (individuelle + bulk)
+  • Présences (appel de classe)
+  • Consultation élèves / classes / matières
+  • Examens : lecture + création d'épreuves (selon vues)
+  • Emploi du temps : lecture (+ export Excel existant)
+  • Bulletins : téléchargement (génération/signature = admin)
+
+--------------------------------------------------------------------------------
+2. MODULES UI
+--------------------------------------------------------------------------------
+  /dashboard                 (TeacherDashboard : classes, notes récentes, appel)
+  /students , /classes
+  /academics , /academics/attendance
+  /exams
+
+  PAS dans la nav : /finances, /hr, /stock, /settings
+
+--------------------------------------------------------------------------------
+3. DOMAINES DE DONNÉES
+--------------------------------------------------------------------------------
+
+  3.1 Lecture
+  -----------
+  Student (liste / détail), Classe, Matiere (où il est enseignant),
+  PeriodeEvaluation, ExamSession, EmploiDuTemps, Salle
+
+  3.2 Écriture principale — Notes
+  -------------------------------
+  Champs Note :
+    student (FK) | matiere (FK) | periode (FK)
+    note (Decimal) | note_max (défaut 20) | appreciation | saisie_par (auto)
+
+  Contrainte unique : (school, student, matiere, periode)
+
+  Mentions bulletin (calcul serveur) :
+    ≥16 Très Bien | ≥14 Bien | ≥12 Assez Bien | ≥10 Passable | sinon Insuffisant
+
+  3.3 Écriture — Présences
+  ------------------------
+  Attendance :
+    student, classe, date, status ∈ {present, absent, late, excused},
+    notes, offline_uuid (sync PWA), recorded_by (auto)
+  Unique : (school, student, date, classe)
+
+  AttendanceSession :
+    classe, date, recorded_by, is_complete, notes
+
+  3.4 Examens (partiel)
+  ---------------------
+  Peut créer / voir des Epreuve liées à ses matières/classes
+  Export EDT : GET /api/exams/emploi-du-temps/export/
+
+--------------------------------------------------------------------------------
+4. ACTIONS AUTORISÉES
+--------------------------------------------------------------------------------
+  • Lister / exporter élèves (Excel/PDF/Word) — PAS importer
+  • CRUD notes (dans le périmètre école ; filtrage métier recommandé
+    sur ses matières)
+  • Bulk attendance
+  • Consulter calendrier examens / EDT
+  • Télécharger bulletins PDF
+
+  INTERDIT :
+  • Import élèves
+  • Générer / signer bulletins
+  • Finances, RH, stock, settings
+  • Création structure niveaux/classes (écriture admin)
+
+--------------------------------------------------------------------------------
+5. STRUCTURES EXCEL — TEMPLATES PRIORITAIRES POUR ENSEIGNANT
+--------------------------------------------------------------------------------
+
+  ════════════════════════════════════════════════════════════
+  A) IMPORT / SAISIE NOTES  ★ PRIORITÉ HAUTE (à créer)
+  ════════════════════════════════════════════════════════════
+
+  Feuille type "grille" (recommandé UX) :
+  ----------------------------------------
+  En-tête métadonnées (ligne 1-3 ou colonnes fixes) :
+    classe* | code_matiere* ou nom_matiere* | periode* | note_max | annee_scolaire
+
+  Puis lignes élèves :
+    matricule* | nom | prenom | note* | appreciation
+
+  Variante "flat" (1 note = 1 ligne) :
+    matricule* | classe | matiere* | periode* | note* | note_max | appreciation
+
+  Exemple flat :
+    2026-001 | Tle A | MATH | Trimestre 1 | 14.5 | 20 | Bon travail
+
+  Règles import :
+    - Résoudre élève par matricule dans l'école
+    - Vérifier que la matière appartient à la classe de l'élève
+    - Upsert sur (student, matiere, periode)
+    - Rejeter si periode.is_closed
+    - Option : restreindre aux matières où user ∈ enseignants
+
+
+  ════════════════════════════════════════════════════════════
+  B) IMPORT PRÉSENCES  ★ PRIORITÉ HAUTE (à créer)
+  ════════════════════════════════════════════════════════════
+
+  Mode session (1 jour / 1 classe) :
+    Ligne en-tête : date* | classe* | notes_session
+    Lignes : matricule* | status* | notes
+    status ∈ present | absent | late | excused
+             (accepter aussi : P, A, R, E / Présent, Absent…)
+
+  Mode flat multi-jours :
+    date* | classe* | matricule* | status* | notes
+
+
+  ════════════════════════════════════════════════════════════
+  C) EXPORT ÉLÈVES DE MA CLASSE  ★ EXISTANT (global école)
+  ════════════════════════════════════════════════════════════
+  GET /api/students/export/?format=xlsx|pdf|docx
+  Colonnes : Matricule, Nom, Prénom, Sexe, Date naissance, …
+  Amélioration future : filtre classe_id / mes classes
+
+
+  ════════════════════════════════════════════════════════════
+  D) EXPORT EMPLOI DU TEMPS  ★ EXISTANT
+  ════════════════════════════════════════════════════════════
+  Grille jours × créneaux horaires (openpyxl)
+
+
+  ════════════════════════════════════════════════════════════
+  E) TEMPLATE SAISIE ÉPREUVES (optionnel)
+  ════════════════════════════════════════════════════════════
+  session* | classe* | matiere* | date* | heure_debut* | heure_fin*
+  | salle | coefficient
+
+--------------------------------------------------------------------------------
+6. ORDRE D'IMPLÉMENTATION SUGGÉRÉ POUR CE RÔLE
+--------------------------------------------------------------------------------
+  1. Template + import notes (flat puis grille)
+  2. Template + import présences (session)
+  3. Export notes par classe/période
+  4. Export relevé de présences mensuel
+
+================================================================================
+Fin — teacher
+================================================================================

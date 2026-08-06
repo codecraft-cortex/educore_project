@@ -1,5 +1,5 @@
 """
-Gescole – Modèles Examens & Emploi du temps
+EduCore – Modèles Examens & Emploi du temps
 """
 from django.db import models
 from django.core.exceptions import ValidationError

@@ -1,5 +1,5 @@
 """
-Gescole – Tests de la commande de génération des clés RSA.
+EduCore – Tests de la commande de génération des clés RSA.
 """
 import os
 import tempfile
@@ -22,8 +22,8 @@ class GenerateRsaKeysCommandTests(TestCase):
     def _run(self, *args):
         out = StringIO()
         with override_settings(
-            GESCOLE_PRIVATE_KEY_PATH=self.private_path,
-            GESCOLE_PUBLIC_KEY_PATH=self.public_path,
+            EDUCORE_PRIVATE_KEY_PATH=self.private_path,
+            EDUCORE_PUBLIC_KEY_PATH=self.public_path,
         ):
             call_command('generate_rsa_keys', *args, stdout=out)
         return out.getvalue()

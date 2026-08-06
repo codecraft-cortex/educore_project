@@ -1,0 +1,121 @@
+================================================================================
+EduCore — INVENTAIRE DES SUJETS DE DONNÉES
+================================================================================
+Date : 2026-08-03
+
+Définition
+----------
+Un SUJET DE DONNÉES = entité métier stockée / manipulée par le système
+(dossier, enregistrement, objet), indépendamment du fait d'avoir un login.
+
+Un ACTEUR CONNECTÉ = rôle JWT (UserSchool / super_admin) qui agit sur
+ces sujets.
+
+Exemple : l'ÉLÈVE est un sujet de données ; l'ENSEIGNANT est un acteur
+connecté qui saisit des NOTES (autre sujet) sur cet élève.
+
+--------------------------------------------------------------------------------
+A. LISTE COMPLÈTE DES SUJETS
+--------------------------------------------------------------------------------
+
+Légende table :
+  OUI  = table SQL dédiée
+  EMB  = embarqué dans une autre table (pas de table propre)
+  JONC = table de jointure M2M
+  CALC = valeur calculée (pas de table)
+
+--- Plateforme / tenant --------------------------------------------------------
+  #  | Sujet                         | Table SQL                         | Fiche
+-----+-------------------------------+-----------------------------------+------
+  01 | École                         | schools_school                    | 01
+  02 | Abonnement SaaS               | schools_subscription              | 01
+  03 | Parrainage (lien écoles)      | schools_referral                  | 01
+  04 | Inscription en attente        | schools_pendingregistration       | 01
+  05 | Paiement abonnement NotchPay  | schools_subscriptionpayment       | 01
+  06 | Année scolaire (catalogue)    | schools_academicyearcatalog       | 01
+  07 | Année scolaire (école)        | schools_schoolacademicyear        | 01
+  08 | Notification école            | schools_schoolnotification        | 01
+
+--- Comptes (aussi acteurs, mais gérés comme données) --------------------------
+  09 | Utilisateur (compte)          | accounts_customuser               | 02
+  10 | Affiliation école × rôle      | accounts_userschool               | 02
+
+--- Structure académique -------------------------------------------------------
+  11 | Niveau catalogue (global)     | students_cataloglevel             | 03
+  12 | Variante catalogue            | students_catalogvariant           | 03
+  13 | Matière catalogue             | students_catalogsubject           | 03
+  14 | Binding matière↔niveaux       | students_catalogsubjectbinding    | 03
+  15 | Niveau (école)                | students_niveau                   | 03
+  16 | Série                         | students_serie                    | 03
+  17 | Classe                        | students_classe                   | 03
+  18 | Offre de classe (année)       | students_schoolclassoffer         | 03
+  19 | Offre de matière (école)      | students_schoolsubjectoffer       | 03
+  20 | Matière (par classe)          | students_matiere                  | 03
+  21 | Affectation enseignant↔matière| students_matiere_enseignants      | 03 (JONC)
+
+--- Élève & évaluation ---------------------------------------------------------
+  22 | Élève                         | students_student                  | 04
+  23 | Parent / tuteur               | EMB dans students_student         | 04
+  24 | Période d'évaluation          | students_periodeevaluation        | 04
+  25 | Note                          | students_note                     | 04
+  26 | Bulletin                      | students_bulletin                 | 04
+  27 | Solde élève                   | CALC (SUM transactions)           | 04
+
+--- Présences ------------------------------------------------------------------
+  28 | Présence (ligne élève/jour)   | attendance_attendance             | 05
+  29 | Session d'appel               | attendance_attendancesession      | 05
+
+--- Examens & EDT --------------------------------------------------------------
+  30 | Salle                         | exams_salle                       | 06
+  31 | Session d'examen              | exams_examsession                 | 06
+  32 | Épreuve                       | exams_epreuve                     | 06
+  33 | Créneau emploi du temps       | exams_emploidutemps               | 06
+
+--- Finances école -------------------------------------------------------------
+  34 | Type de frais                 | finances_feetype                  | 07
+  35 | Transaction / paiement        | finances_transaction              | 07
+  36 | Reçu PDF                      | CALC/fichier (généré, pas table)  | 07
+
+--- Ressources humaines --------------------------------------------------------
+  37 | Personnel                     | hr_personnel                      | 08
+  38 | Contrat de travail            | hr_contrat                        | 08
+  39 | Absence du personnel          | hr_absencepersonnel               | 08
+  40 | Fiche de paie                 | hr_fichepaie                      | 08
+
+--- Stocks ---------------------------------------------------------------------
+  41 | Article de stock              | stock_articlestock                | 09
+  42 | Mouvement de stock            | stock_mouvementstock              | 09
+
+TOTAL : 42 sujets recensés
+        dont ~38 avec table SQL, 1 embarqué, 1 jointure, 2 calculés/générés
+
+--------------------------------------------------------------------------------
+B. FICHIERS DÉTAILLÉS (description + schéma SQL)
+--------------------------------------------------------------------------------
+  00_INDEX_SUJETS.txt     ← ce fichier
+  01_ecole_saas.txt       sujets 01–08
+  02_comptes.txt          sujets 09–10
+  03_structure_academique.txt  sujets 11–21
+  04_eleve_evaluation.txt sujets 22–27
+  05_presences.txt        sujets 28–29
+  06_examens_edt.txt      sujets 30–33
+  07_finances.txt         sujets 34–36
+  08_rh.txt               sujets 37–40
+  09_stock.txt            sujets 41–42
+
+--------------------------------------------------------------------------------
+C. LIEN AVEC LES ACTEURS CONNECTÉS
+--------------------------------------------------------------------------------
+  Acteur connecté     | Sujets qu'il manipule principalement
+  --------------------+-----------------------------------------------
+  super_admin         | 01–08, catalogues 11–14, comptes 09
+  admin               | Tous les sujets école (01, 07–08, 09–10, 15–42)
+  accountant          | 34–36 (R), 37–40 (R), 41–42 (R), 22 (R)
+  teacher             | 22, 25–26, 28–29, 20–21, 30–33
+  surveillant         | 28–29, 22 (liste), 17
+  readonly            | 01, 07 (lecture min.)
+  élève (sujet)       | est le sujet 22 ; pas d'acteur connecté aujourd'hui
+
+================================================================================
+Fin inventaire
+================================================================================

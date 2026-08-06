@@ -1,7 +1,7 @@
 """
-Gescole – Tests étape 5b : Notes, Bulletins, Import CSV, Export Excel
+EduCore – Tests étape 5b : Notes, Bulletins, Import Excel, Export Excel/PDF/Word
 """
-import io, csv
+import io
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.utils import timezone
@@ -12,8 +12,12 @@ from students.models import (
     PeriodeEvaluation, Note, Bulletin,
 )
 from students.services import (
-    import_students_from_file, export_students_to_excel,
-    generate_bulletin_pdf, signer_bulletin,
+    import_students_from_file,
+    export_students_to_excel,
+    export_students_to_pdf,
+    export_students_to_word,
+    generate_bulletin_pdf,
+    signer_bulletin,
 )
 
 User = get_user_model()
@@ -21,19 +25,21 @@ User = get_user_model()
 
 def make_school():
     s = School.objects.create(name="Lycée Test 5b", subdomain="lycee-5b")
-    Subscription.objects.create(school=s, plan='monthly_classic', end_date=timezone.now()+timedelta(days=30))
+    Subscription.objects.create(school=s, plan='classic', duration_months=1, end_date=timezone.now()+timedelta(days=30))
     return s
 
 
 def make_structure(school):
+    from accounts.models import UserSchool
     niveau  = Niveau.objects.create(school=school, nom='Terminale', ordre=1)
     serie   = Serie.objects.create(school=school, nom='C', niveau=niveau)
     classe  = Classe.objects.create(school=school, nom='Tle C', niveau=niveau, serie=serie)
-    user    = User.objects.create_user(username='prof_5b', password='test1234', school=school, role='teacher')
+    user    = User.objects.create_user(username='prof_5b', password='test1234', role='readonly')
+    UserSchool.objects.create(user=user, school=school, role='teacher')
     matiere = Matiere.objects.create(school=school, nom='Mathématiques', code='MATH', coefficient=4, classe=classe, enseignant=user)
     matiere2 = Matiere.objects.create(school=school, nom='Physique', code='PHY', coefficient=3, classe=classe)
     matiere3 = Matiere.objects.create(school=school, nom='Français', code='FR', coefficient=2, classe=classe)
-    periode = PeriodeEvaluation.objects.create(school=school, nom='Trimestre 1', type_periode='trimestre', numero=1, annee_scolaire='2025-2026')
+    periode = PeriodeEvaluation.objects.create(school=school, nom='Séquence 1', type_periode='sequence', numero=1, annee_scolaire='2025-2026')
     return niveau, serie, classe, user, matiere, matiere2, matiere3, periode
 
 
@@ -108,11 +114,15 @@ class BulletinTests(TestCase):
 
     def test_mentions(self):
         b = Bulletin(school=self.school, student=self.student, periode=self.periode, classe=self.classe)
-        self.assertEqual(b.get_mention(17.5), "Très Bien")
+        self.assertEqual(b.get_mention(18.0), "Excellent")
+        self.assertEqual(b.get_mention(16.5), "Très Bien")
         self.assertEqual(b.get_mention(14.5), "Bien")
         self.assertEqual(b.get_mention(12.0), "Assez Bien")
         self.assertEqual(b.get_mention(10.0), "Passable")
-        self.assertEqual(b.get_mention(9.9),  "Insuffisant")
+        self.assertEqual(b.get_mention(8.5),  "Médiocre")
+        self.assertEqual(b.get_mention(6.0),  "Faible")
+        self.assertEqual(b.get_mention(3.0),  "Insuffisant")
+        self.assertEqual(b.get_mention(1.0),  "Minable")
 
     def test_rang_premier(self):
         s2 = make_student(self.school, self.classe, '2026-002')
@@ -148,26 +158,32 @@ class BulletinTests(TestCase):
 
 
 # ─────────────────────────────────────────────
-# Tests Import CSV
+# Tests Import Excel
 # ─────────────────────────────────────────────
-class ImportCSVTests(TestCase):
+class ImportExcelTests(TestCase):
 
     def setUp(self):
         self.school = make_school()
         self.niveau, self.serie, self.classe, self.user, self.m1, self.m2, self.m3, self.periode = make_structure(self.school)
 
-    def _make_csv(self, rows):
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(['matricule','nom','prenom','sexe','date_naissance','lieu_naissance','nationalite','classe','nom_parent','phone_parent','email_parent'])
+    def _make_excel(self, rows, headers=None):
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(headers or [
+            'matricule', 'nom', 'prenom', 'sexe', 'date_naissance', 'lieu_naissance',
+            'nationalite', 'classe', 'nom_parent', 'phone_parent', 'email_parent',
+        ])
         for row in rows:
-            writer.writerow(row)
-        f = io.BytesIO(output.getvalue().encode('utf-8'))
-        f.name = 'test.csv'
-        return f
+            ws.append(row)
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        buffer.seek(0)
+        buffer.name = 'test.xlsx'
+        return buffer
 
     def test_import_simple(self):
-        f = self._make_csv([
+        f = self._make_excel([
             ['2026-001','DUPONT','Jean','M','15/03/2008','Yaoundé','Camerounaise','Tle C','Pierre DUPONT','699000001',''],
             ['2026-002','MARTIN','Marie','F','20/05/2008','Douala','Camerounaise','Tle C','Paul MARTIN','699000002',''],
         ])
@@ -177,55 +193,75 @@ class ImportCSVTests(TestCase):
         self.assertEqual(r['errors'], [])
 
     def test_import_classe_detectee(self):
-        f = self._make_csv([['2026-010','TEST','Élève','M','','','','Tle C','','','']])
+        f = self._make_excel([['2026-010','TEST','Élève','M','','','','Tle C','','','']])
         import_students_from_file(f, self.school)
         s = Student.objects.for_school(self.school).get(matricule='2026-010')
         self.assertEqual(s.classe, self.classe)
 
     def test_doublons_ignores(self):
         Student.objects.create(school=self.school, matricule='2026-001', nom='ANCIEN', prenom='Nom', classe=self.classe)
-        f = self._make_csv([['2026-001','NOUVEAU','Nom','M','','','','','','','']])
+        f = self._make_excel([['2026-001','NOUVEAU','Nom','M','','','','','','','']])
         r = import_students_from_file(f, self.school, maj_existants=False)
         self.assertEqual(r['skipped'], 1)
         self.assertEqual(Student.objects.for_school(self.school).get(matricule='2026-001').nom, 'ANCIEN')
 
     def test_mise_a_jour_existant(self):
         Student.objects.create(school=self.school, matricule='2026-001', nom='ANCIEN', prenom='Nom', classe=self.classe)
-        f = self._make_csv([['2026-001','NOUVEAU','Nom','M','','','','','','','']])
+        f = self._make_excel([['2026-001','NOUVEAU','Nom','M','','','','','','','']])
         r = import_students_from_file(f, self.school, maj_existants=True)
         self.assertEqual(r['updated'], 1)
         self.assertEqual(Student.objects.for_school(self.school).get(matricule='2026-001').nom, 'NOUVEAU')
 
     def test_colonnes_manquantes(self):
-        output = io.StringIO()
-        csv.writer(output).writerows([['prenom','nom'],['Jean','DUPONT']])
-        f = io.BytesIO(output.getvalue().encode('utf-8'))
-        f.name = 'bad.csv'
+        f = self._make_excel([['Jean']], headers=['prenom'])
         r = import_students_from_file(f, self.school)
         self.assertFalse(r['success'])
-        self.assertIn('matricule', r['error'])
+        self.assertIn('nom', r['error'])
+
+    def test_csv_rejete(self):
+        f = io.BytesIO(b'matricule,nom,prenom\n1,A,B\n')
+        f.name = 'test.csv'
+        r = import_students_from_file(f, self.school)
+        self.assertFalse(r['success'])
+        self.assertIn('Excel', r['error'])
 
     def test_ligne_incomplete_erreur(self):
-        """Une ligne sans matricule ET sans nom doit être comptée en erreur."""
-        f = self._make_csv([['', '', '', 'M', '', '', '', '', '', '', '']])
+        """Une ligne sans nom doit être comptée en erreur."""
+        f = self._make_excel([['', '', '', 'M', '', '', '', '', '', '', '']])
         r = import_students_from_file(f, self.school)
         self.assertTrue(r['success'])
         self.assertEqual(r['created'], 0)
         self.assertEqual(len(r['errors']), 1)
 
-    def test_ligne_sans_matricule_erreur(self):
-        """Une ligne avec nom/prénom mais sans matricule → erreur."""
-        f = self._make_csv([['', 'DUPONT', 'Jean', 'M', '', '', '', '', '', '', '']])
+    def test_ligne_sans_matricule_auto(self):
+        """Nom/prénom sans matricule → création avec matricule auto."""
+        f = self._make_excel([['', 'DUPONT', 'Jean', 'M', '', '', '', '', '', '', '']])
         r = import_students_from_file(f, self.school)
         self.assertTrue(r['success'])
-        self.assertEqual(r['created'], 0)
-        self.assertEqual(len(r['errors']), 1)
+        self.assertEqual(r['created'], 1)
+        self.assertEqual(len(r['errors']), 0)
+        s = Student.objects.for_school(self.school).get(nom='DUPONT', prenom='Jean')
+        self.assertTrue(s.matricule)
+
+    def test_aliases_anglais(self):
+        """En-têtes anglais reconnus (Last Name / First Name / Student ID)."""
+        f = self._make_excel(
+            [['STU-99', 'Smith', 'Anna', 'F']],
+            headers=['Student ID', 'Last Name', 'First Name', 'Gender'],
+        )
+        r = import_students_from_file(f, self.school)
+        self.assertTrue(r['success'])
+        self.assertEqual(r['created'], 1)
+        s = Student.objects.for_school(self.school).get(matricule='STU-99')
+        self.assertEqual(s.nom, 'SMITH')
+        self.assertEqual(s.prenom, 'Anna')
+        self.assertEqual(s.sexe, 'F')
 
 
 # ─────────────────────────────────────────────
-# Tests Export Excel
+# Tests Export Excel / PDF / Word
 # ─────────────────────────────────────────────
-class ExportExcelTests(TestCase):
+class ExportStudentsTests(TestCase):
 
     def setUp(self):
         self.school = make_school()
@@ -258,3 +294,15 @@ class ExportExcelTests(TestCase):
         self.assertIn('Matricule', headers)
         self.assertIn('Nom', headers)
         self.assertIn('Prénom', headers)
+
+    def test_export_pdf(self):
+        qs = Student.objects.for_school(self.school).filter(is_active=True)
+        pdf = export_students_to_pdf(qs, self.school.name)
+        self.assertIsInstance(pdf, bytes)
+        self.assertEqual(pdf[:4], b'%PDF')
+
+    def test_export_word(self):
+        qs = Student.objects.for_school(self.school).filter(is_active=True)
+        docx = export_students_to_word(qs, self.school.name)
+        self.assertIsInstance(docx, bytes)
+        self.assertEqual(docx[:2], b'PK')

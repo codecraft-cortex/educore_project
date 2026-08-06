@@ -1,17 +1,18 @@
 """
-Gescole – Tests étape 5d : Super Admin Central
+EduCore – Tests étape 5d : Super Admin Central
 """
 import uuid
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from datetime import timedelta
-from schools.models import School, Subscription, Referral
+from schools.models import School, Subscription, Referral, SubscriptionPayment
 from students.models import Niveau, Classe, Student
 from finances.models import FeeType, Transaction
 from superadmin.services import (
     get_global_stats,
     get_schools_list,
+    get_platform_payments,
     activate_subscription_manually,
     trigger_backup,
     list_backups,
@@ -23,7 +24,7 @@ User = get_user_model()
 def make_school(name="École Test", subdomain="test"):
     s = School.objects.create(name=name, subdomain=subdomain)
     Subscription.objects.create(
-        school=s, plan='monthly_classic',
+        school=s, plan='classic', duration_months=1,
         end_date=timezone.now() + timedelta(days=30),
         amount_paid=20000,
     )
@@ -150,6 +151,47 @@ class SchoolsListTests(TestCase):
 
 
 # ─────────────────────────────────────────────
+# Paiements plateforme
+# ─────────────────────────────────────────────
+class PlatformPaymentsTests(TestCase):
+
+    def setUp(self):
+        self.school = make_school("École Pay", "ecole-pay")
+        SubscriptionPayment.objects.create(
+            purpose='renewal',
+            school=self.school,
+            plan='classic',
+            duration_months=6,
+            amount=96000,
+            reference='ref-pay-1',
+            status='complete',
+        )
+        SubscriptionPayment.objects.create(
+            purpose='signup',
+            school=self.school,
+            plan='classic',
+            duration_months=1,
+            amount=20000,
+            reference='ref-pay-pending',
+            status='pending',
+        )
+
+    def test_liste_paiements_ecole(self):
+        data = get_platform_payments(school_id=self.school.id)
+        self.assertEqual(data['total'], 2)
+        self.assertEqual(data['results'][0]['school']['name'], 'École Pay')
+
+    def test_filtre_statut(self):
+        data = get_platform_payments(school_id=self.school.id, status='complete')
+        self.assertEqual(data['total'], 1)
+        self.assertEqual(data['results'][0]['amount'], 96000)
+
+    def test_recherche_reference(self):
+        data = get_platform_payments(search='ref-pay-1')
+        self.assertEqual(data['total'], 1)
+
+
+# ─────────────────────────────────────────────
 # Tests Activation Manuelle
 # ─────────────────────────────────────────────
 class ManualActivationTests(TestCase):
@@ -162,11 +204,11 @@ class ManualActivationTests(TestCase):
         # Supprimer l'abonnement existant
         self.school.subscription.delete()
         result = activate_subscription_manually(
-            school=self.school, plan='monthly_classic',
+            school=self.school, plan='classic', duration_months=1,
             duration_days=30, activated_by=self.super_admin,
         )
         self.assertIn('end_date', result)
-        self.assertEqual(result['plan'], 'monthly_classic')
+        self.assertEqual(result['plan'], 'classic')
         self.assertTrue(result['created'])
 
     def test_activation_prolonge_abonnement(self):
@@ -180,7 +222,7 @@ class ManualActivationTests(TestCase):
 
     def test_activation_avec_notes(self):
         activate_subscription_manually(
-            school=self.school, plan='monthly_classic',
+            school=self.school, plan='classic', duration_months=1,
             duration_days=30, activated_by=self.super_admin,
             notes='Test activation manuelle',
         )
@@ -194,7 +236,7 @@ class ManualActivationTests(TestCase):
         sub.save()
 
         result = activate_subscription_manually(
-            school=self.school, plan='monthly_classic',
+            school=self.school, plan='classic', duration_months=1,
             duration_days=30, activated_by=self.super_admin,
         )
         sub.refresh_from_db()
@@ -202,13 +244,16 @@ class ManualActivationTests(TestCase):
         self.assertGreater(sub.end_date, timezone.now())
 
     def test_tous_les_plans_disponibles(self):
-        for plan in ['monthly_classic', 'monthly_loyalty', 'annual_standard', 'annual_promo']:
+        for plan in ['monthly_classic', 'monthly_loyalty', 'annual_standard', 'annual_promo', 'loyalty']:
             school = make_school(f"École {plan}", f"ecole-{plan}")
             result = activate_subscription_manually(
                 school=school, plan=plan,
                 duration_days=30, activated_by=self.super_admin,
             )
             self.assertIn('end_date', result)
+            sub = school.subscription
+            sub.refresh_from_db()
+            self.assertEqual(sub.plan, 'classic')
 
 
 # ─────────────────────────────────────────────
@@ -216,39 +261,47 @@ class ManualActivationTests(TestCase):
 # ─────────────────────────────────────────────
 class BackupTests(TestCase):
 
-    def test_backup_full(self):
+    def test_backup_requires_postgresql(self):
+        """Sous SQLite (tests), le backup doit échouer clairement — pas de succès simulé."""
         result = trigger_backup(backup_type='full')
-        self.assertIn('success', result)
-        self.assertIn('filename', result)
+        self.assertFalse(result['success'])
+        self.assertIn('error', result)
         self.assertIn('full', result['filename'])
 
-    def test_backup_finances(self):
+    def test_backup_finances_fails_without_postgres(self):
         result = trigger_backup(backup_type='finances')
-        # Le backup peut échouer en test (DB test != DB prod) mais le fichier est créé
+        self.assertFalse(result['success'])
         self.assertIn('finances', result['filename'])
-        self.assertIn('success', result)
 
-    def test_backup_schools(self):
+    def test_backup_schools_fails_without_postgres(self):
         result = trigger_backup(backup_type='schools')
+        self.assertFalse(result['success'])
         self.assertIn('schools', result['filename'])
-        self.assertIn('success', result)
 
-    def test_list_backups_apres_creation(self):
-        trigger_backup(backup_type='full')
+    def test_list_backups_returns_list(self):
         backups = list_backups()
         self.assertIsInstance(backups, list)
-        # En environnement de test, le fichier est toujours créé (même si pg_dump échoue)
-        # On vérifie juste que la fonction retourne une liste
 
     def test_backup_contient_timestamp(self):
         result = trigger_backup(backup_type='full')
         self.assertIn('timestamp', result)
         self.assertEqual(len(result['timestamp']), 15)  # YYYYMMDD_HHMMSS
 
-    def test_backup_retourne_taille(self):
-        result = trigger_backup(backup_type='full')
-        self.assertIn('size_bytes', result)
-        self.assertGreaterEqual(result['size_bytes'], 0)
+    def test_missing_pg_dump_fails(self):
+        from unittest.mock import patch
+        fake_db = {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': 'educore_db',
+            'USER': 'u',
+            'PASSWORD': 'p',
+            'HOST': 'localhost',
+            'PORT': '5432',
+        }
+        with override_settings(DATABASES={'default': fake_db}):
+            with patch('shutil.which', return_value=None):
+                result = trigger_backup(backup_type='full')
+        self.assertFalse(result['success'])
+        self.assertIn('pg_dump', result['error'])
 
 
 # ─────────────────────────────────────────────
