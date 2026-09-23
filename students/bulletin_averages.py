@@ -106,6 +106,8 @@ def detail_trimestre(school, student, periode: PeriodeEvaluation) -> dict:
         total_coef += coef
 
     moyenne = round(total_pond / total_coef, 2) if total_coef else None
+    if moyenne is None:
+        moyenne = moyenne_sequence(school, student, periode)
     return {
         'rows': rows,
         'moyenne_generale': moyenne,

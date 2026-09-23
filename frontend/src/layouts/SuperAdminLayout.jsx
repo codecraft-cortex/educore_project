@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard, Building2, Users, CreditCard, BarChart3,
   Settings, LogOut, ChevronRight,
-  Ticket, Database, Activity, Menu, Zap, KeyRound,
+  Ticket, Database, Activity, Menu, Zap, KeyRound, Wallet,
 } from 'lucide-react';
 import logo from '../assets/EduCore_Logo_Transparent.png';
 import LanguageSelector from '../components/LanguageSelector';
@@ -14,6 +14,7 @@ import AppShellFooter from '../components/AppShellFooter';
 import SwooshNavBar from '../components/SwooshNavBar';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import { useAuth } from '../context/AuthContext';
+import { fetchPasswordResetPendingCount } from '../services/superadminService';
 import './SuperAdminLayout.css';
 
 const SuperAdminLayout = () => {
@@ -24,6 +25,7 @@ const SuperAdminLayout = () => {
   const location = useLocation();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [pendingResets, setPendingResets] = useState(0);
   const displayName =
     user?.first_name || user?.username || t('nav.saBadge');
   const initials = (displayName || 'SA')
@@ -48,6 +50,7 @@ const SuperAdminLayout = () => {
       items: [
         { name: t('nav.saTransactions'), path: '/superadmin/transactions', icon: CreditCard },
         { name: t('nav.saRevenues'), path: '/superadmin/revenues', icon: BarChart3 },
+        { name: t('nav.saAccounting'), path: '/superadmin/accounting', icon: Wallet },
       ],
     },
     {
@@ -56,7 +59,12 @@ const SuperAdminLayout = () => {
         { name: t('nav.saReports'), path: '/superadmin/reports', icon: Activity },
         { name: t('nav.saBackups'), path: '/superadmin/backups', icon: Database },
         { name: t('nav.saTickets'), path: '/superadmin/tickets', icon: Ticket },
-        { name: t('nav.saPasswordResets'), path: '/superadmin/password-resets', icon: KeyRound },
+        {
+          name: t('nav.saPasswordResets'),
+          path: '/superadmin/password-resets',
+          icon: KeyRound,
+          badge: pendingResets,
+        },
         { name: t('nav.saSettings'), path: '/superadmin/settings', icon: Settings },
       ],
     },
@@ -88,6 +96,30 @@ const SuperAdminLayout = () => {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetchPasswordResetPendingCount()
+        .then((n) => { if (!cancelled) setPendingResets(Number(n) || 0); })
+        .catch(() => { if (!cancelled) setPendingResets(0); });
+    };
+    load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') load();
+    }, 35000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onVis);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onVis);
+    };
+  }, [location.pathname]);
 
   return (
     <div className="sa-root">
@@ -149,6 +181,11 @@ const SuperAdminLayout = () => {
                     )}
                     <Icon className="sa-nav-icon" aria-hidden="true" />
                     <span className="sa-nav-label">{item.name}</span>
+                    {item.badge > 0 ? (
+                      <span className="sa-nav-badge" aria-label={`${item.badge}`}>
+                        {item.badge > 99 ? '99+' : item.badge}
+                      </span>
+                    ) : null}
                     {active && <ChevronRight className="sa-nav-chevron" size={13} aria-hidden="true" />}
                   </Link>
                 );
@@ -227,18 +264,9 @@ const SuperAdminLayout = () => {
         </div>
 
         <main className="sa-main">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-              className="sa-main-motion"
-            >
-              <Outlet />
-            </motion.div>
-          </AnimatePresence>
+          <div className="sa-main-motion">
+            <Outlet />
+          </div>
           <AppShellFooter />
         </main>
       </div>

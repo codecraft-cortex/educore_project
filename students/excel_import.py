@@ -27,7 +27,7 @@ CustomUser = get_user_model()
 NOTES_REQUISES = ['matiere', 'periode', 'note']
 NOTES_OPTIONNELLES = ['matricule', 'nom', 'prenom', 'classe', 'note_max', 'appreciation']
 NOTES_HEADERS = [
-    'matricule', 'nom', 'prenom', 'classe', 'matiere', 'periode', 'note', 'note_max', 'appreciation',
+    'Matricule', 'Nom', 'Prenom', 'Classe', 'Matiere', 'Periode', 'Note', 'Note max', 'Appreciation',
 ]
 NOTES_SAMPLE = [
     '', 'DUPONT', 'Jean', 'Tle A', 'MATH', 'Trimestre 1', '14.50', '20', 'Bon travail',
@@ -46,7 +46,7 @@ NOTES_ALIASES = {
         'période', 'period', 'trimestre', 'term', 'sequence', 'evaluation_period',
     ],
     'note': ['grade', 'score', 'mark', 'marks', 'moyenne'],
-    'note_max': ['max', 'bareme', 'barème', 'out_of', 'sur', 'note_sur'],
+    'note_max': ['max', 'bareme', 'barème', 'out_of', 'sur', 'note_sur', 'note max'],
     'appreciation': [
         'appréciation', 'comment', 'commentaire', 'remark', 'remarks', 'obs',
     ],
@@ -58,8 +58,8 @@ STRUCTURE_OPTIONNELLES = [
     'serie', 'section', 'group_code', 'effectif_max', 'titulaire_username', 'is_active',
 ]
 STRUCTURE_HEADERS = [
-    'niveau', 'serie', 'classe', 'section', 'group_code',
-    'annee_scolaire', 'effectif_max', 'titulaire_username', 'is_active',
+    'Niveau', 'Serie', 'Classe', 'Section', 'Group code',
+    'Annee scolaire', 'Effectif max', 'Titulaire username', 'Actif',
 ]
 STRUCTURE_SAMPLE = ['Terminale', 'A', 'Tle A', '', '', '2025-2026', '60', 'censeur1', 'TRUE']
 STRUCTURE_ALIASES = {
@@ -67,13 +67,15 @@ STRUCTURE_ALIASES = {
     'serie': ['série', 'stream', 'series', 'filiere', 'filière'],
     'classe': ['class', 'class_name', 'nom_classe', 'classroom'],
     'section': ['sec'],
-    'group_code': ['group', 'groupe', 'form_group', 'code_groupe'],
+    'group_code': ['group', 'groupe', 'form_group', 'code_groupe', 'group code'],
     'annee_scolaire': [
         'annee', 'année', 'year', 'academic_year', 'school_year', 'annee_scol',
+        'annee scolaire',
     ],
-    'effectif_max': ['capacity', 'capacite', 'max_students', 'places'],
+    'effectif_max': ['capacity', 'capacite', 'max_students', 'places', 'effectif max'],
     'titulaire_username': [
         'titulaire', 'form_teacher', 'head_teacher', 'username_titulaire', 'teacher',
+        'titulaire username',
     ],
     'is_active': ['active', 'actif', 'enabled'],
 }
@@ -82,7 +84,7 @@ STRUCTURE_ALIASES = {
 MATIERES_REQUISES = ['classe', 'nom', 'coefficient']
 MATIERES_OPTIONNELLES = ['code', 'enseignant_username', 'enseignants', 'is_active']
 MATIERES_HEADERS = [
-    'classe', 'nom', 'code', 'coefficient', 'enseignant_username', 'is_active',
+    'Classe', 'Nom', 'Code', 'Coefficient', 'Enseignant username', 'Actif',
 ]
 MATIERES_SAMPLE = ['Tle A', 'Mathématiques', 'MATH', '4', 'jdupont', 'TRUE']
 MATIERES_ALIASES = {
@@ -92,6 +94,7 @@ MATIERES_ALIASES = {
     'coefficient': ['coef', 'coeff', 'ponderation'],
     'enseignant_username': [
         'enseignant', 'teacher', 'username', 'prof', 'enseignants',
+        'enseignant username',
     ],
     'is_active': ['active', 'actif', 'enabled'],
 }
@@ -100,20 +103,20 @@ MATIERES_ALIASES = {
 PERIODES_REQUISES = ['nom', 'type_periode', 'numero', 'annee_scolaire']
 PERIODES_OPTIONNELLES = ['date_debut', 'date_fin', 'is_active']
 PERIODES_HEADERS = [
-    'nom', 'type_periode', 'numero', 'annee_scolaire', 'date_debut', 'date_fin', 'is_active',
+    'Nom', 'Type periode', 'Numero', 'Annee scolaire', 'Date debut', 'Date fin', 'Actif',
 ]
 PERIODES_SAMPLE = [
     'Trimestre 1', 'trimestre', '1', '2025-2026', '15/09/2025', '20/12/2025', 'TRUE',
 ]
 PERIODES_ALIASES = {
     'nom': ['name', 'periode', 'période', 'libelle', 'libellé'],
-    'type_periode': ['type', 'period_type', 'kind'],
+    'type_periode': ['type', 'period_type', 'kind', 'type periode'],
     'numero': ['number', 'num', 'n', 'ordre'],
     'annee_scolaire': [
-        'annee', 'année', 'year', 'academic_year', 'school_year',
+        'annee', 'année', 'year', 'academic_year', 'school_year', 'annee scolaire',
     ],
-    'date_debut': ['start_date', 'debut', 'from'],
-    'date_fin': ['end_date', 'fin', 'to'],
+    'date_debut': ['start_date', 'debut', 'from', 'date debut'],
+    'date_fin': ['end_date', 'fin', 'to', 'date fin'],
     'is_active': ['active', 'actif', 'enabled'],
 }
 PERIODE_TYPES = frozenset({'trimestre', 'sequence', 'annuel'})

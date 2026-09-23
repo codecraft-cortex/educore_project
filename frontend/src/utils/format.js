@@ -84,3 +84,51 @@ export function downloadBlob(blob, filename) {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+/** Local calendar date as YYYY-MM-DD (avoids UTC shift from toISOString). */
+export function toLocalDateString(d = new Date()) {
+  const dt = d instanceof Date ? d : new Date(d);
+  if (Number.isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Extract a human-readable error from an axios error (incl. blob JSON responses).
+ */
+export async function readApiError(err, fallback = 'Une erreur est survenue.') {
+  const data = err?.response?.data;
+  if (!data) return err?.message || fallback;
+  if (typeof data === 'string' && data.trim()) return data;
+  if (data instanceof Blob) {
+    try {
+      const text = await data.text();
+      try {
+        const json = JSON.parse(text);
+        return (
+          json.error
+          || json.detail
+          || (Array.isArray(json.non_field_errors) && json.non_field_errors[0])
+          || text
+          || fallback
+        );
+      } catch {
+        return text || fallback;
+      }
+    } catch {
+      return fallback;
+    }
+  }
+  if (typeof data === 'object') {
+    return (
+      data.error
+      || data.detail
+      || (Array.isArray(data.non_field_errors) && data.non_field_errors[0])
+      || (typeof data.message === 'string' && data.message)
+      || fallback
+    );
+  }
+  return fallback;
+}

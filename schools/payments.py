@@ -12,7 +12,14 @@ from django.utils import timezone
 
 from accounts.models import CustomUser
 from .models import PendingRegistration, School, Subscription, SubscriptionPayment
-from .notchpay import NotchPayError, initialize_payment, is_configured, retrieve_payment
+from .notchpay import (
+    NotchPayError,
+    initialize_payment,
+    is_configured,
+    process_payment,
+    retrieve_payment,
+    _normalize_cm_momo_phone,
+)
 from .pricing import (
     get_plan_amount,
     normalize_currency,
@@ -27,6 +34,8 @@ from .services import provision_school_with_admin
 logger = logging.getLogger('educore')
 
 PENDING_TTL_HOURS = 24
+# Canaux Mobile Money Cameroun (Direct Charge)
+MOBILE_MONEY_CHANNELS = frozenset({'cm.mtn', 'cm.orange', 'cm.mobile'})
 
 
 def _resolve_plan_duration(plan, duration_months=1, *, for_signup=False):
@@ -202,6 +211,230 @@ def apply_confirmed_remote_status(payment, status, remote_payload=None):
         'status': status or payment.status,
     }
 
+def _signup_amount(plan, duration_months, currency, validated_data):
+    amount = get_plan_amount(plan, duration_months, currency)
+    # Tarif early adopter (100k) uniquement si places restantes + promo demandée
+    if plan == PLAN_CLASSIC and duration_months == 12:
+        from .pricing import REFERRAL_ANNUAL_PRICE, early_adopter_slots
+        want_promo = (
+            validated_data.get('early_promo') is True
+            or validated_data.get('plan_id') == 'classic_12_promo'
+        )
+        if want_promo and early_adopter_slots()['available']:
+            amount = REFERRAL_ANNUAL_PRICE
+    return amount
+
+
+def _checkout_payload(payment, pending):
+    return {
+        'authorization_url': payment.authorization_url,
+        'reference': payment.reference,
+        'amount': payment.amount,
+        'currency': payment.currency,
+        'plan': payment.plan,
+        'duration_months': payment.duration_months,
+        'pending_id': pending.id,
+    }
+
+
+def _supersede_pending_registration(pending):
+    """Marque une inscription + paiements encore ouverts comme périmés."""
+    now = timezone.now()
+    pending.status = 'expired'
+    pending.save(update_fields=['status', 'updated_at'])
+    SubscriptionPayment.objects.filter(
+        pending_registration=pending, status='pending',
+    ).update(status='canceled', updated_at=now)
+
+
+def _remote_payment_still_processable(payment):
+    """
+    True si NotchPay considère encore le paiement comme pending.
+    False si expiré / introuvable / échoué → il faut ré-initialiser.
+    En cas d'erreur réseau : on garde le checkout local (True).
+    """
+    candidates = []
+    if payment.notch_transaction:
+        candidates.append(payment.notch_transaction)
+    if payment.reference and payment.reference not in candidates:
+        candidates.append(payment.reference)
+    if not candidates:
+        return False
+
+    saw_hard_miss = False
+    saw_network = False
+    for ref in candidates:
+        try:
+            remote = retrieve_payment(ref)
+        except NotchPayError as exc:
+            if exc.status_code in (404, 403):
+                saw_hard_miss = True
+                continue
+            # DNS / timeout / etc. — ne pas invalider le checkout local
+            saw_network = True
+            logger.warning(
+                '[NotchPay] retrieve avant reprise échoué (%s): %s',
+                ref, exc,
+            )
+            continue
+        status = (_payment_status_from_payload(remote) or '').strip().lower()
+        if status in COMPLETE_STATUSES or status in FAILURE_STATUSES:
+            return False
+        if status == 'expired':
+            return False
+        return True
+
+    if saw_hard_miss and not saw_network:
+        return False
+    # Réseau HS ou indéterminé → conserver le pending local
+    return True
+
+
+def _reinitialize_notch_payment(payment):
+    """Crée une nouvelle intention NotchPay pour un paiement local encore pending."""
+    pending = payment.pending_registration
+    school = payment.school
+    if payment.purpose == 'signup' and pending is not None:
+        email = pending.email or ''
+        phone = pending.phone or ''
+        name = pending.contact_name or pending.school_name
+        description = (
+            f'EduCore — {payment.plan} {payment.duration_months}m — '
+            f'{pending.school_name}'
+        )
+    elif school is not None:
+        email = school.email or ''
+        phone = school.phone or ''
+        name = school.name
+        description = (
+            f'EduCore renouvellement — {payment.plan} '
+            f'{payment.duration_months}m — {school.name}'
+        )
+    else:
+        raise NotchPayError('Impossible de relancer ce paiement.')
+
+    # Nouvelle référence marchand pour éviter les collisions NotchPay
+    new_reference = _make_reference(
+        'signup' if payment.purpose == 'signup' else 'renew',
+    )
+    try:
+        np = initialize_payment(
+            amount=payment.amount,
+            currency=payment.currency,
+            customer=_customer_payload(email=email, phone=phone, name=name),
+            email=email or None,
+            phone=phone or None,
+            description=description,
+            reference=new_reference,
+            callback=_callback_url(),
+        )
+    except NotchPayError:
+        raise
+
+    auth_url = (
+        np.get('authorization_url')
+        or (np.get('data') or {}).get('authorization_url')
+        or ''
+    )
+    payment.reference = new_reference
+    payment.authorization_url = str(auth_url)[:500]
+    payment.notch_transaction = _notch_transaction_id(np)
+    payment.raw_payload = np
+    payment.status = 'pending'
+    payment.save(update_fields=[
+        'reference', 'authorization_url', 'notch_transaction',
+        'raw_payload', 'status', 'updated_at',
+    ])
+    logger.info(
+        '[NotchPay] Paiement ré-initialisé | old expired → ref=%s | trx=%s',
+        payment.reference, payment.notch_transaction,
+    )
+    return payment
+
+
+def _suggest_cm_channel(phone_digits):
+    """Heuristique Cameroun : 69x / 655-659 → Orange, sinon MTN."""
+    national = phone_digits
+    if national.startswith('237') and len(national) >= 12:
+        national = national[3:]
+    if national.startswith('0') and len(national) == 10:
+        national = national[1:]
+    if len(national) < 2:
+        return None
+    prefix2 = national[:2]
+    prefix3 = national[:3]
+    if prefix2 == '69' or prefix3 in {'655', '656', '657', '658', '659'}:
+        return 'cm.orange'
+    if prefix2 == '67' or prefix3 in {
+        '650', '651', '652', '653', '654', '680', '681', '682', '683', '684',
+    }:
+        return 'cm.mtn'
+    return None
+
+
+def _try_resume_signup_checkout(email, plan, duration_months, currency, amount, validated_data):
+    """
+    Si une inscription pending existe déjà pour cet e-mail :
+    - reprend le checkout si NotchPay le considère encore pending ;
+    - sinon invalide l'ancienne et laisse créer un nouveau checkout.
+    """
+    if not email:
+        return None
+
+    existing = (
+        PendingRegistration.objects
+        .filter(
+            email__iexact=email, status='pending',
+            expires_at__gt=timezone.now(),
+        )
+        .order_by('-created_at')
+        .first()
+    )
+    if existing is None:
+        return None
+
+    payment = (
+        existing.payments
+        .filter(status='pending')
+        .order_by('-created_at')
+        .first()
+    )
+    same_checkout = (
+        payment is not None
+        and payment.plan == plan
+        and payment.duration_months == duration_months
+        and payment.currency == currency
+        and payment.amount == amount
+    )
+    if same_checkout and _remote_payment_still_processable(payment):
+        existing.school_name = validated_data['school_name'].strip()
+        existing.contact_name = (validated_data.get('contact_name') or '').strip()
+        existing.phone = (validated_data.get('phone') or '').strip()
+        existing.city = (validated_data.get('city') or '').strip()
+        existing.country = (validated_data.get('country') or '').strip()
+        existing.username = (validated_data.get('username') or '').strip()
+        existing.password_hash = make_password(validated_data['password'])
+        existing.referral_code = (
+            validated_data.get('referral_code') or ''
+        ).strip().upper()
+        existing.save(update_fields=[
+            'school_name', 'contact_name', 'phone', 'city', 'country',
+            'username', 'password_hash', 'referral_code', 'updated_at',
+        ])
+        logger.info(
+            '[NotchPay] Reprise checkout inscription | email=%s | ref=%s',
+            email, payment.reference,
+        )
+        return _checkout_payload(payment, existing)
+
+    logger.info(
+        '[NotchPay] Remplacement inscription pending | email=%s | pending_id=%s',
+        email, existing.id,
+    )
+    _supersede_pending_registration(existing)
+    return None
+
+
 def create_signup_checkout(validated_data):
     """
     Crée PendingRegistration + SubscriptionPayment et initialise NotchPay.
@@ -227,16 +460,17 @@ def create_signup_checkout(validated_data):
     if email and CustomUser.objects.filter(email__iexact=email).exists():
         raise ValueError('Un compte existe déjà avec cet e-mail.')
 
-    if email and PendingRegistration.objects.filter(
-        email__iexact=email, status='pending',
-        expires_at__gt=timezone.now(),
-    ).exists():
-        raise ValueError('Une inscription est déjà en cours pour cet e-mail.')
-
     if username and CustomUser.objects.filter(username=username).exists():
         raise ValueError(f'Le nom d\'utilisateur « {username} » est déjà pris.')
 
-    amount = get_plan_amount(plan, duration_months, currency)
+    amount = _signup_amount(plan, duration_months, currency, validated_data)
+
+    resumed = _try_resume_signup_checkout(
+        email, plan, duration_months, currency, amount, validated_data,
+    )
+    if resumed is not None:
+        return resumed
+
     now = timezone.now()
 
     pending = PendingRegistration.objects.create(
@@ -304,16 +538,108 @@ def create_signup_checkout(validated_data):
     ])
 
     if not payment.authorization_url:
-        raise NotchPayError('NotchPay n\'a pas renvoyé d\'URL de paiement.')
+        logger.warning(
+            '[NotchPay] Pas d\'URL Collect — Direct Charge uniquement | ref=%s',
+            reference,
+        )
+
+    return _checkout_payload(payment, pending)
+
+
+def process_pending_payment(*, reference, channel, phone):
+    """
+    Déclenche le prompt Mobile Money sur un paiement signup/renewal encore pending.
+    L'école / renouvellement est appliqué ensuite via webhook ou verify.
+    """
+    if not is_configured():
+        raise NotchPayError('Paiement indisponible : configurez NOTCHPAY_PUBLIC_KEY.')
+
+    ref = (reference or '').strip()
+    ch = (channel or '').strip().lower()
+    number = _normalize_cm_momo_phone(phone)
+
+    if not ref:
+        raise ValueError('Référence de paiement manquante.')
+    if ch not in MOBILE_MONEY_CHANNELS:
+        raise ValueError('Opérateur invalide. Choisissez MTN ou Orange Money.')
+    if len(number) < 11:
+        raise ValueError('Numéro Mobile Money invalide.')
+
+    suggested = _suggest_cm_channel(number)
+    if suggested and suggested != ch and ch != 'cm.mobile':
+        op_label = 'Orange Money' if suggested == 'cm.orange' else 'MTN MoMo'
+        raise ValueError(
+            f'Ce numéro semble être {op_label}. '
+            f'Sélectionnez {op_label} puis réessayez.'
+        )
+
+    payment = SubscriptionPayment.objects.filter(reference=ref).first()
+    if payment is None:
+        raise ValueError('Paiement introuvable.')
+    if payment.status != 'pending':
+        raise ValueError(
+            f'Ce paiement n\'est plus en attente (statut : {payment.status}).'
+        )
+
+    if not _remote_payment_still_processable(payment):
+        logger.info(
+            '[NotchPay] Paiement distant mort — ré-init avant Direct Charge | ref=%s',
+            payment.reference,
+        )
+        payment = _reinitialize_notch_payment(payment)
+
+    np_ref = payment.notch_transaction or payment.reference
+    try:
+        payload = process_payment(
+            reference=np_ref, channel=ch, phone=number,
+        )
+    except NotchPayError as exc:
+        # Tentative de récupération si NotchPay ne trouve plus la trx
+        low = str(exc).lower()
+        if exc.status_code in (404, 403) or 'not found' in low or 'expired' in low:
+            logger.info(
+                '[NotchPay] process échoué (%s) — ré-init | ref=%s',
+                exc, payment.reference,
+            )
+            payment = _reinitialize_notch_payment(payment)
+            payload = process_payment(
+                reference=payment.notch_transaction or payment.reference,
+                channel=ch,
+                phone=number,
+            )
+        else:
+            raise
+
+    merged = dict(payment.raw_payload or {})
+    merged['direct_charge'] = {
+        'channel': ch,
+        'phone': number,
+        'response': payload,
+    }
+    payment.raw_payload = merged
+    trx_id = _notch_transaction_id(payload)
+    fields = ['raw_payload', 'updated_at']
+    if trx_id and trx_id != payment.notch_transaction:
+        payment.notch_transaction = trx_id
+        fields.append('notch_transaction')
+    payment.save(update_fields=fields)
+
+    logger.info(
+        '[NotchPay] Direct Charge lancé | ref=%s | channel=%s',
+        payment.reference, ch,
+    )
+
+    msg = (
+        (payload.get('message') if isinstance(payload, dict) else '')
+        or 'Demande envoyée. Confirmez le paiement sur votre téléphone.'
+    )
 
     return {
-        'authorization_url': payment.authorization_url,
-        'reference': reference,
-        'amount': amount,
-        'currency': currency,
-        'plan': plan,
-        'duration_months': duration_months,
-        'pending_id': pending.id,
+        'ok': True,
+        'reference': payment.reference,
+        'status': payment.status,
+        'channel': ch,
+        'message': msg,
     }
 
 
@@ -533,7 +859,8 @@ def _fulfill_renewal(payment):
     if not sub:
         raise ValueError('Aucun abonnement trouvé.')
 
-    xaf_amount = get_plan_amount(payment.plan, payment.duration_months)
+    # Montant réellement encaissé (promo parrainage / early = 100k, sinon grille)
+    xaf_amount = int(payment.amount)
     renew_result = sub.renew(
         plan=payment.plan,
         duration_months=payment.duration_months,
@@ -682,6 +1009,18 @@ def verify_local_payment(reference):
     if school is None and payment.pending_registration_id:
         school = payment.pending_registration.created_school
 
+    admin_username = ''
+    if school is not None and payment.status == 'complete':
+        membership = (
+            school.memberships
+            .filter(role='admin', is_active=True)
+            .select_related('user')
+            .order_by('id')
+            .first()
+        )
+        if membership and membership.user_id:
+            admin_username = membership.user.username or ''
+
     return {
         'reference': payment.reference,
         'status': payment.status,
@@ -693,5 +1032,6 @@ def verify_local_payment(reference):
             {'id': school.id, 'name': school.name, 'subdomain': school.subdomain}
             if school else None
         ),
+        'admin_username': admin_username or None,
         'processed_at': payment.processed_at.isoformat() if payment.processed_at else None,
     }

@@ -30,7 +30,7 @@ api.interceptors.request.use(
         delete config.headers['Content-Type'];
       }
     }
-    // FR/EN only — aligns Django LocaleMiddleware with UI preference
+    // FR/EN — aligné sur la préférence stockée (forcée par l'école active)
     const lng = readStoredLanguage() || DEFAULT_LANGUAGE;
     config.headers['Accept-Language'] = lng;
     return config;

@@ -1,12 +1,27 @@
 from django.contrib import admin
-from .models import FeeType, Transaction
+from .models import FeeType, FeeTypeClassAmount, FeeTypeNiveauAmount, Transaction
 
 
 @admin.register(FeeType)
 class FeeTypeAdmin(admin.ModelAdmin):
-    list_display  = ['name', 'amount', 'school', 'is_active', 'is_recurring']
-    list_filter   = ['school', 'is_active']
+    list_display  = ['name', 'category', 'parent', 'amount', 'sort_order', 'school', 'is_active', 'is_recurring']
+    list_filter   = ['school', 'category', 'is_active']
     search_fields = ['name']
+    raw_id_fields = ['parent']
+
+
+@admin.register(FeeTypeNiveauAmount)
+class FeeTypeNiveauAmountAdmin(admin.ModelAdmin):
+    list_display = ['fee_type', 'niveau', 'amount', 'school']
+    list_filter = ['school', 'fee_type']
+    raw_id_fields = ['fee_type', 'niveau']
+
+
+@admin.register(FeeTypeClassAmount)
+class FeeTypeClassAmountAdmin(admin.ModelAdmin):
+    list_display = ['fee_type', 'classe', 'amount', 'school']
+    list_filter = ['school', 'fee_type']
+    raw_id_fields = ['fee_type', 'classe']
 
 
 @admin.register(Transaction)

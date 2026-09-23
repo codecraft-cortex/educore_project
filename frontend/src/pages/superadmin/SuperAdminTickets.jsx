@@ -107,6 +107,10 @@ const SuperAdminTickets = () => {
         )}
       />
 
+      <p className="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+        {t('superadmin.ticketsHelp')}
+      </p>
+
       <SaError message={error} />
       <SaMsg message={msg} />
 

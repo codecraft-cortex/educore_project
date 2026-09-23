@@ -127,6 +127,182 @@ class SignupCheckoutTests(TestCase):
         self.assertLessEqual(len(payment.notch_transaction), 255)
         self.assertNotIn('{', payment.notch_transaction)
 
+    @patch('schools.payments.retrieve_payment')
+    @patch('schools.payments.initialize_payment')
+    def test_register_resumes_existing_pending_checkout(self, mock_init, mock_retrieve):
+        """Re-soumettre le même e-mail reprend l'URL NotchPay au lieu d'erreur."""
+        mock_init.return_value = {
+            'authorization_url': 'https://pay.notchpay.co/pay_resume',
+            'transaction': {'reference': 'trx-resume-1', 'status': 'pending'},
+            'code': 201,
+        }
+        mock_retrieve.return_value = {
+            'code': 200,
+            'transaction': {'reference': 'trx-resume-1', 'status': 'pending'},
+        }
+        client = APIClient()
+        payload = {
+            'school_name': 'DevCraft College',
+            'contact_name': 'Cassandra Collins',
+            'email': 'cassandra.resume@test.local',
+            'phone': '+237698070143',
+            'city': 'Yaounde',
+            'country': 'Cameroun',
+            'plan': 'sandbox',
+            'duration_months': 1,
+            'currency': 'XAF',
+            'password': 'SecurePass123!',
+            'password2': 'SecurePass123!',
+        }
+        first = client.post('/api/schools/register/', payload, format='json')
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(mock_init.call_count, 1)
+
+        payload['password'] = 'NewSecurePass123!'
+        payload['password2'] = 'NewSecurePass123!'
+        payload['contact_name'] = 'Cassandra Updated'
+        second = client.post('/api/schools/register/', payload, format='json')
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertEqual(second.data['authorization_url'], first.data['authorization_url'])
+        self.assertEqual(second.data['reference'], first.data['reference'])
+        # Pas de second appel NotchPay init
+        self.assertEqual(mock_init.call_count, 1)
+        self.assertEqual(
+            PendingRegistration.objects.filter(
+                email='cassandra.resume@test.local', status='pending',
+            ).count(),
+            1,
+        )
+        pending = PendingRegistration.objects.get(
+            email='cassandra.resume@test.local', status='pending',
+        )
+        self.assertEqual(pending.contact_name, 'Cassandra Updated')
+        self.assertTrue(check_password('NewSecurePass123!', pending.password_hash))
+
+    @patch('schools.payments.initialize_payment')
+    def test_register_supersedes_pending_when_plan_changes(self, mock_init):
+        mock_init.side_effect = [
+            {
+                'authorization_url': 'https://pay.notchpay.co/pay_old',
+                'transaction': 'trx-old',
+                'code': 201,
+            },
+            {
+                'authorization_url': 'https://pay.notchpay.co/pay_new',
+                'transaction': 'trx-new',
+                'code': 201,
+            },
+        ]
+        client = APIClient()
+        base = {
+            'school_name': 'École Plan Change',
+            'contact_name': 'Ada',
+            'email': 'plan.change@test.local',
+            'phone': '670111222',
+            'currency': 'XAF',
+            'password': 'SecurePass123!',
+            'password2': 'SecurePass123!',
+        }
+        first = client.post(
+            '/api/schools/register/',
+            {**base, 'plan': 'sandbox', 'duration_months': 1},
+            format='json',
+        )
+        self.assertEqual(first.status_code, 201, first.data)
+
+        second = client.post(
+            '/api/schools/register/',
+            {**base, 'plan': 'classic', 'duration_months': 3},
+            format='json',
+        )
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertEqual(second.data['authorization_url'], 'https://pay.notchpay.co/pay_new')
+        self.assertNotEqual(second.data['reference'], first.data['reference'])
+        self.assertEqual(mock_init.call_count, 2)
+        self.assertEqual(
+            PendingRegistration.objects.filter(
+                email='plan.change@test.local', status='pending',
+            ).count(),
+            1,
+        )
+        self.assertTrue(
+            PendingRegistration.objects.filter(
+                email='plan.change@test.local', status='expired',
+            ).exists()
+        )
+
+    @patch('schools.payments.retrieve_payment')
+    @patch('schools.payments.process_payment')
+    @patch('schools.payments.initialize_payment')
+    def test_direct_charge_process_endpoint(self, mock_init, mock_process, mock_retrieve):
+        mock_init.return_value = {
+            'authorization_url': 'https://pay.notchpay.co/pay_dc',
+            'transaction': {'reference': 'trx-dc-1', 'status': 'pending'},
+            'code': 201,
+        }
+        mock_retrieve.return_value = {
+            'code': 200,
+            'transaction': {'reference': 'trx-dc-1', 'status': 'pending'},
+        }
+        mock_process.return_value = {
+            'code': 202,
+            'message': 'Confirm your transaction by dialing #150*50#',
+            'status': 'Accepted',
+        }
+        client = APIClient()
+        reg = client.post(
+            '/api/schools/register/',
+            {
+                'school_name': 'École Direct Charge',
+                'contact_name': 'Cassandra',
+                'email': 'dc.signup@test.local',
+                'phone': '+237698070143',
+                'plan': 'sandbox',
+                'duration_months': 1,
+                'currency': 'XAF',
+                'password': 'SecurePass123!',
+                'password2': 'SecurePass123!',
+            },
+            format='json',
+        )
+        self.assertEqual(reg.status_code, 201, reg.data)
+        reference = reg.data['reference']
+
+        bad = client.post(
+            '/api/payments/notchpay/process/',
+            {'reference': reference, 'channel': 'cm.foo', 'phone': '+237698070143'},
+            format='json',
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        # MTN with Orange number → validation error
+        wrong_op = client.post(
+            '/api/payments/notchpay/process/',
+            {
+                'reference': reference,
+                'channel': 'cm.mtn',
+                'phone': '+237698070143',
+            },
+            format='json',
+        )
+        self.assertEqual(wrong_op.status_code, 400, wrong_op.data)
+
+        ok = client.post(
+            '/api/payments/notchpay/process/',
+            {
+                'reference': reference,
+                'channel': 'cm.orange',
+                'phone': '+237698070143',
+            },
+            format='json',
+        )
+        self.assertEqual(ok.status_code, 202, ok.data)
+        self.assertTrue(ok.data['ok'])
+        mock_process.assert_called()
+        self.assertEqual(mock_process.call_args.kwargs['channel'], 'cm.orange')
+        payment = SubscriptionPayment.objects.get(reference=reference)
+        self.assertEqual(payment.raw_payload.get('direct_charge', {}).get('channel'), 'cm.orange')
+
 
 @override_settings(
     ALLOWED_HOSTS=['*'],

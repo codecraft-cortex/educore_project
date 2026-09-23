@@ -2,14 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Lock, Unlock } from 'lucide-react';
 import {
-  downloadPeriodesTemplate,
   fetchPeriodes,
-  importPeriodesFile,
   updatePeriode,
 } from '../../services/academicService';
-import ImportExcelButton from '../../components/ImportExcelButton';
-import { formatImportResultMessage } from '../../services/excelImportService';
-import { downloadBlob } from '../../utils/format';
 
 /**
  * Gestion école des périodes d'évaluation (dates + clôture).
@@ -138,27 +133,6 @@ export default function PeriodesSettings({ isAdmin, anneeScolaire }) {
           <h3 className="text-sm font-semibold text-slate-800">{t('settings.periodsTitle')}</h3>
           <p className="text-xs text-slate-500 mt-1">{t('settings.periodsLede')}</p>
         </div>
-        {isAdmin ? (
-          <ImportExcelButton
-            label={t('common.importExcel')}
-            importingLabel={t('common.importing')}
-            templateLabel={t('common.importTemplate')}
-            onImport={async (file) => {
-              try {
-                const result = await importPeriodesFile(file);
-                alert(formatImportResultMessage(result, t));
-                await load();
-              } catch (err) {
-                const data = err?.response?.data;
-                alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-              }
-            }}
-            onDownloadTemplate={async () => {
-              const blob = await downloadPeriodesTemplate();
-              downloadBlob(blob, 'template_import_periodes.xlsx');
-            }}
-          />
-        ) : null}
       </div>
 
       {message ? (

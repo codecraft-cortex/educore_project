@@ -15,6 +15,9 @@ from pathlib import Path
 from core.security import sanitize_excel_value
 
 MAX_EXCEL_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 Mo
+SKIP_SHEET_NAMES = frozenset({
+    'instructions', 'aide', 'help', 'readme', 'exemple', 'example', 'guide',
+})
 
 
 def clean_cell(value):
@@ -110,11 +113,27 @@ def apply_column_aliases(df, aliases):
     return df
 
 
+def _sheet_alias_score(columns, aliases):
+    if not aliases:
+        return len([c for c in columns if clean_cell(c)])
+    lookup = build_alias_lookup(aliases)
+    score = 0
+    seen = set()
+    for col in columns:
+        key = normalize_header(col)
+        canonical = lookup.get(key)
+        if canonical and canonical not in seen:
+            seen.add(canonical)
+            score += 1
+    return score
+
+
 def read_excel_dataframe(fichier, aliases=None):
     """
     Lit un fichier uploadé en DataFrame pandas.
+    Ignore les feuilles Instructions/Aide/Exemple et choisit la feuille
+    dont les en-têtes matchent le mieux les aliases.
     Retourne (df, None) ou (None, error_dict).
-    Si aliases fourni, applique la reconnaissance souple des colonnes.
     """
     import pandas as pd
 
@@ -136,11 +155,48 @@ def read_excel_dataframe(fichier, aliases=None):
             'success': False,
             'error': 'Le fichier Excel ne doit pas dépasser 10 Mo.',
         }
+
     try:
-        df = pd.read_excel(fichier, dtype=str)
+        if hasattr(fichier, 'seek'):
+            try:
+                fichier.seek(0)
+            except Exception:
+                pass
+        book = pd.read_excel(fichier, dtype=str, sheet_name=None)
     except Exception as e:
         return None, {'success': False, 'error': f'Impossible de lire le fichier : {e}'}
 
+    if not book:
+        return None, {'success': False, 'error': 'Fichier Excel vide.'}
+
+    best_df = None
+    best_score = -1
+    for sheet_name, df in book.items():
+        if normalize_header(sheet_name) in SKIP_SHEET_NAMES:
+            continue
+        if df is None:
+            continue
+        cols = [c for c in df.columns if not str(c).startswith('Unnamed')]
+        if not cols:
+            continue
+        score = _sheet_alias_score(cols, aliases)
+        data_bonus = 0 if df.dropna(how='all').empty else 0.5
+        total = score + data_bonus
+        if total > best_score:
+            best_score = total
+            best_df = df
+
+    if best_df is None:
+        for sheet_name, df in book.items():
+            if normalize_header(sheet_name) not in SKIP_SHEET_NAMES:
+                best_df = df
+                break
+        if best_df is None:
+            best_df = next(iter(book.values()))
+
+    df = best_df.copy()
+    df = df.loc[:, [c for c in df.columns if not str(c).startswith('Unnamed')]]
+    df = df.dropna(how='all')
     df.columns = [normalize_header(c) for c in df.columns]
     if aliases:
         df = apply_column_aliases(df, aliases)
@@ -155,7 +211,7 @@ def validate_required_columns(df, required, optional=None):
             'success': False,
             'error': (
                 f"Colonnes manquantes : {', '.join(manquantes)}. "
-                'Téléchargez le modèle Excel et conservez (ou adaptez) les en-têtes.'
+                'Téléchargez le modèle Excel et conservez la ligne d’en-têtes (ligne 1).'
             ),
             'colonnes_requises': required,
             'colonnes_optionnelles': optional or [],
@@ -178,74 +234,107 @@ def empty_import_result(total=0):
 def generate_excel_template(
     headers,
     sample_row=None,
-    sheet_title='Import',
+    sheet_title='Donnees',
     instructions=None,
     filename_hint=None,
+    empty_rows=20,
 ):
     """
-    Génère un fichier Excel template avec en-têtes stylés + feuille Instructions.
+    Modèle Excel prêt à remplir :
+      • Feuille principale (ouverte en premier) : titres + lignes vides
+      • Feuille « Exemple » : une ligne d’illustration (optionnelle)
+      • Feuille « Aide » en dernier
     """
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = sheet_title[:31]
+    title = (sheet_title or 'Donnees')[:31]
+    ws.title = title
 
     header_fill = PatternFill(start_color='1B4FD8', end_color='1B4FD8', fill_type='solid')
-    header_font = Font(color='FFFFFF', bold=True)
-    sample_fill = PatternFill(start_color='EEF2FF', end_color='EEF2FF', fill_type='solid')
+    header_font = Font(color='FFFFFF', bold=True, size=11)
     thin = Border(
         left=Side(style='thin', color='CBD5E1'),
         right=Side(style='thin', color='CBD5E1'),
         top=Side(style='thin', color='CBD5E1'),
         bottom=Side(style='thin', color='CBD5E1'),
     )
+    empty_fill = PatternFill(start_color='FFFFFF', end_color='FFFFFF', fill_type='solid')
+    zebra = PatternFill(start_color='F8FAFC', end_color='F8FAFC', fill_type='solid')
 
+    n_cols = len(headers)
     for col, header in enumerate(headers, 1):
         cell = ws.cell(row=1, column=col, value=header)
         cell.fill = header_fill
         cell.font = header_font
-        cell.alignment = Alignment(horizontal='center', wrap_text=True)
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         cell.border = thin
 
-    if sample_row:
-        for col, value in enumerate(sample_row, 1):
-            cell = ws.cell(row=2, column=col, value=sanitize_excel_value(value))
-            cell.fill = sample_fill
+    rows_to_prep = max(int(empty_rows or 0), 0)
+    for r in range(2, 2 + rows_to_prep):
+        fill = zebra if r % 2 == 0 else empty_fill
+        for col in range(1, n_cols + 1):
+            cell = ws.cell(row=r, column=col, value=None)
+            cell.fill = fill
             cell.border = thin
 
-    for col in ws.columns:
-        max_len = max(len(str(cell.value or '')) for cell in col)
-        ws.column_dimensions[col[0].column_letter].width = min(max(max_len + 4, 12), 40)
+    ws.freeze_panes = 'A2'
+    if n_cols:
+        ws.auto_filter.ref = f'A1:{get_column_letter(n_cols)}{max(1 + rows_to_prep, 1)}'
+    ws.row_dimensions[1].height = 22
 
-    # Feuille d'aide
-    help_ws = wb.create_sheet('Instructions', 0)
-    help_ws['A1'] = 'EduCore — Guide d’import Excel'
+    for col, header in enumerate(headers, 1):
+        width = min(max(len(str(header)) + 4, 14), 28)
+        ws.column_dimensions[get_column_letter(col)].width = width
+
+    if sample_row:
+        ex = wb.create_sheet('Exemple')
+        for col, header in enumerate(headers, 1):
+            cell = ex.cell(row=1, column=col, value=header)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal='center')
+            cell.border = thin
+        sample_fill = PatternFill(start_color='EEF2FF', end_color='EEF2FF', fill_type='solid')
+        for col, value in enumerate(sample_row, 1):
+            cell = ex.cell(row=2, column=col, value=sanitize_excel_value(value))
+            cell.fill = sample_fill
+            cell.border = thin
+        ex['A4'] = (
+            f'Exemple uniquement — saisissez vos données dans la feuille « {title} ».'
+        )
+        ex['A4'].font = Font(italic=True, color='64748B', size=10)
+        for col, header in enumerate(headers, 1):
+            ex.column_dimensions[get_column_letter(col)].width = min(
+                max(len(str(header)) + 4, 14), 28,
+            )
+
+    help_ws = wb.create_sheet('Aide')
+    help_ws['A1'] = 'EduCore — Aide rapide'
     help_ws['A1'].font = Font(bold=True, size=14, color='1B4FD8')
-    help_ws.merge_cells('A1:B1')
-
     lines = [
-        '',
-        '1. Remplissez la feuille de données (ne renommez pas les colonnes si possible).',
-        '2. La ligne 2 est un exemple : remplacez-la ou ajoutez vos lignes en dessous.',
-        '3. Formats dates acceptés : JJ/MM/AAAA, AAAA-MM-JJ, JJ-MM-AAAA.',
-        '4. Booléens : TRUE/FALSE, 1/0, oui/non.',
-        '5. Les en-têtes proches (FR/EN, accents, espaces) sont reconnus automatiquement.',
-        '6. Ne mettez jamais l’identifiant technique (id) de la base : utilisez les clés métier'
-        ' (matricule, nom de classe, code matière, etc.).',
+        f'1. Ouvrez la feuille « {title} » (affichée en premier).',
+        '2. La ligne 1 = titres des colonnes (ne pas renommer).',
+        '3. Remplissez une ligne par enregistrement à partir de la ligne 2.',
+        '4. Enregistrez (.xlsx) puis importez dans EduCore.',
+        '5. Dates : JJ/MM/AAAA — Booléens : TRUE/FALSE, oui/non.',
     ]
     if filename_hint:
-        lines.insert(1, f'Fichier modèle : {filename_hint}')
+        lines.insert(0, f'Modèle : {filename_hint}')
     if instructions:
         lines.append('')
-        lines.append('Colonnes :')
+        lines.append('Détail des colonnes :')
         lines.extend(instructions)
-
-    for i, text in enumerate(lines, start=2):
+    for i, text in enumerate(lines, start=3):
         help_ws.cell(row=i, column=1, value=text)
-
     help_ws.column_dimensions['A'].width = 100
+
+    # Feuille données en première position + active
+    wb._sheets = [ws] + [s for s in wb._sheets if s is not ws]
+    wb.active = ws
 
     buffer = io.BytesIO()
     wb.save(buffer)

@@ -191,6 +191,25 @@
   flex: 1;
 }
 
+.sa-nav-badge {
+  margin-left: auto;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #DC2626;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-align: center;
+  z-index: 1;
+}
+
+.sa-nav-item.active .sa-nav-badge {
+  background: #B91C1C;
+}
+
 .sa-nav-chevron {
   color: #EF4444;
   opacity: 0.9;

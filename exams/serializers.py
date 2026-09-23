@@ -55,7 +55,7 @@ class ExamSessionSerializer(serializers.ModelSerializer):
 class EpreuveSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     matiere_nom    = serializers.CharField(source='matiere.nom', read_only=True)
     classe_nom     = serializers.CharField(source='classe.nom', read_only=True)
-    salle_nom      = serializers.CharField(source='salle.nom', read_only=True)
+    salle_nom      = serializers.SerializerMethodField()
     surveillant_nom = serializers.SerializerMethodField()
     conflicts      = serializers.SerializerMethodField()
     tenant_scoped_fields = {
@@ -128,7 +128,7 @@ class EpreuveSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
 class EmploiDuTempsSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     classe_nom     = serializers.CharField(source='classe.nom', read_only=True)
     matiere_nom    = serializers.CharField(source='matiere.nom', read_only=True)
-    salle_nom      = serializers.CharField(source='salle.nom', read_only=True)
+    salle_nom      = serializers.SerializerMethodField()
     enseignant_nom = serializers.SerializerMethodField()
     jour_display   = serializers.CharField(source='get_jour_display', read_only=True)
     conflicts      = serializers.SerializerMethodField()
@@ -151,6 +151,13 @@ class EmploiDuTempsSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
         ]
         read_only_fields = ['id', 'created_at']
 
+
+    def get_salle_nom(self, obj):
+        # La salle d'un cours = le nom de la classe (pas une salle physique générique)
+        if obj.classe_id:
+            return obj.classe.nom
+        return None
+
     def get_enseignant_nom(self, obj):
         if obj.enseignant:
             return obj.enseignant.get_full_name() or obj.enseignant.username
@@ -162,9 +169,18 @@ class EmploiDuTempsSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
         return []
 
     def validate(self, data):
-        if data.get('heure_fin') and data.get('heure_debut'):
-            if data['heure_fin'] <= data['heure_debut']:
-                raise serializers.ValidationError("L'heure de fin doit être après l'heure de début.")
+        # Ne plus attacher de salle physique : la classe fait office de salle
+        data['salle'] = None
+
+        debut = data.get('heure_debut')
+        fin = data.get('heure_fin')
+        if self.instance is not None:
+            if debut is None:
+                debut = self.instance.heure_debut
+            if fin is None:
+                fin = self.instance.heure_fin
+        if debut and fin and fin <= debut:
+            raise serializers.ValidationError("L'heure de fin doit être après l'heure de début.")
 
         request = self.context.get('request')
         school = getattr(request, 'school', None) if request else None
@@ -186,6 +202,8 @@ class EmploiDuTempsSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
                     attrs[field] = resolve_current_year(school)
                 elif field == 'is_active':
                     attrs[field] = True
+                elif field == 'salle':
+                    attrs[field] = None
             candidate = EmploiDuTemps(
                 school=school, pk=getattr(self.instance, 'pk', None), **attrs
             )

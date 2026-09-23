@@ -30,7 +30,7 @@ import {
   fetchSubscription,
 } from '../../services/dashboardService';
 import { getPendingActions } from '../../services/db';
-import { runReconnectSync } from '../../services/offlineSync';
+import { runReconnectSync, isLicenseBlocked } from '../../services/offlineSync';
 import { dateLocaleFromI18n, formatDate } from '../../utils/format';
 import './SettingsAdvanced.css';
 
@@ -160,7 +160,7 @@ function SettingsAdvanced() {
         writeLastSync(now);
         setLastSyncAt(now);
       }
-      if (result.license?.is_expired && !result.license?.is_in_grace) {
+      if (isLicenseBlocked(result.license)) {
         setSyncMessage(t('network.subscriptionBlocked'));
       } else if (result.failed > 0) {
         setSyncMessage(
@@ -484,7 +484,7 @@ function SettingsAdvanced() {
                   ) : null}
                   {progress.unlocked || school.has_referral_bonus ? (
                     <Link
-                      to="/settings?tab=subscription&months=12"
+                      to="/settings?tab=subscription&months=12&promo=1"
                       className="sax-link-row"
                       style={{ marginTop: 12 }}
                     >

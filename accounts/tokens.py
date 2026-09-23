@@ -48,13 +48,28 @@ def school_payload(school):
     sub = getattr(school, 'subscription', None)
     if sub is not None:
         plan = sub.plan
+    logo_url = None
+    logo = getattr(school, 'logo', None)
+    if logo:
+        try:
+            logo_url = logo.url
+        except Exception:
+            logo_url = None
     return {
         'id': school.id,
         'name': school.name,
         'subdomain': school.subdomain,
         'plan': plan,
         'current_year': getattr(school, 'current_year', None),
+        # Requis pour forcer FR/EN UI selon le système éducatif
+        'education_system': getattr(school, 'education_system', '') or '',
+        'city': getattr(school, 'city', '') or '',
+        'country': getattr(school, 'country', '') or '',
+        'phone': getattr(school, 'phone', '') or '',
+        'email': getattr(school, 'email', '') or '',
+        'logo_url': logo_url,
     }
+
 
 
 def serialize_affiliations(user):
@@ -73,7 +88,7 @@ def serialize_affiliations(user):
     by_school = OrderedDict()
     for m in (
         user.active_memberships()
-        .filter(school__is_active=True)
+        .filter(school__is_active=True, school__deleted_at__isnull=True)
         .order_by('school__name', 'role')
     ):
         key = m.school_id

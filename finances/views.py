@@ -19,6 +19,10 @@ from schools.academic_year import resolve_current_year
 from students.models import Student
 from .models import FeeType, Transaction
 from .services import ensure_default_fee_types
+from .services.pension import (
+    payable_fee_types_qs,
+    student_fee_balances,
+)
 from .excel_import import generate_fee_types_template, import_fee_types_from_file
 from .serializers import (
     FeeTypeSerializer,
@@ -47,10 +51,31 @@ class FeeTypeListCreateView(APIView):
         # (sinon impossible d'enregistrer un paiement).
         if not FeeType.objects.for_school(request.school).exists():
             ensure_default_fee_types(request.school)
-        qs = FeeType.objects.for_school(request.school)
+
+        payable = request.query_params.get('payable')
+        if payable is not None and payable.lower() == 'true':
+            qs = payable_fee_types_qs(request.school, active_only=False)
+        else:
+            # Liste admin : racines uniquement (+ tranches via nested installments)
+            qs = (
+                FeeType.objects.for_school(request.school)
+                .filter(parent__isnull=True)
+                .prefetch_related(
+                    'installments',
+                    'class_amounts',
+                    'class_amounts__classe',
+                    'niveau_amounts',
+                    'niveau_amounts__niveau',
+                )
+            )
+
         active = request.query_params.get('active')
         if active is not None:
             qs = qs.filter(is_active=active.lower() == 'true')
+            if payable is None or payable.lower() != 'true':
+                # Prefetch already loaded; filter installments in serializer if needed
+                pass
+
         return Response(FeeTypeSerializer(qs, many=True).data)
 
     def post(self, request):
@@ -104,6 +129,23 @@ class FeeTypeDetailView(APIView):
         return Response(status=204)
 
 
+class StudentFeeBalancesView(APIView):
+    """Soldes dus / payés / reste par type de frais payable pour un élève."""
+    permission_classes = [IsAuthenticated, IsAccountant]
+
+    def get(self, request, student_id):
+        try:
+            student = Student.objects.for_school(request.school).get(
+                pk=student_id, is_active=True,
+            )
+        except Student.DoesNotExist:
+            return Response({"error": "Élève introuvable."}, status=404)
+        return Response({
+            'student_id': student.id,
+            'balances': student_fee_balances(request.school, student),
+        })
+
+
 class RecurringFeesChecklistView(APIView):
     """
     Checklist mensuelle : élèves actifs × frais récurrents.
@@ -155,6 +197,7 @@ class RecurringFeesChecklistView(APIView):
                 if is_paid:
                     paid_count += 1
                 else:
+                    from finances.services.pension import resolve_fee_amount
                     unpaid.append({
                         'student_id': student.id,
                         'student_name': student.nom_complet,
@@ -162,7 +205,7 @@ class RecurringFeesChecklistView(APIView):
                         'classe': student.classe.nom if student.classe_id else None,
                         'fee_type_id': fee.id,
                         'fee_type_name': fee.name,
-                        'amount': str(fee.amount),
+                        'amount': str(resolve_fee_amount(fee, student=student)),
                         'is_paid': False,
                     })
 
@@ -199,7 +242,10 @@ class TransactionListCreateView(APIView):
         )
 
         # Filtres
-        student_id = request.query_params.get('student')
+        student_id = (
+            request.query_params.get('student')
+            or request.query_params.get('student_id')
+        )
         if student_id:
             qs = qs.filter(student_id=student_id)
 

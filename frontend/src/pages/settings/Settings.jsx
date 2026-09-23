@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  User, Building, Palette, CreditCard, Users, Lock, Save, CheckCircle, Plus, GraduationCap, BookOpen, ImagePlus, Trash2, Wallet,
+  User, Building, CreditCard, Users, Lock, Save, CheckCircle, Plus, GraduationCap, BookOpen, ImagePlus, Trash2, Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -13,8 +13,6 @@ import {
   setSchoolUserPassword,
   updateMyProfile,
   changeMyPassword,
-  downloadUsersTemplate,
-  importUsersFile,
 } from '../../services/authService';
 import {
   fetchSchoolProfile,
@@ -30,13 +28,10 @@ import AcademicYearPicker from './AcademicYearPicker';
 import PeriodesSettings from './PeriodesSettings';
 import PricingSelector from '../../components/PricingSelector';
 import FeeTypesSettings from './FeeTypesSettings';
-import ImportExcelButton from '../../components/ImportExcelButton';
-import { formatImportResultMessage } from '../../services/excelImportService';
-import { downloadBlob } from '../../utils/format';
 
 const ROLE_KEYS = ['admin', 'accountant', 'teacher', 'surveillant', 'readonly'];
 
-const VALID_TABS = new Set(['profile', 'school', 'classes', 'subjects', 'theme', 'users', 'finances', 'subscription']);
+const VALID_TABS = new Set(['profile', 'school', 'classes', 'subjects', 'users', 'finances', 'subscription']);
 
 const Settings = () => {
   const { t } = useTranslation();
@@ -108,8 +103,6 @@ const Settings = () => {
   const [renewBusy, setRenewBusy] = useState(false);
   const [renewError, setRenewError] = useState('');
   const [logoBusy, setLogoBusy] = useState(false);
-  const [themeColor, setThemeColor] = useState('#1B4FD8');
-  const [themeBusy, setThemeBusy] = useState(false);
   const logoInputRef = useRef(null);
 
   const roleLabel = (role) => t(`roles.${role}`, { defaultValue: role });
@@ -119,6 +112,26 @@ const Settings = () => {
     subscription?.renewal_info?.is_first_payment
     && !subscription?.renewal_info?.has_used_trial,
   );
+
+  const promoPlan = subscription?.renewal_info?.available_plans?.classic_12;
+  // Promo 100k : uniquement bonus parrainage activé (pas early adopter)
+  const annualPromoEligible = Boolean(school?.has_referral_bonus);
+  const annualPromoPrice = annualPromoEligible
+    ? (promoPlan?.price ?? school?.referral_progress?.annual_promo_price ?? 100_000)
+    : null;
+
+  useEffect(() => {
+    const months = Number(searchParams.get('months'));
+    if ([1, 3, 6, 9, 12].includes(months)) {
+      setRenewMonths(months);
+    }
+    if (
+      searchParams.get('promo') === '1'
+      || searchParams.get('bonus') === '1'
+    ) {
+      setRenewMonths(12);
+    }
+  }, [searchParams]);
 
   const handleRenewCheckout = async () => {
     setRenewError('');
@@ -174,7 +187,6 @@ const Settings = () => {
     { id: 'school', label: t('settings.tabSchool'), icon: Building },
     { id: 'classes', label: t('settings.tabClasses'), icon: GraduationCap },
     { id: 'subjects', label: t('settings.tabSubjects'), icon: BookOpen },
-    { id: 'theme', label: t('settings.tabTheme'), icon: Palette },
     { id: 'users', label: t('settings.tabUsers'), icon: Users },
     { id: 'finances', label: t('settings.tabFinances'), icon: Wallet },
     { id: 'subscription', label: t('settings.tabSubscription'), icon: CreditCard },
@@ -197,11 +209,10 @@ const Settings = () => {
   }, [user]);
 
   useEffect(() => {
-    if (activeTab === 'school' || activeTab === 'subscription' || activeTab === 'theme') {
+    if (activeTab === 'school' || activeTab === 'subscription') {
       fetchSchoolProfile()
         .then((s) => {
           setSchool(s);
-          setThemeColor(s.theme_color || '#1B4FD8');
           setSchoolForm({
             name: s.name || '',
             city: s.city || '',
@@ -305,21 +316,6 @@ const Settings = () => {
     }
   };
 
-  const handleSaveTheme = async (e) => {
-    e.preventDefault();
-    setError('');
-    setThemeBusy(true);
-    try {
-      const { data } = await api.patch('/schools/profile/', { theme_color: themeColor });
-      setSchool(data);
-      flashSaved();
-    } catch (err) {
-      setError(err?.response?.data?.theme_color?.[0] || err?.response?.data?.error || t('errors.saveFailed'));
-    } finally {
-      setThemeBusy(false);
-    }
-  };
-
   const handleCreateUser = async (e) => {
     e.preventDefault();
     setError('');
@@ -377,6 +373,17 @@ const Settings = () => {
       setUsers((prev) => prev.filter((u) => u.id !== userId));
     } catch (err) {
       setError(err?.response?.data?.error || t('errors.removeUserFailed'));
+    }
+  };
+
+  const handleSuspendUser = async (userId, suspend) => {
+    if (suspend && !window.confirm(t('settings.suspendUserConfirm'))) return;
+    setError('');
+    try {
+      const updated = await updateSchoolUser(userId, { is_suspended: suspend });
+      setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+    } catch (err) {
+      setError(err?.response?.data?.error || t('errors.saveFailed'));
     }
   };
 
@@ -724,83 +731,11 @@ const Settings = () => {
             <SubjectStructureSettings isAdmin={isAdmin} />
           )}
 
-          {activeTab === 'theme' && (
-            <form onSubmit={handleSaveTheme} className="p-6 md:p-8 space-y-6">
-              <div>
-                <h2 className="text-xl font-bold text-gray-900 mb-2">{t('settings.themeTitle')}</h2>
-                <p className="text-sm text-gray-500">{t('settings.themeLede')}</p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="block">
-                  <span className="block text-sm font-medium text-gray-700 mb-2">
-                    {t('settings.themeColorLabel')}
-                  </span>
-                  <input
-                    type="color"
-                    value={themeColor}
-                    onChange={(e) => setThemeColor(e.target.value)}
-                    disabled={!isAdmin}
-                    className="h-12 w-20 rounded-lg border border-gray-200 cursor-pointer disabled:opacity-60"
-                  />
-                </label>
-                <div className="flex items-center gap-3">
-                  <span
-                    className="inline-block w-10 h-10 rounded-xl border border-gray-200 shadow-sm"
-                    style={{ background: themeColor }}
-                    aria-hidden="true"
-                  />
-                  <code className="text-sm text-gray-600 font-mono">{themeColor.toUpperCase()}</code>
-                </div>
-              </div>
-
-              {!isAdmin ? (
-                <p className="text-sm text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-                  {t('settings.themeAdminOnly')}
-                </p>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={themeBusy}
-                  className={`px-5 py-2.5 rounded-xl font-medium text-sm inline-flex items-center shadow-sm ${
-                    isSaved ? 'bg-green-500 text-white' : 'bg-primary text-white shadow-primary/25'
-                  }`}
-                >
-                  {isSaved ? <CheckCircle className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
-                  {themeBusy ? t('common.loading') : isSaved ? t('common.saved') : t('common.save')}
-                </button>
-              )}
-            </form>
-          )}
-
           {activeTab === 'users' && isAdmin && (
             <div className="p-6 md:p-8">
               <div className="flex justify-between items-center mb-6 flex-wrap gap-3">
                 <h2 className="text-xl font-bold text-gray-900">{t('settings.usersTitle')}</h2>
                 <div className="flex flex-wrap items-center gap-2">
-                  <ImportExcelButton
-                    label={t('common.importExcel')}
-                    importingLabel={t('common.importing')}
-                    templateLabel={t('common.importTemplate')}
-                    onImport={async (file) => {
-                      try {
-                        const result = await importUsersFile(file);
-                        alert(formatImportResultMessage(result, t));
-                        setUsersLoading(true);
-                        fetchSchoolUsers()
-                          .then(setUsers)
-                          .catch(() => setUsers([]))
-                          .finally(() => setUsersLoading(false));
-                      } catch (err) {
-                        const data = err?.response?.data;
-                        alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-                      }
-                    }}
-                    onDownloadTemplate={async () => {
-                      const blob = await downloadUsersTemplate();
-                      downloadBlob(blob, 'template_import_utilisateurs.xlsx');
-                    }}
-                  />
                   <button
                     type="button"
                     onClick={() => setShowAddUser((v) => !v)}
@@ -896,6 +831,11 @@ const Settings = () => {
                               ? `${u.first_name} ${u.last_name}`.trim()
                               : u.username}
                             <span className="block text-xs text-gray-400">@{u.username}</span>
+                            {(u.is_suspended || u.is_active === false) ? (
+                              <span className="inline-block mt-1 text-[10px] font-semibold uppercase tracking-wide text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                                {t('settings.userSuspended')}
+                              </span>
+                            ) : null}
                           </td>
                           <td className="py-3 pr-4">{u.email || '—'}</td>
                           <td className="py-3 pr-4">
@@ -936,13 +876,24 @@ const Settings = () => {
                                 {t('settings.resetPassword')}
                               </button>
                               {u.id !== user?.id ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveUser(u.id)}
-                                  className="text-rose-600 hover:underline text-xs"
-                                >
-                                  {t('settings.removeUser')}
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSuspendUser(u.id, !(u.is_suspended || u.is_active === false))}
+                                    className="text-amber-700 hover:underline text-xs"
+                                  >
+                                    {(u.is_suspended || u.is_active === false)
+                                      ? t('settings.reactivateUser')
+                                      : t('settings.suspendUser')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveUser(u.id)}
+                                    className="text-rose-600 hover:underline text-xs"
+                                  >
+                                    {t('settings.removeUser')}
+                                  </button>
+                                </>
                               ) : (
                                 <span className="text-xs text-gray-400">{t('common.you')}</span>
                               )}
@@ -1054,6 +1005,7 @@ const Settings = () => {
                     onOfferChange={setRenewOffer}
                     allowMonthlyClassic
                     isFirstSubscription={isFirstSub}
+                    annualPromoPrice={annualPromoPrice}
                   />
                   {renewError ? (
                     <p className="text-sm text-red-600">{renewError}</p>

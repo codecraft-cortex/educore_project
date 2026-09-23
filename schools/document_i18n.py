@@ -1,44 +1,272 @@
 """
 EduCore – Localisation FR/EN des documents officiels (PDF, exports).
 
-Règle (identique aux reçus) :
+Documents officiels (bulletins, tableaux d'honneur, reçus, convocations, EDT…) :
   - école education_system=en → anglais
-  - école bilingual + élève.education_system=en → anglais
-  - sinon → français
-  - documents sans élève (liste, EDT) : langue de l'école ; bilingue → FR par défaut
+  - école fr (y compris technique) → français
+  - école bilingual → langue de l'élève, sinon de la classe (catalog_level.system),
+    sinon français par défaut
+    (classes FR : 6ème→Terminale ; classes EN : Form 1→Upper Sixth)
+
+Exports opérationnels (liste élèves, etc.) : langue UI via is_ui_english(request).
 """
 from __future__ import annotations
 
 from decimal import Decimal
 
 
-def is_document_english(school, student=None) -> bool:
-    """Anglophone si l'école est EN ; bilingue → langue de l'élève si dispo."""
+def _request_prefers_english(request) -> bool | None:
+    """True/False si la langue UI est claire ; None sinon."""
+    if request is None:
+        return None
+    raw = ''
+    qp = getattr(request, 'query_params', None)
+    if qp is not None:
+        raw = qp.get('lang') or ''
+    if not raw:
+        get = getattr(request, 'GET', None)
+        if get is not None:
+            raw = get.get('lang') or ''
+    code = str(raw or '').strip().lower()[:2]
+    if code in ('en', 'fr'):
+        return code == 'en'
+    try:
+        from django.utils.translation import get_language
+        code = (get_language() or '').strip().lower()[:2]
+        if code in ('en', 'fr'):
+            return code == 'en'
+    except Exception:
+        pass
+    return None
+
+
+def is_ui_english(request=None) -> bool:
+    """Langue de l'interface (FR/EN) pour exports opérationnels."""
+    ui = _request_prefers_english(request)
+    return bool(ui)
+
+
+def resolve_display_english(school=None, request=None, student=None, classe=None) -> bool:
+    """
+    Langue d'affichage API/UI : priorité à Accept-Language / ?lang=,
+    sinon langue documentaire de l'école.
+    """
+    ui = _request_prefers_english(request)
+    if ui is not None:
+        return ui
+    try:
+        from django.utils.translation import get_language
+        code = (get_language() or '').strip().lower()[:2]
+        if code in ('en', 'fr'):
+            return code == 'en'
+    except Exception:
+        pass
+    if school is not None:
+        return is_document_english(school, student=student, classe=classe)
+    return False
+
+
+def resolve_honor_reason(award, *, shared_custom: bool = False) -> str:
+    """
+    Motif certificat : recalculé depuis moyenne/rang de l'élève.
+    Corrige les anciens certificats émis avec le motif du 1er élève.
+    Conserve un motif personnalisé (sans moyenne étrangère) si fourni.
+    """
+    import re
+
+    stored = (getattr(award, 'reason', None) or '').strip()
+    auto = default_honor_reason(
+        school=getattr(award, 'school', None),
+        student=getattr(award, 'student', None),
+        periode_nom=getattr(getattr(award, 'periode', None), 'nom', '') or '',
+        moyenne=getattr(award, 'moyenne', None),
+        rang=getattr(award, 'rang', None),
+        effectif=getattr(award, 'effectif_classe', None),
+    )
+    if shared_custom and stored:
+        return stored
+    if not stored:
+        return auto
+    moy = getattr(award, 'moyenne', None)
+    if moy is not None:
+        moy_str = f'{Decimal(moy):.2f}'
+        if moy_str in stored:
+            return auto
+        if re.search(r'\d+[.,]\d{2}/20', stored):
+            # Motif auto d'un autre élève (moyenne différente) → régénérer
+            return auto
+        # Texte libre personnalisé (sans moyenne) → conserver
+        return stored
+    return stored or auto
+
+
+def _classe_system(classe) -> str:
+    """Retourne 'en' | 'fr' | '' selon le catalogue de la classe."""
+    if classe is None:
+        return ''
+    cat = getattr(classe, 'catalog_level', None)
+    if cat is not None:
+        return (getattr(cat, 'system', '') or '').lower()
+    niveau = getattr(classe, 'niveau', None)
+    if niveau is not None:
+        ncat = getattr(niveau, 'catalog_level', None)
+        if ncat is not None:
+            return (getattr(ncat, 'system', '') or '').lower()
+    return ''
+
+
+def is_document_english(school, student=None, request=None, classe=None) -> bool:
+    """
+    Langue des documents officiels selon l'école / l'élève / la classe.
+    `request` est ignoré (la langue UI ne doit pas écraser un bulletin ou reçu).
+    """
+    del request  # explicite : pas d'override UI
     system = (getattr(school, 'education_system', '') or '').lower()
     if system == 'en':
         return True
-    if system == 'bilingual' and student is not None:
-        return (getattr(student, 'education_system', '') or '').lower() == 'en'
+    if system != 'bilingual':
+        # fr, vide, ou tout autre → français (y compris technique francophone)
+        return False
+
+    # Bilingue : élève → classe → FR par défaut
+    if student is not None:
+        stu = (getattr(student, 'education_system', '') or '').lower()
+        if stu == 'en':
+            return True
+        if stu == 'fr':
+            return False
+        if classe is None:
+            classe = getattr(student, 'classe', None)
+
+    cls_sys = _classe_system(classe)
+    if cls_sys == 'en':
+        return True
     return False
+
+
+def payment_status_export_label(status, *, en: bool, is_debtor: bool = False) -> str:
+    if en:
+        labels = {
+            'unpaid': 'Unpaid',
+            'late': 'Late',
+            'up_to_date': 'Up to date',
+        }
+        base = labels.get(status, status or '—')
+        if is_debtor and status != 'up_to_date':
+            return f'{base} (owes school)'
+        return base or '—'
+    labels = {
+        'unpaid': 'Non payé',
+        'late': 'En retard',
+        'up_to_date': 'À jour',
+    }
+    base = labels.get(status, status or '—')
+    if is_debtor and status != 'up_to_date':
+        return f'{base} (créancier)'
+    return base or '—'
+
+
+def student_payment_filter_title(payment_filter: str, *, en: bool) -> str | None:
+    if not payment_filter:
+        return None
+    pf = payment_filter.strip().lower()
+    titles = {
+        'debtor': 'Debtors (owe the school)' if en else "Créanciers (doivent à l'école)",
+        'clear': 'Non-debtors (clear)' if en else 'Non créanciers (à jour)',
+        'inscription_unpaid': 'Registration unpaid' if en else 'Inscription non payée',
+        'inscription_paid': 'Registration paid' if en else 'Inscription payée',
+        'unpaid': 'Unpaid' if en else 'Non payé',
+        'late': 'Late' if en else 'En retard',
+        'up_to_date': 'Up to date' if en else 'À jour',
+    }
+    if pf in titles:
+        return titles[pf]
+    if pf.startswith('fee_unpaid:'):
+        return 'Fee unpaid' if en else 'Frais non payé'
+    if pf.startswith('fee_paid:'):
+        return 'Fee paid' if en else 'Frais payé'
+    return None
 
 
 def translate_mention(mention: str, *, en: bool) -> str:
     if not mention:
         return mention
-    if not en:
-        return mention
-    mapping = {
+    mapping_fr_en = {
         'Excellent': 'Excellent',
         'Très Bien': 'Very Good',
+        'Tres Bien': 'Very Good',
         'Bien': 'Good',
         'Assez Bien': 'Fairly Good',
         'Passable': 'Fair',
         'Médiocre': 'Mediocre',
+        'Mediocre': 'Mediocre',
         'Faible': 'Weak',
         'Insuffisant': 'Insufficient',
         'Minable': 'Dreadful',
     }
-    return mapping.get(mention, mention)
+    mapping_en_fr = {v: k for k, v in mapping_fr_en.items() if k in (
+        'Excellent', 'Très Bien', 'Bien', 'Assez Bien', 'Passable',
+        'Médiocre', 'Faible', 'Insuffisant', 'Minable',
+    )}
+    # Normalize reverse map keys that collide
+    mapping_en_fr = {
+        'Excellent': 'Excellent',
+        'Very Good': 'Très Bien',
+        'Good': 'Bien',
+        'Fairly Good': 'Assez Bien',
+        'Fair': 'Passable',
+        'Mediocre': 'Médiocre',
+        'Weak': 'Faible',
+        'Insufficient': 'Insuffisant',
+        'Dreadful': 'Minable',
+    }
+    if en:
+        return mapping_fr_en.get(mention, mention)
+    # Si déjà en FR, laisser ; si EN stocké, retraduire
+    return mapping_en_fr.get(mention, mention)
+
+
+def localize_periode_nom(nom: str, *, en: bool) -> str:
+    """Affiche le nom de période dans la langue demandée (données souvent créées en FR)."""
+    if not nom:
+        return ''
+    text = str(nom)
+    if en:
+        repl = (
+            ('Séquences', 'Sequences'),
+            ('Séquence', 'Sequence'),
+            ('Sequences', 'Sequences'),
+            ('Sequence', 'Sequence'),
+            ('Trimestres', 'Terms'),
+            ('Trimestre', 'Term'),
+            ('Annuel', 'Annual'),
+            ('Année scolaire', 'Academic year'),
+            ('Annee scolaire', 'Academic year'),
+        )
+    else:
+        repl = (
+            ('Sequences', 'Séquences'),
+            ('Sequence', 'Séquence'),
+            ('Terms', 'Trimestres'),
+            ('Term', 'Trimestre'),
+            ('Annual', 'Annuel'),
+            ('Academic year', 'Année scolaire'),
+        )
+    for src, dst in repl:
+        if src in text:
+            text = text.replace(src, dst)
+    return text
+
+
+def default_ui_language_for_school(school) -> str:
+    """
+    Langue d'interface par défaut selon le système éducatif de l'école.
+    Anglophone → en ; francophone / technique / vide → fr ; bilingue → fr (bascule libre).
+    """
+    system = (getattr(school, 'education_system', '') or '').lower()
+    if system == 'en':
+        return 'en'
+    return 'fr'
 
 
 def receipt_labels(en: bool) -> dict:
@@ -346,7 +574,7 @@ def student_list_labels(en: bool) -> dict:
             'sheet': 'Students',
             'headers': [
                 'Student ID', 'Last name', 'First name', 'Gender', 'Date of birth',
-                'Place of birth', 'Nationality', 'Class', 'Status',
+                'Place of birth', 'Nationality', 'Class', 'Status', 'Tuition / fees',
                 'Parent name', 'Parent phone', 'Parent email',
             ],
         }
@@ -355,7 +583,7 @@ def student_list_labels(en: bool) -> dict:
         'sheet': 'Élèves',
         'headers': [
             'Matricule', 'Nom', 'Prénom', 'Sexe', 'Date naissance',
-            'Lieu naissance', 'Nationalité', 'Classe', 'Statut',
+            'Lieu naissance', 'Nationalité', 'Classe', 'Statut', 'Scolarité',
             'Nom parent', 'Téléphone parent', 'Email parent',
         ],
     }
@@ -378,6 +606,7 @@ def edt_labels(en: bool) -> dict:
 def default_honor_reason(*, school, student, periode_nom: str, moyenne, rang=None, effectif=None) -> str:
     en = is_document_english(school, student)
     L = honor_roll_labels(en)
+    periode_disp = localize_periode_nom(periode_nom or '', en=en)
     moy = f"{Decimal(moyenne):.2f}" if moyenne is not None else '—'
     rang_part = ''
     if rang:
@@ -386,7 +615,7 @@ def default_honor_reason(*, school, student, periode_nom: str, moyenne, rang=Non
         else:
             rang_part = L['rank_part_short'].format(rang=rang)
     return L['reason_template'].format(
-        periode=periode_nom,
+        periode=periode_disp,
         moyenne=moy,
         rang_part=rang_part,
     )

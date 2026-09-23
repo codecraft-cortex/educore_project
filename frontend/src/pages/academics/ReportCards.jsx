@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, FileText, Loader2, PenLine, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Download, FileText, Loader2, PenLine, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { fetchClassesList } from '../../services/classesService';
 import {
   downloadBulletinPdf,
+  downloadBulletinsBulkPdf,
   fetchBulletins,
   fetchPeriodes,
   generateBulletins,
@@ -23,6 +24,7 @@ const ReportCards = () => {
   const [bulletins, setBulletins] = useState([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -98,6 +100,26 @@ const ReportCards = () => {
     }
   };
 
+  const handleBulkDownload = async () => {
+    if (!classeId || !periodeId || bulletins.length === 0) return;
+    setBulkBusy(true);
+    setError('');
+    try {
+      const blob = await downloadBulletinsBulkPdf({
+        classeId: Number(classeId),
+        periodeId: Number(periodeId),
+      });
+      const cls = classes.find((c) => String(c.id) === String(classeId));
+      const per = periodes.find((p) => String(p.id) === String(periodeId));
+      const name = `bulletins_${(cls?.nom || 'classe').replace(/\s+/g, '_')}_${(per?.nom || 'periode').replace(/\s+/g, '_')}.pdf`;
+      downloadBlob(blob, name);
+    } catch {
+      setError(t('errors.downloadFailed'));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -107,15 +129,26 @@ const ReportCards = () => {
           </Link>
           <h1 className="text-2xl font-bold text-gray-900">{t('academics.reportsPageTitle')}</h1>
         </div>
-        <button
-          type="button"
-          onClick={handleGenerate}
-          disabled={busy || !classeId || !periodeId}
-          className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center disabled:opacity-60"
-        >
-          {busy ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
-          {t('academics.generateClass')}
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleBulkDownload}
+            disabled={bulkBusy || busy || !classeId || !periodeId || bulletins.length === 0}
+            className="bg-white border border-gray-200 text-gray-800 px-4 py-2 rounded-lg text-sm font-medium flex items-center disabled:opacity-60"
+          >
+            {bulkBusy ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />}
+            {t('academics.downloadClassBulletins')}
+          </button>
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={busy || !classeId || !periodeId}
+            className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center disabled:opacity-60"
+          >
+            {busy ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
+            {t('academics.generateClass')}
+          </button>
+        </div>
       </div>
 
       {(error || message) && (
@@ -134,7 +167,7 @@ const ReportCards = () => {
         <div className="flex-1 min-w-[180px]">
           <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.period')}</label>
           <select value={periodeId} onChange={(e) => setPeriodeId(e.target.value)} className="block w-full px-3 py-2 border rounded-lg text-sm">
-            {periodes.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+            {periodes.map((p) => <option key={p.id} value={p.id}>{p.nom_display || p.nom}</option>)}
           </select>
         </div>
       </div>
@@ -164,7 +197,7 @@ const ReportCards = () => {
                   </td>
                   <td className="px-6 py-4 text-sm">{b.moyenne_generale ?? '—'}</td>
                   <td className="px-6 py-4 text-sm">{b.rang ?? '—'}</td>
-                  <td className="px-6 py-4 text-sm">{b.mention || '—'}</td>
+                  <td className="px-6 py-4 text-sm">{b.mention_display || b.mention || '—'}</td>
                   <td className="px-6 py-4 text-sm">
                     {b.periode_type === 'annuel' && b.decision
                       ? t(`academics.decision_${b.decision}`, { defaultValue: b.decision })

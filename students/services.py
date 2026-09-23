@@ -33,19 +33,27 @@ STUDENT_COLUMN_ALIASES = {
     'sexe': ['sex', 'gender', 'genre'],
     'date_naissance': [
         'birth_date', 'birthday', 'dob', 'date_of_birth', 'naissance',
+        'date naissance', 'date_de_naissance',
     ],
-    'lieu_naissance': ['birth_place', 'place_of_birth', 'lieu_de_naissance'],
+    'lieu_naissance': [
+        'birth_place', 'place_of_birth', 'lieu_de_naissance', 'lieu naissance',
+    ],
     'nationalite': ['nationality', 'citoyennete'],
     'classe': ['class', 'class_name', 'nom_classe', 'classroom'],
     'nom_parent': [
         'parent_name', 'guardian_name', 'nom_tuteur', 'parent', 'tuteur',
+        'nom parent',
     ],
     'phone_parent': [
         'parent_phone', 'guardian_phone', 'tel_parent', 'telephone_parent',
-        'phone', 'telephone',
+        'telephone parent', 'phone', 'telephone',
     ],
-    'email_parent': ['parent_email', 'guardian_email', 'mail_parent'],
-    'profession_parent': ['parent_job', 'parent_occupation', 'profession'],
+    'email_parent': [
+        'parent_email', 'guardian_email', 'mail_parent', 'email parent',
+    ],
+    'profession_parent': [
+        'parent_job', 'parent_occupation', 'profession', 'profession parent',
+    ],
 }
 EXPORT_HEADERS = [
     'Matricule', 'Nom', 'Prénom', 'Sexe', 'Date naissance',
@@ -178,6 +186,20 @@ def import_students_from_file(fichier, school, classe=None,
 
             if existing:
                 if maj_existants:
+                    new_classe = data.get('classe')
+                    if (
+                        new_classe
+                        and new_classe.pk != getattr(existing.classe, 'pk', None)
+                        and new_classe.is_at_capacity(exclude_student_id=existing.pk)
+                    ):
+                        results['errors'].append({
+                            'ligne': ligne,
+                            'error': (
+                                f"Limite d'effectif atteinte pour {new_classe.nom} "
+                                f"({new_classe.effectif_max})."
+                            ),
+                        })
+                        continue
                     for k, v in data.items():
                         if v not in (None, ''):
                             setattr(existing, k, v)
@@ -186,6 +208,15 @@ def import_students_from_file(fichier, school, classe=None,
                 else:
                     results['skipped'] += 1
             else:
+                if classe_obj and classe_obj.is_at_capacity():
+                    results['errors'].append({
+                        'ligne': ligne,
+                        'error': (
+                            f"Limite d'effectif atteinte pour {classe_obj.nom} "
+                            f"({classe_obj.effectif_max})."
+                        ),
+                    })
+                    continue
                 if not matricule:
                     matricule = generate_next_student_matricule(school)
                 Student.objects.create(school=school, matricule=matricule, **data)
@@ -227,7 +258,16 @@ def _parse_date(value):
 # ─────────────────────────────────────────────
 # Export élèves (Excel / PDF / Word)
 # ─────────────────────────────────────────────
-def _student_export_row(student):
+def _payment_status_label(student, en=False):
+    from schools.document_i18n import payment_status_export_label
+    return payment_status_export_label(
+        getattr(student, '_export_payment_status', None),
+        en=en,
+        is_debtor=bool(getattr(student, '_export_is_debtor', False)),
+    )
+
+
+def _student_export_row(student, en=False):
     return [
         student.matricule or '',
         student.nom or '',
@@ -238,19 +278,25 @@ def _student_export_row(student):
         student.nationalite or '',
         student.classe.nom if student.classe else '',
         student.get_status_display() if student.status else '',
+        _payment_status_label(student, en=en),
         student.nom_parent or '',
         student.phone_parent or '',
         student.email_parent or '',
     ]
 
 
-def export_students_to_excel(students_qs, school=None):
+def export_students_to_excel(students_qs, school=None, request=None):
     """Exporte une liste d'élèves vers un fichier Excel formaté."""
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment
-    from schools.document_i18n import is_document_english, student_list_labels
+    from schools.document_i18n import is_document_english, is_ui_english, student_list_labels
 
-    en = is_document_english(school) if school is not None else False
+    if request is not None:
+        en = is_ui_english(request)
+    elif school is not None:
+        en = is_document_english(school)
+    else:
+        en = False
     labels = student_list_labels(en)
     headers = labels['headers']
 
@@ -270,7 +316,7 @@ def export_students_to_excel(students_qs, school=None):
     from core.security import sanitize_excel_value
 
     for row, student in enumerate(students_qs, 2):
-        for col, value in enumerate(_student_export_row(student), 1):
+        for col, value in enumerate(_student_export_row(student, en=en), 1):
             ws.cell(row=row, column=col, value=sanitize_excel_value(value))
 
     for col in ws.columns:
@@ -282,7 +328,7 @@ def export_students_to_excel(students_qs, school=None):
     return buffer.getvalue()
 
 
-def export_students_to_pdf(students_qs, school_name='', school=None):
+def export_students_to_pdf(students_qs, school_name='', school=None, payment_filter=None, request=None):
     """Exporte la liste des élèves en PDF (tableau paysage)."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
@@ -318,12 +364,21 @@ def export_students_to_pdf(students_qs, school_name='', school=None):
     )
 
     story = []
-    from schools.document_i18n import is_document_english, student_list_labels
-    labels = student_list_labels(is_document_english(school) if school is not None else False)
-    headers = labels['headers'][:9]  # keep PDF readable
+    from schools.document_i18n import is_document_english, is_ui_english, student_list_labels
+    if request is not None:
+        en = is_ui_english(request)
+    elif school is not None:
+        en = is_document_english(school)
+    else:
+        en = False
+    labels = student_list_labels(en)
+    # Matricule, Nom, Prénom, Sexe, Classe, Statut dossier, Scolarité
+    header_idx = [0, 1, 2, 3, 7, 8, 9]
+    headers = [labels['headers'][i] for i in header_idx]
     data = [headers]
     for student in students_qs:
-        data.append(_student_export_row(student)[:9])
+        row = _student_export_row(student, en=en)
+        data.append([row[i] for i in header_idx])
 
     table = Table(data, repeatRows=1)
     table.setStyle(TableStyle([
@@ -340,28 +395,41 @@ def export_students_to_pdf(students_qs, school_name='', school=None):
         ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
     ]))
 
+    title = labels['title']
+    if payment_filter:
+        from schools.document_i18n import student_payment_filter_title
+        ft = student_payment_filter_title(payment_filter, en=en)
+        if ft:
+            title = f"{labels['title']} — {ft}"
+
     if school is not None:
         from schools.document_branding import append_school_header
         append_school_header(story, school, title_style, subtitle_style, logo_mm=18)
-        story.append(Paragraph(labels['title'], subtitle_style))
+        story.append(Paragraph(title, subtitle_style))
     else:
         story.extend([
             Paragraph(school_name or 'EduCore', title_style),
-            Paragraph(labels['title'], subtitle_style),
+            Paragraph(title, subtitle_style),
         ])
     story.append(table)
     doc.build(story)
     return buffer.getvalue()
 
 
-def export_students_to_word(students_qs, school_name='', school=None):
+def export_students_to_word(students_qs, school_name='', school=None, request=None):
     """Exporte la liste des élèves en document Word (.docx)."""
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Pt, RGBColor
-    from schools.document_i18n import is_document_english, student_list_labels
+    from schools.document_i18n import is_document_english, is_ui_english, student_list_labels
 
-    labels = student_list_labels(is_document_english(school) if school is not None else False)
+    if request is not None:
+        en = is_ui_english(request)
+    elif school is not None:
+        en = is_document_english(school)
+    else:
+        en = False
+    labels = student_list_labels(en)
     headers = labels['headers']
 
     document = Document()
@@ -383,7 +451,7 @@ def export_students_to_word(students_qs, school_name='', school=None):
 
     for student in students_qs:
         row = table.add_row().cells
-        for i, value in enumerate(_student_export_row(student)):
+        for i, value in enumerate(_student_export_row(student, en=en)):
             row[i].text = str(value)
             for paragraph in row[i].paragraphs:
                 for run in paragraph.runs:
@@ -494,9 +562,9 @@ def generate_excel_template():
     from core.excel_utils import generate_excel_template as _gen
 
     headers = [
-        'matricule', 'nom', 'prenom', 'sexe', 'date_naissance', 'lieu_naissance',
-        'nationalite', 'classe', 'nom_parent', 'phone_parent', 'email_parent',
-        'profession_parent',
+        'Matricule', 'Nom', 'Prenom', 'Sexe', 'Date naissance', 'Lieu naissance',
+        'Nationalite', 'Classe', 'Nom parent', 'Telephone parent', 'Email parent',
+        'Profession parent',
     ]
     sample = [
         '2026-001', 'DUPONT', 'Jean',
@@ -504,17 +572,16 @@ def generate_excel_template():
         'Tle A', 'DUPONT Pierre', '699000001', 'parent@email.cm', 'Commerçant',
     ]
     instructions = [
-        '• matricule (optionnel) — si vide, EduCore attribue un numéro (ex. 2026-042)',
-        '• nom* / prenom* — obligatoires',
-        '• sexe — M ou F (aussi: Masculin/Féminin, Male/Female)',
-        '• date_naissance — JJ/MM/AAAA',
-        '• classe — nom exact de la classe dans l’école (ex. Tle A)',
-        '• En-têtes EN acceptés : Last Name, First Name, Student ID, Class, etc.',
+        '• Matricule (optionnel) — si vide, attribution automatique (ex. 2026-042)',
+        '• Nom* / Prenom* — obligatoires',
+        '• Sexe — M ou F',
+        '• Date naissance — JJ/MM/AAAA',
+        '• Classe — nom exact de la classe (ex. Tle A)',
     ]
     return _gen(
         headers,
         sample,
         sheet_title='Eleves',
         instructions=instructions,
-        filename_hint='import_eleves.xlsx',
+        filename_hint='template_import_eleves.xlsx',
     )

@@ -1,6 +1,8 @@
 """
 EduCore – Serializers Schools/Subscription/Parrainage
 """
+import re
+
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
@@ -15,6 +17,16 @@ from .pricing import (
     resolve_plan_alias,
     sandbox_plan_enabled,
 )
+
+HEX_COLOR_RE = re.compile(r'^#[0-9A-Fa-f]{6}$')
+
+
+def _validate_hex_color(value):
+    if not value or not HEX_COLOR_RE.match(str(value).strip()):
+        raise serializers.ValidationError(
+            "Couleur invalide — utilisez un code hexadécimal (#RRGGBB)."
+        )
+    return str(value).strip().upper()
 
 
 def _coerce_plan_fields(data):
@@ -47,7 +59,7 @@ class SchoolSerializer(serializers.ModelSerializer):
         model  = School
         fields = [
             'id', 'name', 'subdomain', 'city', 'country', 'phone', 'email',
-            'logo', 'logo_url', 'clear_logo', 'theme_color',
+            'logo', 'logo_url', 'clear_logo', 'theme_color', 'theme_color_secondary',
             'current_year', 'education_system', 'form4_mode', 'mode_paie',
             'mode_bulletin', 'seuil_admission', 'is_active',
             'referral_code', 'referral_count', 'has_referral_bonus',
@@ -59,13 +71,21 @@ class SchoolSerializer(serializers.ModelSerializer):
             'id', 'subdomain', 'referral_code', 'referral_count',
             'has_referral_bonus', 'is_early_adopter', 'registration_order',
             'has_used_trial', 'created_at', 'logo_url',
+            'theme_color', 'theme_color_secondary',
         ]
         extra_kwargs = {
             'logo': {'required': False, 'allow_null': True},
         }
 
+    def validate_theme_color(self, value):
+        return _validate_hex_color(value)
+
+    def validate_theme_color_secondary(self, value):
+        return _validate_hex_color(value)
+
     def get_referral_progress(self, obj):
         return obj.referral_progress
+
 
     def get_logo_url(self, obj):
         if not obj.logo:
@@ -208,6 +228,8 @@ class SchoolRegisterSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=150, required=False, allow_blank=True)
     password = serializers.CharField(write_only=True, min_length=8)
     password2 = serializers.CharField(write_only=True, min_length=8)
+    early_promo = serializers.BooleanField(required=False, default=False)
+    plan_id = serializers.CharField(required=False, allow_blank=True, max_length=40)
 
     def validate(self, data):
         if data['password'] != data['password2']:

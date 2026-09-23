@@ -48,7 +48,7 @@ const StudentDetail = () => {
         const [s, tx] = await Promise.all([
           fetchStudentDetail(id),
           api.get('/finances/transactions/', {
-            params: { student_id: id, page_size: 10, ordering: '-created_at' },
+            params: { student: id, page_size: 10, ordering: '-created_at' },
           }).then((r) => r.data).catch(() => ({ results: [] })),
         ]);
         if (cancelled) return;

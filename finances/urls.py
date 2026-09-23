@@ -1,7 +1,7 @@
 from django.urls import path
 from .views import (
     FeeTypeListCreateView, FeeTypeDetailView,
-    RecurringFeesChecklistView,
+    RecurringFeesChecklistView, StudentFeeBalancesView,
     TransactionListCreateView, TransactionDetailView,
     CancelTransactionView, VerifyChainView,
     FinanceDashboardView, ImportFeeTypesView,
@@ -13,6 +13,7 @@ urlpatterns = [
     path('fees/',           FeeTypeListCreateView.as_view(), name='fee-list'),
     path('fees/import/',    ImportFeeTypesView.as_view(),    name='fee-import'),
     path('fees/recurring-checklist/', RecurringFeesChecklistView.as_view(), name='fee-recurring-checklist'),
+    path('fees/balances/<int:student_id>/', StudentFeeBalancesView.as_view(), name='fee-balances'),
     path('fees/<int:pk>/',  FeeTypeDetailView.as_view(),     name='fee-detail'),
 
     # Transactions

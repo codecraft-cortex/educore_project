@@ -24,7 +24,7 @@ logger = logging.getLogger('educore')
 
 ATT_REQUISES = ['date', 'classe', 'status']
 ATT_OPTIONNELLES = ['nom', 'prenom', 'matricule', 'notes']
-ATT_HEADERS = ['date', 'classe', 'nom', 'prenom', 'matricule', 'status', 'notes']
+ATT_HEADERS = ['Date', 'Classe', 'Nom', 'Prenom', 'Matricule', 'Statut', 'Notes']
 ATT_SAMPLE = [
     '03/08/2026', '3ème A', 'MBARGA', 'Paul', '', 'present', '',
 ]

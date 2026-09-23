@@ -7,8 +7,6 @@ import {
   CheckCircle,
   PieChart as PieChartIcon,
   Search,
-  Filter,
-  Download,
   Plus,
   Edit3,
   Eye,
@@ -16,7 +14,6 @@ import {
   X,
   Loader2,
   Calendar,
-  Bell,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -357,10 +354,6 @@ const ClassesList = () => {
             </select>
           </div>
 
-          <button type="button" className="relative p-2.5 bg-white border border-gray-200 rounded-xl text-gray-600 hover:bg-gray-50 transition-colors shadow-sm">
-            <Bell className="w-4 h-4 text-gray-500" />
-          </button>
-
           {canManageClasses ? (
             <>
               <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 bg-white border border-gray-200 px-3 py-2.5 rounded-xl shadow-sm">
@@ -465,15 +458,6 @@ const ClassesList = () => {
                 className="w-full pl-9 pr-4 py-2 bg-gray-50/50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:bg-white focus:border-indigo-500 transition-all placeholder:text-gray-400"
               />
             </div>
-
-            <button type="button" className="bg-white border border-gray-200 text-gray-700 px-3.5 py-2 rounded-xl text-sm font-medium hover:bg-gray-50 transition-colors flex items-center gap-2 shadow-sm">
-              <Filter className="w-4 h-4 text-gray-400" />
-              {t('common.filter')}
-            </button>
-
-            <button type="button" className="bg-white border border-gray-200 text-gray-700 p-2 rounded-xl text-sm font-medium hover:bg-gray-50 transition-colors shadow-sm">
-              <Download className="w-4 h-4 text-gray-500" />
-            </button>
           </div>
         </div>
 

@@ -10,7 +10,7 @@ import {
   searchStudentsOffline,
   upsertStudentsCache,
 } from '../../services/db';
-import { createTransaction, downloadReceiptPdf, fetchFeeTypes } from '../../services/financeService';
+import { createTransaction, downloadReceiptPdf, fetchFeeTypes, fetchStudentFeeBalances } from '../../services/financeService';
 import { fetchStudentsList } from '../../services/classesService';
 import { fetchStudentDetail } from '../../services/studentService';
 import { useAuth } from '../../context/AuthContext';
@@ -29,6 +29,7 @@ const PaymentForm = () => {
   const [searching, setSearching] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [feeTypes, setFeeTypes] = useState([]);
+  const [balancesByFeeId, setBalancesByFeeId] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdTx, setCreatedTx] = useState(null);
@@ -56,7 +57,7 @@ const PaymentForm = () => {
     let cancelled = false;
     (async () => {
       try {
-        const data = await fetchFeeTypes({ active: true });
+        const data = await fetchFeeTypes({ active: true, payable: true });
         if (cancelled) return;
         const list = Array.isArray(data) ? data : data?.results || [];
         setFeeTypes(list);
@@ -136,7 +137,28 @@ const PaymentForm = () => {
     setSelectedStudent(student);
     setStep(2);
     setError('');
+    setBalancesByFeeId({});
+    setFormData((prev) => ({ ...prev, feeTypeId: '', amount: '' }));
   };
+
+  useEffect(() => {
+    if (!selectedStudent?.id || !navigator.onLine) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await fetchStudentFeeBalances(selectedStudent.id);
+        if (cancelled) return;
+        const map = {};
+        for (const row of data.balances || []) {
+          map[String(row.fee_type_id)] = row;
+        }
+        setBalancesByFeeId(map);
+      } catch {
+        if (!cancelled) setBalancesByFeeId({});
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedStudent?.id]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -144,7 +166,13 @@ const PaymentForm = () => {
       const next = { ...prev, [name]: value };
       if (name === 'feeTypeId') {
         const fee = feeTypes.find((f) => String(f.id) === String(value));
-        if (fee && !prev.amount) next.amount = String(fee.amount);
+        const bal = balancesByFeeId[String(value)];
+        const remaining = bal != null ? Number(bal.remaining) : null;
+        if (remaining != null && remaining > 0) {
+          next.amount = String(remaining);
+        } else if (fee) {
+          next.amount = String(fee.amount);
+        }
       }
       return next;
     });
@@ -475,12 +503,29 @@ const PaymentForm = () => {
                     className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm shadow-sm"
                   >
                     <option value="">{t('finances.selectFeeType')}</option>
-                    {feeTypes.map((fee) => (
-                      <option key={fee.id} value={fee.id}>
-                        {fee.name} ({formatMoney(fee.amount)})
-                      </option>
-                    ))}
+                    {feeTypes.map((fee) => {
+                      const bal = balancesByFeeId[String(fee.id)];
+                      const label = fee.display_name || fee.name;
+                      const rem = bal != null ? Number(bal.remaining) : null;
+                      const suffix = rem != null
+                        ? ` — ${t('finances.remainingShort', { amount: formatMoney(rem) })}`
+                        : ` (${formatMoney(fee.amount)})`;
+                      return (
+                        <option key={fee.id} value={fee.id}>
+                          {label}{suffix}
+                        </option>
+                      );
+                    })}
                   </select>
+                  {formData.feeTypeId && balancesByFeeId[String(formData.feeTypeId)] ? (
+                    <p className="mt-1 text-xs text-slate-600">
+                      {t('finances.feeBalanceHint', {
+                        due: formatMoney(balancesByFeeId[String(formData.feeTypeId)].amount_due),
+                        paid: formatMoney(balancesByFeeId[String(formData.feeTypeId)].amount_paid),
+                        remaining: formatMoney(balancesByFeeId[String(formData.feeTypeId)].remaining),
+                      })}
+                    </p>
+                  ) : null}
                   {feeTypes.length === 0 ? (
                     <p className="mt-1 text-xs text-amber-700">{t('finances.noFeeTypes')}</p>
                   ) : null}

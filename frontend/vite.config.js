@@ -9,8 +9,10 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
+      // Pas d'injection SW hors build de prod (évite page sombre en local)
+      injectRegister: process.env.NODE_ENV === 'production' ? 'auto' : false,
       devOptions: {
-        enabled: true,
+        enabled: false,
       },
       includeAssets: [
         'favicon.ico',
@@ -65,22 +67,24 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webp}'],
         runtimeCaching: [
           {
+            // Ne plus CacheFirst : un SW périmé servait JS/CSS morts → page sombre vide
             urlPattern: ({ request }) => request.destination === 'style'
               || request.destination === 'script'
               || request.destination === 'worker'
               || request.destination === 'font',
-            handler: 'CacheFirst',
+            handler: 'NetworkFirst',
             options: {
               cacheName: 'educore-static-assets',
+              networkTimeoutSeconds: 4,
               expiration: {
                 maxEntries: 120,
-                maxAgeSeconds: 60 * 60 * 24 * 30,
+                maxAgeSeconds: 60 * 60 * 24 * 7,
               },
             },
           },
           {
             urlPattern: ({ request }) => request.destination === 'image',
-            handler: 'CacheFirst',
+            handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'educore-images',
               expiration: {
@@ -93,4 +97,18 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          recharts: ['recharts'],
+          motion: ['framer-motion'],
+          icons: ['lucide-react'],
+        },
+      },
+    },
+  },
+  optimizeDeps: {
+    include: ['recharts', 'framer-motion'],
+  },
 })

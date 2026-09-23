@@ -81,6 +81,16 @@ export const verifyNotchPayPayment = async (reference) => {
   return data;
 };
 
+/** Direct Charge — déclenche le prompt Mobile Money (MTN / Orange). */
+export const processNotchPayPayment = async ({ reference, channel, phone }) => {
+  const { data } = await api.post('/payments/notchpay/process/', {
+    reference,
+    channel,
+    phone,
+  });
+  return data;
+};
+
 export default {
   fetchSchoolUsers,
   createSchoolUser,
@@ -93,4 +103,5 @@ export default {
   registerSchool,
   checkoutSubscription,
   verifyNotchPayPayment,
+  processNotchPayPayment,
 };

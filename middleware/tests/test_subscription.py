@@ -76,4 +76,13 @@ class SubscriptionMiddlewareTests(TestCase):
     def test_is_public_path_matches_prefixes(self):
         self.assertTrue(self.middleware._is_public_path('/api/health/'))
         self.assertTrue(self.middleware._is_public_path('/admin/schools/school/'))
+        self.assertTrue(self.middleware._is_public_path('/api/schools/subscription/'))
         self.assertFalse(self.middleware._is_public_path('/api/students/'))
+
+    def test_expired_still_allows_subscription_status_endpoint(self):
+        """Le statut abonnement reste lisible même après expiration (CTA renew)."""
+        self._subscription(days_from_now=-30)
+        self.school.refresh_from_db()
+        request = self._request(path='/api/schools/subscription/', school=self.school)
+        response = self.middleware(request)
+        self.assertEqual(response.status_code, 200)

@@ -167,7 +167,8 @@ class PayrollHourlyTests(TestCase):
         total_lignes = sum(l.montant for l in fiche.lignes_horaires.all())
         self.assertEqual(total_lignes, Decimal('15000'))
 
-    def test_fixed_mode_ignores_hours(self):
+    def test_fixed_salary_contract_uses_base_not_hours(self):
+        """Salaire_base > 0 → fiche fixe, même si des heures confirmées existent."""
         self.school.mode_paie = School.MODE_PAIE_FIXE
         self.school.save(update_fields=['mode_paie'])
         self.contrat.salaire_base = Decimal('120000')
@@ -185,11 +186,59 @@ class PayrollHourlyTests(TestCase):
             source=HeureEnseignee.SOURCE_MANUEL,
         )
         result = generate_paie_for_school(self.school, 8, 2026)
-        self.assertEqual(result['mode_paie'], 'fixe')
-        self.assertEqual(result['generated'], 1)
+        self.assertEqual(result['mode_paie'], 'mixte')
+        self.assertEqual(result['generated_fixe'], 1)
+        self.assertEqual(result['generated_horaire'], 0)
         fiche = FichePaie.objects.get(pk=result['fiche_ids'][0])
         self.assertEqual(fiche.salaire_base, Decimal('120000'))
         self.assertEqual(fiche.lignes_horaires.count(), 0)
+
+    def test_mixed_fixed_and_hourly_same_run(self):
+        """Même école : vigile (fixe) + enseignant vacation (horaire)."""
+        self.school.mode_paie = School.MODE_PAIE_FIXE
+        self.school.save(update_fields=['mode_paie'])
+        # Enseignant sans base → horaire
+        self.contrat.salaire_base = Decimal('0')
+        self.contrat.save(update_fields=['salaire_base'])
+
+        vigile = Personnel.objects.create(
+            school=self.school, matricule='VIG-1',
+            nom='Nguema', prenom='Jean', type_personnel='surveillance',
+            statut='actif',
+        )
+        Contrat.objects.create(
+            school=self.school, personnel=vigile,
+            type_contrat='cdi', statut='actif',
+            date_debut=date(2026, 1, 1),
+            salaire_base=Decimal('80000'),
+        )
+
+        HeureEnseignee.objects.create(
+            school=self.school,
+            enseignant=self.teacher,
+            matiere=self.math_f1,
+            date=date(2026, 8, 3),
+            heure_debut=time(8, 0),
+            heure_fin=time(10, 0),
+            duree_heures=Decimal('2'),
+            statut=HeureEnseignee.STATUT_CONFIRMEE,
+            source=HeureEnseignee.SOURCE_MANUEL,
+        )
+        result = generate_paie_for_school(self.school, 8, 2026)
+        self.assertEqual(result['mode_paie'], 'mixte')
+        self.assertEqual(result['periode']['debut'], '2026-08-01')
+        self.assertEqual(result['periode']['fin'], '2026-08-31')
+        self.assertGreaterEqual(result['generated_fixe'], 1)
+        self.assertGreaterEqual(result['generated_horaire'], 1)
+
+        fiche_horaire = FichePaie.objects.get(pk=result['fiche_ids_horaire'][0])
+        self.assertEqual(fiche_horaire.personnel_id, self.personnel.id)
+        self.assertEqual(fiche_horaire.salaire_base, Decimal('4000'))  # 2h × 2000
+        self.assertEqual(fiche_horaire.lignes_horaires.count(), 1)
+
+        fiche_fixe = FichePaie.objects.get(personnel=vigile, mois=8, annee=2026)
+        self.assertEqual(fiche_fixe.salaire_base, Decimal('80000'))
+        self.assertEqual(fiche_fixe.lignes_horaires.count(), 0)
 
     def test_admin_generate_heures_api(self):
         client = auth_client(self.admin, school=self.school, role='admin')

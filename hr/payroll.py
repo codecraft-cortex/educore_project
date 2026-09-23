@@ -1,9 +1,15 @@
 """
-EduCore – Paie horaire enseignants (collège / privé).
+EduCore – Paie mixte (fixe + horaire).
 
-Flux :
+Flux horaire :
   EDT hebdo → HeureEnseignee (planifiée) → confirmation enseignant
   → agrégation heures confirmées/ajustées × Matiere.taux_horaire → FichePaie
+
+Flux fixe :
+  Contrat.salaire_base (personnel non horaire : vigile, admin, titulaire…) → FichePaie
+
+generate_paie_for_school produit les deux dans le même mois civil (1er → dernier jour),
+sans basculer exclusivement sur school.mode_paie.
 """
 from __future__ import annotations
 
@@ -22,6 +28,35 @@ from .models import (
     LignePaieHoraire,
     Personnel,
 )
+
+
+def month_date_bounds(year: int, month: int) -> tuple[date, date]:
+    """Période de paie = mois civil complet (1er → dernier jour)."""
+    if not (1 <= month <= 12):
+        raise ValueError('mois doit être entre 1 et 12')
+    last = calendar.monthrange(year, month)[1]
+    return date(year, month, 1), date(year, month, last)
+
+
+def _active_contrat(school, personnel: Personnel) -> Contrat | None:
+    return (
+        Contrat.objects.for_school(school)
+        .filter(personnel=personnel, statut='actif')
+        .order_by('-date_debut')
+        .first()
+    )
+
+
+def should_use_paie_horaire(personnel: Personnel, contrat: Contrat | None) -> bool:
+    """
+    Horaire si enseignant lié à un compte et sans salaire de base fixe.
+    Contrat avec salaire_base > 0 (vigile, admin, titulaire…) → toujours fixe.
+    """
+    if not personnel.user_id:
+        return False
+    if contrat is not None and (contrat.salaire_base or Decimal('0')) > 0:
+        return False
+    return personnel.type_personnel == 'enseignant'
 
 
 def duree_heures(heure_debut: time, heure_fin: time) -> Decimal:
@@ -132,12 +167,13 @@ def adjust_heure(heure: HeureEnseignee, *, heure_debut=None, heure_fin=None, dur
 
 
 def _payable_heures_qs(school, user, mois: int, annee: int):
+    start, end = month_date_bounds(annee, mois)
     return (
         HeureEnseignee.objects.for_school(school)
         .filter(
             enseignant=user,
-            date__year=annee,
-            date__month=mois,
+            date__gte=start,
+            date__lte=end,
             statut__in=[HeureEnseignee.STATUT_CONFIRMEE, HeureEnseignee.STATUT_AJUSTEE],
         )
         .select_related('matiere', 'matiere__classe')
@@ -274,28 +310,52 @@ def build_fiche_paie_fixe(
 
 
 def generate_paie_for_school(school, mois: int, annee: int, personnel_ids=None) -> dict:
-    """Génère les fiches selon school.mode_paie pour le personnel enseignant (ou liste)."""
+    """
+    Génère les fiches du mois civil pour tout le personnel actif (ou liste).
+
+    Mixte par personne (pas un switch exclusif school.mode_paie) :
+      - fixe : Contrat.salaire_base > 0 (vigile, admin, titulaire…)
+      - horaire : enseignants sans base fixe, heures confirmées/ajustées × taux matière
+    """
+    start, end = month_date_bounds(annee, mois)
+
     qs = Personnel.objects.for_school(school).filter(is_active=True, statut='actif')
     if personnel_ids:
         qs = qs.filter(id__in=personnel_ids)
-    else:
-        qs = qs.filter(type_personnel='enseignant')
 
-    mode = getattr(school, 'mode_paie', School.MODE_PAIE_FIXE) or School.MODE_PAIE_FIXE
+    school_mode = getattr(school, 'mode_paie', School.MODE_PAIE_FIXE) or School.MODE_PAIE_FIXE
     generated = []
+    generated_fixe = []
+    generated_horaire = []
     errors = []
+
     for p in qs:
         try:
-            if mode == School.MODE_PAIE_HORAIRE:
+            contrat = _active_contrat(school, p)
+            if should_use_paie_horaire(p, contrat):
                 fiche = build_fiche_paie_horaire(school, p, mois, annee)
+                generated_horaire.append(fiche.id)
             else:
                 fiche = build_fiche_paie_fixe(school, p, mois, annee)
+                generated_fixe.append(fiche.id)
             generated.append(fiche.id)
         except ValueError as exc:
             errors.append({'personnel_id': p.id, 'error': str(exc)})
+
     return {
-        'mode_paie': mode,
+        'mode_paie': 'mixte',
+        'school_mode_paie': school_mode,
+        'periode': {
+            'debut': start.isoformat(),
+            'fin': end.isoformat(),
+            'mois': mois,
+            'annee': annee,
+        },
         'generated': len(generated),
+        'generated_fixe': len(generated_fixe),
+        'generated_horaire': len(generated_horaire),
         'fiche_ids': generated,
+        'fiche_ids_fixe': generated_fixe,
+        'fiche_ids_horaire': generated_horaire,
         'errors': errors,
     }

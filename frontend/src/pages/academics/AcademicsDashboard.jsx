@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { BookOpen, UserCheck, FileSignature, ClipboardList, Award } from 'lucide-react';
+import { BookOpen, UserCheck, FileSignature, ClipboardList, Award, Trophy } from 'lucide-react';
 import { fetchAttendanceStats } from '../../services/dashboardService';
-import { fetchBulletins, fetchNotes, fetchPeriodes } from '../../services/academicService';
-import { fetchClassesList } from '../../services/classesService';
+import { fetchAcademicsStats } from '../../services/academicService';
 
 const AcademicsDashboard = () => {
   const { t } = useTranslation();
@@ -21,18 +20,12 @@ const AcademicsDashboard = () => {
     (async () => {
       setLoading(true);
       try {
-        const [att, classesData, periodesData, notesData, bulletinsData] = await Promise.all([
+        const [att, acad] = await Promise.all([
           fetchAttendanceStats().catch(() => null),
-          fetchClassesList().catch(() => []),
-          fetchPeriodes().catch(() => []),
-          fetchNotes({ page_size: 1 }).catch(() => null),
-          fetchBulletins({ page_size: 1 }).catch(() => null),
+          // KPI globaux (toutes périodes) — ne pas filtrer sur une période inactive
+          fetchAcademicsStats({}).catch(() => null),
         ]);
         if (cancelled) return;
-
-        const classes = Array.isArray(classesData) ? classesData : classesData?.results ?? [];
-        const periodes = Array.isArray(periodesData) ? periodesData : periodesData?.results ?? [];
-        const activePeriode = periodes.find((p) => p.is_active) || periodes[0];
 
         const g = att?.global ?? att ?? {};
         const present = g.present ?? g.presents ?? 0;
@@ -43,17 +36,18 @@ const AcademicsDashboard = () => {
           ? (((absent + late) / total) * 100).toFixed(1)
           : (g.taux_presence != null ? (100 - Number(g.taux_presence)).toFixed(1) : null);
 
-        const notesCount = notesData?.count ?? notesData?.results?.length ?? 0;
-        const expectedNotes = Math.max(classes.length * (activePeriode ? 1 : 0), 1);
-        const notesPct = Math.min(100, Math.round((notesCount / expectedNotes) * 100));
-
-        const bulletinsDone = bulletinsData?.count ?? bulletinsData?.results?.length ?? 0;
+        const classesTotal = acad?.classes_total ?? 0;
+        const withNotes = acad?.classes_with_notes ?? 0;
+        const withBulletins = acad?.classes_with_bulletins ?? 0;
+        const notesPct = classesTotal > 0
+          ? Math.min(100, Math.round((withNotes / classesTotal) * 100))
+          : 0;
 
         setStats({
           absenceRate,
-          notesPct: notesData ? notesPct : null,
-          bulletins: `${bulletinsDone} / ${classes.length || 0}`,
-          classesTotal: classes.length,
+          notesPct: acad ? notesPct : null,
+          bulletins: acad ? `${withBulletins} / ${classesTotal}` : null,
+          classesTotal,
         });
       } finally {
         if (!cancelled) setLoading(false);
@@ -143,6 +137,14 @@ const AcademicsDashboard = () => {
           </div>
           <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.honorRollTitle')}</h3>
           <p className="text-sm text-gray-500">{t('academics.honorRollCardDesc')}</p>
+        </Link>
+
+        <Link to="/academics/teacher-performance" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
+          <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
+            <Trophy className="w-6 h-6" />
+          </div>
+          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.teacherKpiTitle')}</h3>
+          <p className="text-sm text-gray-500">{t('academics.teacherKpiCardDesc')}</p>
         </Link>
       </div>
     </div>

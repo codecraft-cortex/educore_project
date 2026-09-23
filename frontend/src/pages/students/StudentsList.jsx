@@ -10,21 +10,21 @@ import {
   ResponsiveContainer, PieChart, Pie, Cell, Tooltip,
   BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from 'recharts';
+import { CHART, chartTooltipProps, axisTick } from '../../components/charts/chartTheme';
 import ExportMenu from '../../components/ExportMenu';
-import ImportExcelButton from '../../components/ImportExcelButton';
 import {
   fetchStudents,
   exportStudentsFile,
-  importStudentsFile,
-  downloadStudentsImportTemplate,
   deleteStudent,
 } from '../../services/studentService';
 import { fetchClasses, fetchDashboard } from '../../services/dashboardService';
+import { fetchFeeTypes } from '../../services/financeService';
 import { useAuth } from '../../context/AuthContext';
-import { dateLocaleFromI18n, downloadBlob } from '../../utils/format';
+import { dateLocaleFromI18n, readApiError } from '../../utils/format';
 
-const CHART_COLORS = ['#4F46E5', '#10B981', '#F59E0B', '#06B6D4', '#EC4899', '#8B5CF6'];
+const CHART_COLORS = CHART.palette;
 const FILTER_ALL = '__all__';
+const PAGE_SIZE = 25;
 
 const PAYMENT_STATUS_KEYS = {
   'À jour': 'paymentUpToDate',
@@ -49,8 +49,14 @@ const StudentsList = () => {
   const canManageStudents = effectiveRole === 'admin';
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filterClass, setFilterClass] = useState(FILTER_ALL);
   const [filterStatus, setFilterStatus] = useState(FILTER_ALL);
+  const [filterPayment, setFilterPayment] = useState(FILTER_ALL);
+  const [payableFees, setPayableFees] = useState([]);
+  const [page, setPage] = useState(1);
+  const [listTotal, setListTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -58,54 +64,52 @@ const StudentsList = () => {
   const [classesList, setClassesList] = useState([]);
   const [classDistribution, setClassDistribution] = useState([]);
   const [genderData, setGenderData] = useState([]);
-  const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [kpis, setKpis] = useState({
     total: 0,
-    active: 0,
+    paidUp: 0,
     pending: 0,
     totalClasses: 0,
+    newThisMonth: 0,
   });
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, filterClass, filterStatus, filterPayment]);
+
+  const loadMeta = useCallback(async () => {
     try {
-      const [studentsData, classesData, dashData] = await Promise.all([
-        fetchStudents({ page_size: 100 }).catch(() => null),
+      const [classesData, dashData, feesData] = await Promise.all([
         fetchClasses().catch(() => []),
         fetchDashboard().catch(() => null),
+        fetchFeeTypes({ payable: true, active: true }).catch(() => []),
       ]);
-
       const classes = Array.isArray(classesData)
         ? classesData
         : classesData?.results ?? [];
       setClassesList(classes);
 
-      if (studentsData && studentsData.results) {
-        const mapped = studentsData.results.map((s) => ({
-          id: s.id,
-          matricule: s.matricule,
-          firstName: s.prenom,
-          lastName: s.nom,
-          class: s.classe_nom || s.classe?.nom || null,
-          gender: s.sexe || 'M',
-          status: s.status || 'active',
-          paymentStatus: s.payment_status || null,
-          average: s.moyenne_generale || null,
-        }));
-        setStudents(mapped);
-      }
+      const fees = Array.isArray(feesData) ? feesData : feesData?.results || [];
+      setPayableFees(fees.filter((f) => f.is_active !== false));
 
       if (dashData?.eleves) {
         const total = dashData.eleves.total || 0;
+        const pending = dashData.creances?.eleves_sans_paiement ?? 0;
+        const paidUp = dashData.creances?.eleves_ayant_paye
+          ?? Math.max(0, total - pending);
         const sexe = dashData.eleves.repartition_sexe || {};
         setKpis({
           total,
-          active: total,
-          pending: dashData.creances?.eleves_sans_paiement || 0,
+          paidUp,
+          pending,
           totalClasses: dashData.eleves.total_classes || 0,
+          newThisMonth: dashData.eleves.nouveaux_ce_mois || 0,
         });
         const levels = dashData.eleves.repartition_classes || [];
         setClassDistribution(
@@ -121,15 +125,67 @@ const StudentsList = () => {
         ].filter((g) => g.value > 0));
       }
     } catch {
+      /* KPIs optionnels */
+    }
+  }, []);
+
+  const loadStudents = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      let classeId = '';
+      if (filterClass !== FILTER_ALL) {
+        const match = classesList.find((c) => (c.nom || c.name) === filterClass);
+        if (match?.id) classeId = match.id;
+      }
+      const studentsData = await fetchStudents({
+        search: debouncedSearch,
+        classeId,
+        status: filterStatus === FILTER_ALL ? '' : filterStatus,
+        paymentFilter: filterPayment === FILTER_ALL ? '' : filterPayment,
+        page,
+        pageSize: PAGE_SIZE,
+        lang: i18n.language,
+      });
+      if (studentsData?.results) {
+        setStudents(studentsData.results.map((s) => ({
+          id: s.id,
+          matricule: s.matricule,
+          firstName: s.prenom,
+          lastName: s.nom,
+          class: s.classe_nom || s.classe?.nom || null,
+          gender: s.sexe || 'M',
+          status: s.status || 'active',
+          paymentStatus: s.payment_status || null,
+          average: s.moyenne_generale || null,
+        })));
+        setListTotal(studentsData.count ?? studentsData.results.length);
+        setTotalPages(Math.max(1, studentsData.pages || 1));
+      } else {
+        setStudents([]);
+        setListTotal(0);
+        setTotalPages(1);
+      }
+    } catch {
       setError(t('errors.serverConnection'));
+      setStudents([]);
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, i18n.language, page, debouncedSearch, filterClass, filterStatus, filterPayment, classesList]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadMeta();
+  }, [loadMeta]);
+
+  useEffect(() => {
+    loadStudents();
+  }, [loadStudents]);
+
+  const reloadAll = useCallback(async () => {
+    await loadMeta();
+    await loadStudents();
+  }, [loadMeta, loadStudents]);
 
   const EXPORT_FORMATS = {
     excel: { ext: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
@@ -150,56 +206,35 @@ const StudentsList = () => {
       }
       if (searchTerm.trim()) filters.search = searchTerm.trim();
       if (filterStatus !== FILTER_ALL) filters.status = filterStatus;
+      if (filterPayment !== FILTER_ALL) filters.payment_filter = filterPayment;
+      filters.lang = i18n.language;
 
       const blob = await exportStudentsFile(filters, format);
+      if (blob instanceof Blob && blob.type && blob.type.includes('application/json')) {
+        const msg = await readApiError({ response: { data: blob } }, t('errors.exportFailed'));
+        throw new Error(msg);
+      }
       const meta = EXPORT_FORMATS[format] || EXPORT_FORMATS.excel;
       const url = window.URL.createObjectURL(new Blob([blob], { type: meta.mime }));
       const link = document.createElement('a');
       link.href = url;
+      const prefix = i18n.language?.startsWith('en') ? 'student_list' : 'liste_eleves';
       link.setAttribute(
         'download',
-        `liste_eleves_${new Date().toISOString().slice(0, 10)}.${meta.ext}`,
+        `${prefix}_${new Date().toISOString().slice(0, 10)}.${meta.ext}`,
       );
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-    } catch {
-      alert(t('errors.exportFailed'));
+    } catch (err) {
+      const msg = await readApiError(err, t('errors.exportFailed'));
+      alert(msg);
     } finally {
       setExporting(false);
     }
   };
 
-  const handleImportStudents = async (file) => {
-    const formData = new FormData();
-    formData.append('fichier', file);
-    if (filterClass !== FILTER_ALL) {
-      const match = classesList.find((c) => (c.nom || c.name) === filterClass);
-      if (match?.id) formData.append('classe_id', String(match.id));
-    }
-
-    setImporting(true);
-    try {
-      const result = await importStudentsFile(formData);
-      alert(formatImportResultMessage(result, t));
-      await loadData();
-    } catch (err) {
-      const data = err?.response?.data;
-      const msg =
-        data?.error
-        || data?.fichier?.[0]
-        || t('students.importFailed');
-      alert(msg);
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  const handleDownloadStudentsTemplate = async () => {
-    const blob = await downloadStudentsImportTemplate();
-    downloadBlob(blob, 'template_import_eleves.xlsx');
-  };
 
   const handleDelete = async (student) => {
     const name = `${student.firstName} ${student.lastName}`.trim();
@@ -209,8 +244,7 @@ const StudentsList = () => {
     setDeletingId(student.id);
     try {
       await deleteStudent(student.id);
-      setStudents((prev) => prev.filter((s) => s.id !== student.id));
-      await loadData();
+      await reloadAll();
     } catch (err) {
       alert(err?.response?.data?.error || t('students.deleteFailed'));
     } finally {
@@ -235,13 +269,14 @@ const StudentsList = () => {
     return key ? t(`students.${key}`) : status;
   };
 
-  const filteredStudents = students.filter((student) => {
-    const searchString = `${student.firstName} ${student.lastName} ${student.matricule}`.toLowerCase();
-    const matchesSearch = searchString.includes(searchTerm.toLowerCase());
-    const matchesClass = filterClass === FILTER_ALL || student.class === filterClass;
-    const matchesStatus = filterStatus === FILTER_ALL || student.status === filterStatus;
-    return matchesSearch && matchesClass && matchesStatus;
-  });
+  const rangeFrom = listTotal === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeTo = Math.min(page * PAGE_SIZE, listTotal);
+
+  const pageNumbers = (() => {
+    if (totalPages <= 5) return Array.from({ length: totalPages }, (_, i) => i + 1);
+    const pages = new Set([1, totalPages, page, page - 1, page + 1].filter((p) => p >= 1 && p <= totalPages));
+    return [...pages].sort((a, b) => a - b);
+  })();
 
   const getStatusBadge = (status) => {
     const label = getStatusLabel(status);
@@ -274,8 +309,9 @@ const StudentsList = () => {
   };
 
   const totalCount = kpis.total || 0;
-  const activeCount = kpis.active || 0;
+  const regularizedCount = kpis.paidUp || 0;
   const pendingCount = kpis.pending || 0;
+  const newThisMonth = kpis.newThisMonth || 0;
   const totalClassesCount = kpis.totalClasses || 0;
 
   return (
@@ -293,17 +329,6 @@ const StudentsList = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {canManageStudents ? (
-            <ImportExcelButton
-              label={t('students.importExcel')}
-              importingLabel={t('students.importing')}
-              templateLabel={t('common.importTemplate')}
-              hint={t('students.importHint')}
-              disabled={importing}
-              onImport={handleImportStudents}
-              onDownloadTemplate={handleDownloadStudentsTemplate}
-            />
-          ) : null}
           <ExportMenu
             label={exporting ? t('students.exporting') : t('students.export')}
             exporting={exporting}
@@ -332,7 +357,7 @@ const StudentsList = () => {
             <AlertCircle className="w-4 h-4 text-amber-600" />
             <span>{error}</span>
           </div>
-          <button onClick={loadData} className="flex items-center gap-1 font-semibold text-amber-900 hover:underline">
+          <button onClick={reloadAll} className="flex items-center gap-1 font-semibold text-amber-900 hover:underline">
             <RefreshCw className="w-3.5 h-3.5" /> {t('common.retry')}
           </button>
         </div>
@@ -345,7 +370,7 @@ const StudentsList = () => {
             {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{totalCount.toLocaleString(dateLocale)}</h3>}
             <div className="mt-2 flex items-center text-xs text-emerald-600 font-medium">
               <TrendingUp className="w-3.5 h-3.5 mr-1" />
-              {t('students.activeThisMonth')}
+              {t('students.newThisMonth', { count: newThisMonth })}
             </div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-indigo-400 flex items-center justify-center text-white shadow-md shadow-indigo-200">
@@ -355,9 +380,9 @@ const StudentsList = () => {
 
         <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
           <div>
-            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{t('students.kpiActive')}</p>
-            {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{activeCount.toLocaleString(dateLocale)}</h3>}
-            <p className="text-xs text-gray-400 mt-2">{t('students.regularized')}</p>
+            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{t('students.kpiRegularized')}</p>
+            {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{regularizedCount.toLocaleString(dateLocale)}</h3>}
+            <p className="text-xs text-gray-400 mt-2">{t('students.regularizedHint')}</p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white shadow-md shadow-emerald-200">
             <UserCheck className="w-6 h-6" />
@@ -400,23 +425,14 @@ const StudentsList = () => {
           </div>
           <div style={{ width: '100%', height: 250 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={classDistribution} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F3F4F6" />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} />
+              <BarChart data={classDistribution} margin={{ top: 10, right: 10, left: -12, bottom: 0 }} barCategoryGap="28%">
+                <CartesianGrid strokeDasharray="0" vertical={false} stroke={CHART.grid} />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
+                <YAxis axisLine={false} tickLine={false} tick={axisTick} />
                 <Tooltip
-                  formatter={(value) => [`${value} ${t('dashboard.studentsTooltip')}`, t('students.headcountLabel')]}
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: '1px solid #E2E8F0',
-                    background: '#FFFFFF',
-                    boxShadow: '0 10px 25px rgba(0,0,0,0.1)',
-                    color: '#0F172A',
-                  }}
-                  labelStyle={{ color: '#0F172A', fontWeight: 600 }}
-                  itemStyle={{ color: '#334155' }}
+                  {...chartTooltipProps((value) => [`${value} ${t('dashboard.studentsTooltip')}`, t('students.headcountLabel')])}
                 />
-                <Bar dataKey="count" radius={[8, 8, 0, 0]}>
+                <Bar dataKey="count" radius={CHART.barRadiusTop} barSize={CHART.barSize} maxBarSize={36}>
                   {classDistribution.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
@@ -437,16 +453,18 @@ const StudentsList = () => {
                 <Pie
                   data={genderData}
                   cx="50%" cy="50%"
-                  innerRadius={55}
-                  outerRadius={80}
-                  paddingAngle={4}
+                  innerRadius={CHART.pieInner}
+                  outerRadius={CHART.pieOuter}
+                  paddingAngle={CHART.piePad}
                   dataKey="value"
+                  stroke="#fff"
+                  strokeWidth={3}
                 >
                   {genderData.map((entry, index) => (
                     <Cell key={`gender-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(value) => [`${value} ${t('dashboard.studentsTooltip')}`, t('common.total')]} />
+                <Tooltip {...chartTooltipProps((value) => [`${value} ${t('dashboard.studentsTooltip')}`, t('common.total')])} />
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
@@ -516,6 +534,33 @@ const StudentsList = () => {
                 <option value="expelled">{t('students.statusExpelled')}</option>
               </select>
             </div>
+
+            <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-3 py-1.5 shadow-sm max-w-xs">
+              <span className="text-xs text-gray-500 font-medium whitespace-nowrap">{t('students.filterPayment')}</span>
+              <select
+                className="text-xs font-semibold text-gray-800 bg-transparent focus:outline-none cursor-pointer min-w-0 truncate"
+                value={filterPayment}
+                onChange={(e) => setFilterPayment(e.target.value)}
+              >
+                <option value={FILTER_ALL}>{t('students.allPaymentFilters')}</option>
+                <option value="debtor">{t('students.paymentDebtors')}</option>
+                <option value="clear">{t('students.paymentClear')}</option>
+                <option value="inscription_unpaid">{t('students.inscriptionUnpaid')}</option>
+                <option value="inscription_paid">{t('students.inscriptionPaid')}</option>
+                <option value="unpaid">{t('students.paymentUnpaid')}</option>
+                <option value="late">{t('students.paymentLate')}</option>
+                {payableFees.map((fee) => (
+                  <React.Fragment key={fee.id}>
+                    <option value={`fee_unpaid:${fee.id}`}>
+                      {t('students.feeUnpaid', { name: fee.display_name || fee.name })}
+                    </option>
+                    <option value={`fee_paid:${fee.id}`}>
+                      {t('students.feePaid', { name: fee.display_name || fee.name })}
+                    </option>
+                  </React.Fragment>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
@@ -555,8 +600,8 @@ const StudentsList = () => {
                     <td className="px-6 py-4 text-right"><Skeleton w={50} h={16} /></td>
                   </tr>
                 ))
-              ) : filteredStudents.length > 0 ? (
-                filteredStudents.map((student) => (
+              ) : students.length > 0 ? (
+                students.map((student) => (
                   <tr key={student.id} className="hover:bg-gray-50/80 transition-colors">
                     <td className="px-6 py-4 whitespace-nowrap text-xs font-mono font-bold text-gray-700">
                       {student.matricule}
@@ -635,13 +680,46 @@ const StudentsList = () => {
 
         <div className="bg-white px-6 py-4 flex items-center justify-between border-t border-gray-100 text-xs text-gray-500">
           <div>
-            {t('common.displaying', { shown: filteredStudents.length, total: students.length })}
+            {t('common.displayingRange', { from: rangeFrom, to: rangeTo, total: listTotal })}
           </div>
-          <div className="flex gap-1">
-            <button className="px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-600 transition-colors">{t('common.previous')}</button>
-            <button className="px-3 py-1.5 rounded-lg bg-primary text-white font-semibold">1</button>
-            <button className="px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-600 transition-colors">2</button>
-            <button className="px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-600 transition-colors">{t('common.next')}</button>
+          <div className="flex gap-1 items-center">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {t('common.previous')}
+            </button>
+            {pageNumbers.map((n, idx) => {
+              const prev = pageNumbers[idx - 1];
+              const showEllipsis = prev != null && n - prev > 1;
+              return (
+                <React.Fragment key={n}>
+                  {showEllipsis ? <span className="px-1 text-gray-400">…</span> : null}
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => setPage(n)}
+                    className={
+                      n === page
+                        ? 'px-3 py-1.5 rounded-lg bg-primary text-white font-semibold'
+                        : 'px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-600 transition-colors'
+                    }
+                  >
+                    {n}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+            <button
+              type="button"
+              disabled={page >= totalPages || loading}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {t('common.next')}
+            </button>
           </div>
         </div>
       </div>

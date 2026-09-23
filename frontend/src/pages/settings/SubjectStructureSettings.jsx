@@ -13,13 +13,6 @@ import {
   updateMatiere,
   assignTeacherBulk,
 } from '../../services/subjectService';
-import {
-  downloadMatieresTemplate,
-  importMatieresFile,
-} from '../../services/academicService';
-import ImportExcelButton from '../../components/ImportExcelButton';
-import { formatImportResultMessage } from '../../services/excelImportService';
-import { downloadBlob } from '../../utils/format';
 import { localizedLabel, localizedMatiereName } from '../../utils/localizedLabel';
 
 const CATEGORY_ORDER = [
@@ -180,6 +173,13 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
     }
   };
 
+  const assignableSubjects = useMemo(() => {
+    const offered = subjects.filter((s) => selected.has(s.id));
+    if (offered.length > 0) return offered;
+    // Fallback: catalogue complet si les offres ne sont pas encore synchronisées
+    return subjects;
+  }, [subjects, selected]);
+
   const teacherLabel = (u) => (
     u.first_name || u.last_name
       ? `${u.first_name || ''} ${u.last_name || ''}`.trim()
@@ -236,27 +236,6 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
             </p>
           )}
         </div>
-        {isAdmin ? (
-          <ImportExcelButton
-            label={t('common.importExcel')}
-            importingLabel={t('common.importing')}
-            templateLabel={t('common.importTemplate')}
-            onImport={async (file) => {
-              try {
-                const result = await importMatieresFile(file);
-                alert(formatImportResultMessage(result, t));
-                if (classeId) await loadClasse(classeId);
-              } catch (err) {
-                const data = err?.response?.data;
-                alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-              }
-            }}
-            onDownloadTemplate={async () => {
-              const blob = await downloadMatieresTemplate();
-              downloadBlob(blob, 'template_import_matieres.xlsx');
-            }}
-          />
-        ) : null}
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -477,10 +456,15 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
               className="block w-full max-w-md px-3 py-2 border border-gray-300 rounded-lg sm:text-sm"
             >
               <option value="">{t('common.select')}</option>
-              {subjects.filter((s) => selected.has(s.id)).map((s) => (
+              {assignableSubjects.map((s) => (
                 <option key={s.id} value={s.id}>{localizedLabel(s, lang)}</option>
               ))}
             </select>
+            {assignableSubjects.length === 0 ? (
+              <p className="mt-1 text-xs text-amber-600">{t('settings.noSubjectsForAssign')}</p>
+            ) : selected.size === 0 ? (
+              <p className="mt-1 text-xs text-amber-600">{t('settings.saveOffersFirstHint')}</p>
+            ) : null}
           </div>
           <div>
             <p className="text-sm font-medium text-gray-700 mb-2">{t('settings.teachers')}</p>

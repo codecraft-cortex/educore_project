@@ -6,6 +6,7 @@ from .views import (
     TeacherDashboardView,
     FinanceChartView,
     AttendanceStatsView,
+    TeacherPerformanceStatsView,
     AlertesView,
 )
 
@@ -21,6 +22,7 @@ urlpatterns = [
     # Graphiques
     path('charts/finances/',  FinanceChartView.as_view(),          name='chart-finances'),
     path('stats/presences/',  AttendanceStatsView.as_view(),       name='stats-presences'),
+    path('stats/enseignants/', TeacherPerformanceStatsView.as_view(), name='stats-enseignants'),
 
     # Alertes
     path('alertes/',          AlertesView.as_view(),               name='alertes'),

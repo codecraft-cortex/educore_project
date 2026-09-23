@@ -134,16 +134,23 @@ export function printOfflineReceipt({
   <meta charset="utf-8" />
   <title>${esc(receiptNumber)} — ${esc(L.receipt)}</title>
   <style>
-    @page { size: A5; margin: 10mm; }
+    /* A4 paysage — contenu sur la moitié gauche (2 reçus / feuille) */
+    @page { size: A4 landscape; margin: 9mm; }
     * { box-sizing: border-box; }
     body {
       font-family: Helvetica, Arial, sans-serif;
       color: #111827;
       margin: 0;
-      padding: 12px;
-      font-size: 11px;
+      padding: 8px;
+      font-size: 10px;
     }
-    .sheet { max-width: 148mm; margin: 0 auto; }
+    .sheet {
+      max-width: 48%;
+      margin: 0;
+      padding-right: 12px;
+      border-right: 1px dashed #9CA3AF;
+    }
+
     .header {
       display: grid;
       grid-template-columns: 56px 1fr;

@@ -39,6 +39,11 @@ class CustomUser(AbstractUser):
     role        = models.CharField(max_length=20, choices=ROLE_CHOICES, default='readonly')
     phone       = models.CharField(max_length=20, blank=True)
     is_verified = models.BooleanField(default=False)
+    deleted_at  = models.DateTimeField(
+        null=True, blank=True,
+        verbose_name="Supprimé le",
+        help_text="Soft-delete : compte marqué comme supprimé (distinct de suspendu).",
+    )
 
     objects = CustomUserManager()
 

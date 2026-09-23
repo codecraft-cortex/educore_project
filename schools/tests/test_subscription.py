@@ -147,6 +147,21 @@ class ParrainageTests(TestCase):
         self.assertTrue(ok)
         self.parrain.refresh_from_db()
         self.assertTrue(self.parrain.has_referral_bonus)
+        sub = make_sub(self.parrain, first=False)
+        plans = sub.get_available_plans()
+        self.assertTrue(plans['classic_12']['is_promo'])
+        self.assertEqual(plans['classic_12']['price'], 100_000)
+
+    def test_early_adopter_sans_bonus_parrainage_pas_de_promo(self):
+        """Early adopter seul → annuel standard 120k, pas le bonus parrainage."""
+        school = make_school("Early Alone", "early-alone")
+        school.is_early_adopter = True
+        school.has_referral_bonus = False
+        school.save(update_fields=['is_early_adopter', 'has_referral_bonus'])
+        sub = make_sub(school, first=False)
+        plans = sub.get_available_plans()
+        self.assertFalse(plans['classic_12']['is_promo'])
+        self.assertEqual(plans['classic_12']['price'], 120_000)
 
     def test_barre_progression(self):
         Referral.apply_referral(self.parrain.referral_code, self.ecole1)
@@ -155,6 +170,28 @@ class ParrainageTests(TestCase):
         progress = self.parrain.referral_progress
         self.assertEqual(progress['count'], 2)
         self.assertEqual(progress['percent'], 67)
+
+    def test_sync_apres_creation_directe_admin(self):
+        """Parrainages créés hors apply_referral (ex. admin) doivent compter."""
+        Referral.objects.create(referrer=self.parrain, referred=self.ecole1, is_valid=True)
+        Referral.objects.create(referrer=self.parrain, referred=self.ecole2, is_valid=True)
+        Referral.objects.create(referrer=self.parrain, referred=self.ecole3, is_valid=True)
+        self.parrain.refresh_from_db()
+        self.assertEqual(self.parrain.referral_count, 3)
+        progress = self.parrain.referral_progress
+        self.assertEqual(progress['count'], 3)
+        self.assertTrue(progress['ready_to_claim'])
+
+    def test_heal_compteur_desynchronise(self):
+        Referral.objects.create(referrer=self.parrain, referred=self.ecole1, is_valid=True)
+        # Simule un compteur obsolète
+        School.objects.filter(pk=self.parrain.pk).update(referral_count=0)
+        self.parrain.refresh_from_db()
+        self.assertEqual(self.parrain.referral_count, 0)
+        progress = self.parrain.referral_progress
+        self.assertEqual(progress['count'], 1)
+        self.parrain.refresh_from_db()
+        self.assertEqual(self.parrain.referral_count, 1)
 
 
 class EarlyAdopterTests(TestCase):

@@ -4,6 +4,7 @@
  */
 
 export const LANGUAGE_STORAGE_KEY = 'educore:language:v1';
+export const LANGUAGE_EXPLICIT_KEY = 'educore:language:explicit:v1';
 
 /** @typedef {'fr' | 'en'} LanguageCode */
 
@@ -93,4 +94,33 @@ export function writeStoredLanguage(code) {
   } catch {
     /* ignore */
   }
+}
+
+export function isLanguageExplicit() {
+  try {
+    return localStorage.getItem(LANGUAGE_EXPLICIT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markLanguageExplicit(explicit = true) {
+  try {
+    if (explicit) localStorage.setItem(LANGUAGE_EXPLICIT_KEY, '1');
+    else localStorage.removeItem(LANGUAGE_EXPLICIT_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Langue UI obligatoire selon education_system de l'école.
+ * Anglophone → en ; francophone / technique / bilingue / vide → fr.
+ */
+export function languageFromSchool(school) {
+  const system = String(school?.education_system || '').toLowerCase();
+  if (system === 'en' || system === 'anglophone' || system === 'english') {
+    return 'en';
+  }
+  return 'fr';
 }

@@ -15,13 +15,44 @@ class UserSchoolInline(admin.TabularInline):
 
 @admin.register(CustomUser)
 class CustomUserAdmin(UserAdmin):
-    list_display = ['username', 'email', 'role', 'is_active']
-    list_filter = ['role', 'is_active']
+    list_display = [
+        'username', 'email', 'role', 'is_staff', 'is_superuser', 'is_active',
+    ]
+    list_filter = ['role', 'is_staff', 'is_superuser', 'is_active']
     search_fields = ['username', 'email', 'first_name', 'last_name']
     fieldsets = UserAdmin.fieldsets + (
-        ('EduCore', {'fields': ('role', 'phone', 'is_verified')}),
+        ('EduCore', {
+            'fields': ('role', 'phone', 'is_verified'),
+            'description': (
+                'Pour accéder à /admin/ Django : role = Super Administrateur EduCore '
+                'ET cases « Staff status » + « Superuser status » cochées '
+                '(activées automatiquement à l’enregistrement si role = super_admin). '
+                'Le dashboard SPA Super Admin n’exige que role = super_admin.'
+            ),
+        }),
+    )
+    add_fieldsets = UserAdmin.add_fieldsets + (
+        ('EduCore', {
+            'classes': ('wide',),
+            'fields': ('role', 'phone'),
+        }),
     )
     inlines = [UserSchoolInline]
+
+    def save_model(self, request, obj, form, change):
+        if obj.role == 'super_admin':
+            obj.is_staff = True
+            obj.is_superuser = True
+        super().save_model(request, obj, form, change)
+
+    def save_formset(self, request, form, formset, change):
+        super().save_formset(request, form, formset, change)
+        # Re-sync after inlines in case role was set on add
+        obj = form.instance
+        if obj.pk and obj.role == 'super_admin' and (not obj.is_staff or not obj.is_superuser):
+            obj.is_staff = True
+            obj.is_superuser = True
+            obj.save(update_fields=['is_staff', 'is_superuser'])
 
 
 @admin.register(UserSchool)
@@ -67,7 +98,7 @@ class PasswordResetTicketAdmin(admin.ModelAdmin):
 
 
 def _educore_admin_has_permission(request):
-    """Django /admin/ réservé au superadmin plateforme."""
+    """Django /admin/ réservé au superadmin plateforme (staff + role)."""
     user = request.user
     return bool(
         user.is_active

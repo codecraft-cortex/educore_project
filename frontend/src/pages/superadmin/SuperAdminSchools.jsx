@@ -198,6 +198,7 @@ const SuperAdminSchools = () => {
               <tr className="text-left text-slate-500 border-b border-slate-100">
                 <th className="px-4 py-3 font-medium">{t('superadmin.colSchool')}</th>
                 <th className="px-4 py-3 font-medium">{t('settings.city')}</th>
+                <th className="px-4 py-3 font-medium">{t('superadmin.colEducationSystem')}</th>
                 <th className="px-4 py-3 font-medium">{t('superadmin.colPlan')}</th>
                 <th className="px-4 py-3 font-medium">{t('superadmin.colStatus')}</th>
                 <th className="px-4 py-3 font-medium">{t('superadmin.colExpiry')}</th>
@@ -220,6 +221,11 @@ const SuperAdminSchools = () => {
                       ) : null}
                     </td>
                     <td className="px-4 py-3">{school.city || '—'}</td>
+                    <td className="px-4 py-3">
+                      {school.education_system_display
+                        || school.education_system
+                        || '—'}
+                    </td>
                     <td className="px-4 py-3">{planLabel(sub?.plan)}</td>
                     <td className="px-4 py-3"><StatusBadge school={school} /></td>
                     <td className="px-4 py-3">

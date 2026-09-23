@@ -102,7 +102,13 @@ export const updateSuperAdminTicket = async (id, payload) => {
 
 export const fetchPasswordResetTickets = async (params = {}) => {
   const { data } = await api.get('/superadmin/password-resets/', { params });
-  return data;
+  if (Array.isArray(data)) return data;
+  return data?.results || [];
+};
+
+export const fetchPasswordResetPendingCount = async () => {
+  const { data } = await api.get('/superadmin/password-resets/', { params: { summary: 1 } });
+  return data?.pending_count ?? 0;
 };
 
 export const updatePasswordResetTicket = async (id, payload) => {

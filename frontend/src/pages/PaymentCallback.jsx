@@ -82,6 +82,14 @@ export default function PaymentCallback() {
             )}
             <Link
               to="/login"
+              state={{
+                username: state.data?.admin_username || undefined,
+                message: state.data?.school?.name
+                  ? t('payment.loginPrefillWithSchool', {
+                      school: state.data.school.name,
+                    })
+                  : t('payment.successBody'),
+              }}
               className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg bg-primary text-white font-medium"
             >
               {t('payment.goLogin')}

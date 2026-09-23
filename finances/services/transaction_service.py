@@ -379,6 +379,7 @@ class TransactionService:
 
             if tx.previous_hash != previous_hash:
                 errors.append({
+                    "transaction_id": tx.id,
                     "receipt": tx.receipt_number,
                     "error": "Rupture de chaîne détectée",
                     "expected_previous": previous_hash,
@@ -388,18 +389,21 @@ class TransactionService:
             recalculated = TransactionService.recalculate_hash(tx)
             if recalculated != tx.hash:
                 errors.append({
+                    "transaction_id": tx.id,
                     "receipt": tx.receipt_number,
                     "error": "Hash invalide — données modifiées en base",
                 })
 
             if tx.payload_json and tx.payload_json != TransactionService.hash_input_from_tx(tx):
                 errors.append({
+                    "transaction_id": tx.id,
                     "receipt": tx.receipt_number,
                     "error": "payload_json incohérent avec la formule de hash",
                 })
 
             if not TransactionService._verify_signature(tx.hash, tx.signature):
                 errors.append({
+                    "transaction_id": tx.id,
                     "receipt": tx.receipt_number,
                     "error": "Signature RSA invalide",
                 })

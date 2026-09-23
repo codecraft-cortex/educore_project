@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { fetchClassesList } from '../../services/classesService';
 import {
   downloadHonorRollPdf,
+  downloadHonorRollBulkPdf,
   fetchHonorRollAwards,
   fetchHonorRollEligible,
   fetchPeriodes,
@@ -29,6 +30,7 @@ const HonorRoll = () => {
   const [awards, setAwards] = useState([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
@@ -63,9 +65,8 @@ const HonorRoll = () => {
       setEligible(rows);
       setSelected(rows.map((r) => r.student_id));
       setHint(data.hint || '');
-      if (rows[0]?.suggested_reason && !reason) {
-        setReason(rows[0].suggested_reason);
-      }
+      // Ne jamais préremplir avec le motif du 1er élève (sinon même reason pour tous)
+      setReason('');
     } catch (err) {
       setError(err.response?.data?.error || t('errors.loadFailed'));
       setEligible([]);
@@ -107,13 +108,16 @@ const HonorRoll = () => {
     setMessage('');
     setError('');
     try {
+      const custom = reason.trim();
       const result = await issueHonorRoll({
         classe_id: Number(classeId),
         periode_id: Number(periodeId),
         criterion,
         top_n: Number(topN),
         min_average: Number(minAverage),
-        reason: reason.trim(),
+        // Motif personnalisé par élève sauf texte libre partagé saisi
+        reason: custom,
+        shared_reason: Boolean(custom),
         student_ids: selected,
       });
       setMessage(result.message || t('academics.honorRollIssued', { count: result.issued }));
@@ -131,6 +135,26 @@ const HonorRoll = () => {
       downloadBlob(blob, `tableau-honneur-${award.student_matricule || award.id}.pdf`);
     } catch {
       setError(t('errors.downloadFailed'));
+    }
+  };
+
+  const handleBulkDownload = async () => {
+    if (!classeId || !periodeId || awards.length === 0) return;
+    setBulkBusy(true);
+    setError('');
+    try {
+      const blob = await downloadHonorRollBulkPdf({
+        classeId: Number(classeId),
+        periodeId: Number(periodeId),
+      });
+      const cls = classes.find((c) => String(c.id) === String(classeId));
+      const per = periodes.find((p) => String(p.id) === String(periodeId));
+      const name = `tableaux_honneur_${(cls?.nom || 'classe').replace(/\s+/g, '_')}_${(per?.nom || 'periode').replace(/\s+/g, '_')}.pdf`;
+      downloadBlob(blob, name);
+    } catch {
+      setError(t('errors.downloadFailed'));
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -184,7 +208,7 @@ const HonorRoll = () => {
               onChange={(e) => setPeriodeId(e.target.value)}
             >
               {periodes.map((p) => (
-                <option key={p.id} value={p.id}>{p.nom}</option>
+                <option key={p.id} value={p.id}>{p.nom_display || p.nom}</option>
               ))}
             </select>
           </label>
@@ -300,7 +324,7 @@ const HonorRoll = () => {
                   <td className="px-4 py-2">
                     {row.rang != null ? `${row.rang}${row.effectif_classe ? `/${row.effectif_classe}` : ''}` : '—'}
                   </td>
-                  <td className="px-4 py-2">{row.mention || '—'}</td>
+                  <td className="px-4 py-2">{row.mention_display || row.mention || '—'}</td>
                 </tr>
               ))}
               {!loading && !eligible.length ? (
@@ -316,10 +340,19 @@ const HonorRoll = () => {
       </div>
 
       <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden">
-        <div className="px-5 py-3 border-b border-gray-100">
+        <div className="px-5 py-3 border-b border-gray-100 flex items-center justify-between gap-3 flex-wrap">
           <h2 className="font-semibold text-gray-900">
             {t('academics.honorRollIssuedList')} ({awards.length})
           </h2>
+          <button
+            type="button"
+            onClick={handleBulkDownload}
+            disabled={bulkBusy || busy || !classeId || !periodeId || awards.length === 0}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-gray-200 text-sm font-medium hover:bg-gray-50 disabled:opacity-50"
+          >
+            {bulkBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+            {t('academics.downloadClassHonorRoll')}
+          </button>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

@@ -12,6 +12,7 @@ from django.shortcuts import redirect
 from django.http import HttpResponse
 
 from core.media import PublicLogoMediaView
+from accounting.urls import platform_urlpatterns as accounting_platform_urlpatterns
 
 
 def root(_request):
@@ -42,6 +43,8 @@ urlpatterns = [
     path('api/hr/', include('hr.urls')),
     path('api/stock/', include('stock.urls')),
     path('api/portal/', include('portal.urls')),
+    path('api/accounting/', include('accounting.urls')),
+    path('api/superadmin/accounting/', include(accounting_platform_urlpatterns)),
     # Logos publics uniquement — photos élèves via /api/students/<id>/photo/
     re_path(
         r'^media/(?P<path>logos/.+)$',

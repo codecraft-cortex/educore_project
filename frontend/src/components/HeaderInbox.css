@@ -24,11 +24,8 @@
 }
 
 .hi-panel {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  /* Position via inline style (fixed + portal) — évite le clipping overflow du layout */
   z-index: 10050;
-  width: min(340px, calc(100vw - 24px));
   background: #fff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;

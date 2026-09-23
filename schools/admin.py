@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib import admin
+from django.db.models import Count, Q
 from django.utils.html import format_html
 from django.utils import timezone
 from datetime import timedelta
@@ -19,11 +20,11 @@ class SubscriptionInline(admin.StackedInline):
     readonly_fields = [
         'status_active', 'status_grace', 'status_expired',
         'days_remaining_display', 'grace_days_display', 'renewal_count',
-        'last_renewed_at', 'loyalty_active', 'missed_month',
+        'last_renewed_at',
     ]
     fields = [
         'plan', 'duration_months', 'start_date', 'end_date', 'is_active', 'amount_paid',
-        'is_first_payment', 'loyalty_active', 'missed_month',
+        'is_first_payment',
         'status_active', 'status_grace', 'status_expired',
         'days_remaining_display', 'grace_days_display',
         'renewal_count', 'last_renewed_at', 'notes',
@@ -86,7 +87,11 @@ class SchoolAdminForm(forms.ModelForm):
     )
     admin_plan = forms.ChoiceField(
         required=False,
-        choices=[('', '—')] + list(Subscription.PLAN_CHOICES),
+        choices=[
+            ('', '—'),
+            ('classic', 'Offre Classique'),
+            ('sandbox', 'Test paiement (100 FCFA)'),
+        ],
         label="Plan abonnement (création)",
         initial='classic',
     )
@@ -95,21 +100,43 @@ class SchoolAdminForm(forms.ModelForm):
         model = School
         fields = '__all__'
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .pricing import early_adopter_slots
+        slots = early_adopter_slots()
+        if 'is_early_adopter' in self.fields:
+            self.fields['is_early_adopter'].help_text = (
+                f"Promo « 20 premières écoles » — "
+                f"{slots['remaining_slots']}/{slots['total_slots']} place(s) restante(s). "
+                "Cochez pour attribuer (ou décochez pour refuser même s’il reste des places)."
+            )
+            if not self.instance.pk and slots['available']:
+                self.fields['is_early_adopter'].initial = True
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        # Empêche le save() modèle de forcer early adopter si l’admin a décoché
+        instance._early_adopter_explicit = True
+        if commit:
+            instance.save()
+            self.save_m2m()
+        return instance
+
 
 @admin.register(School)
 class SchoolAdmin(admin.ModelAdmin):
     form = SchoolAdminForm
     list_display = [
-        'name', 'subdomain', 'city', 'country', 'is_active',
-        'referral_code', 'referral_count', 'has_referral_bonus',
-        'is_early_adopter', 'subscription_status', 'created_at',
+        'name', 'subdomain', 'city', 'country', 'education_system', 'is_active',
+        'referral_code', 'referral_count_display', 'has_referral_bonus',
+        'is_early_adopter', 'registration_order', 'subscription_status', 'created_at',
     ]
-    list_filter = ['is_active', 'is_early_adopter', 'has_referral_bonus']
+    list_filter = ['is_active', 'education_system', 'is_early_adopter', 'has_referral_bonus', 'has_used_trial']
     search_fields = ['name', 'subdomain', 'email', 'referral_code']
     inlines = [SubscriptionInline, UserSchoolInline, ReferralInline]
     readonly_fields = [
         'referral_code', 'registration_order', 'referral_count',
-        'has_referral_bonus', 'is_early_adopter',
+        'has_referral_bonus',
     ]
     prepopulated_fields = {'subdomain': ('name',)}
 
@@ -117,8 +144,15 @@ class SchoolAdmin(admin.ModelAdmin):
         ('Informations', {
             'fields': (
                 'name', 'subdomain', 'city', 'country', 'phone', 'email',
-                'logo', 'is_active', 'current_year', 'theme_color',
+                'logo', 'education_system', 'is_active', 'deleted_at', 'current_year',
             ),
+        }),
+        ('Promo early adopter (20 premières écoles)', {
+            'description': (
+                'Cochez « Fait partie des 20 premières écoles » pour attribuer '
+                'le tarif promo annuel. L’ordre d’inscription est calculé automatiquement.'
+            ),
+            'fields': ('is_early_adopter', 'registration_order'),
         }),
         ('Compte admin à la création', {
             'description': (
@@ -131,19 +165,43 @@ class SchoolAdmin(admin.ModelAdmin):
             ),
             'classes': ('collapse',),
         }),
+        ('Offre de bienvenue (2 mois)', {
+            'fields': ('has_used_trial',),
+            'description': (
+                'Cochez si les 2 mois offerts ont déjà été accordés '
+                '(ex. end_date déjà prolongée de 2 mois à la création manuelle). '
+                'Évite un second bonus au prochain renouvellement NotchPay.'
+            ),
+        }),
         ('Parrainage', {
             'fields': (
                 'referral_code', 'referred_by', 'referral_count', 'has_referral_bonus',
             ),
             'classes': ('collapse',),
         }),
-        ('Statut promotionnel', {
-            'fields': ('is_early_adopter', 'registration_order'),
-            'classes': ('collapse',),
-        }),
     )
 
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.annotate(
+            _live_referrals=Count(
+                'referral_sent',
+                filter=Q(referral_sent__is_valid=True),
+            ),
+        )
+
+    @admin.display(description="Nombre d'écoles parrainées", ordering='_live_referrals')
+    def referral_count_display(self, obj):
+        live = getattr(obj, '_live_referrals', None)
+        if live is None:
+            live = obj.count_valid_referrals()
+        if obj.referral_count != live:
+            School.objects.filter(pk=obj.pk).update(referral_count=live)
+            obj.referral_count = live
+        return live
+
     def save_model(self, request, obj, form, change):
+        obj._early_adopter_explicit = True
         super().save_model(request, obj, form, change)
         if change:
             return
@@ -178,9 +236,10 @@ class SchoolAdmin(admin.ModelAdmin):
 
         if not hasattr(obj, 'subscription') or not Subscription.objects.filter(school=obj).exists():
             now = timezone.now()
-            from schools.pricing import add_months, PLAN_CLASSIC, PLAN_LOYALTY
-            resolved = plan if plan in (PLAN_CLASSIC, PLAN_LOYALTY) else PLAN_CLASSIC
-            months = 1
+            from schools.pricing import add_months, PLAN_CLASSIC, PLAN_SANDBOX, resolve_plan_alias
+            resolved, months = resolve_plan_alias(plan, 1)
+            if resolved not in (PLAN_CLASSIC, PLAN_SANDBOX):
+                resolved, months = PLAN_CLASSIC, 1
             Subscription.objects.create(
                 school=obj,
                 plan=resolved,
@@ -212,10 +271,10 @@ class SchoolAdmin(admin.ModelAdmin):
 @admin.register(Subscription)
 class SubscriptionAdmin(admin.ModelAdmin):
     list_display = [
-        'school', 'plan', 'end_date', 'is_active',
-        'loyalty_active', 'missed_month', 'renewal_count', 'amount_paid', 'status_tag',
+        'school', 'plan', 'duration_months', 'end_date', 'is_active',
+        'renewal_count', 'amount_paid', 'status_tag',
     ]
-    list_filter = ['plan', 'is_active', 'loyalty_active', 'is_first_payment']
+    list_filter = ['plan', 'is_active', 'is_first_payment']
     search_fields = ['school__name']
     autocomplete_fields = ['school']
     readonly_fields = [
@@ -223,6 +282,7 @@ class SubscriptionAdmin(admin.ModelAdmin):
         'days_remaining_display', 'grace_days_display',
         'renewal_count', 'last_renewed_at',
     ]
+    exclude = ['loyalty_active', 'missed_month']
 
     @admin.display(boolean=True, description='Actif (période)')
     def status_active(self, obj):
@@ -262,6 +322,17 @@ class ReferralAdmin(admin.ModelAdmin):
     autocomplete_fields = ['referrer', 'referred']
     readonly_fields = ['created_at']
     fields = ['referrer', 'referred', 'is_valid', 'created_at']
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if obj.referrer_id:
+            obj.referrer.sync_referral_count(save=True)
+
+    def delete_model(self, request, obj):
+        referrer = obj.referrer
+        super().delete_model(request, obj)
+        if referrer:
+            referrer.sync_referral_count(save=True)
 
 
 @admin.register(PendingRegistration)
