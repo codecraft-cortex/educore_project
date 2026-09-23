@@ -9,13 +9,23 @@ import api from './api';
  * Récupérer la liste des élèves avec pagination, recherche et filtres.
  * GET /api/students/?search=&classe=&status=&page=&page_size=
  */
-export const fetchStudents = async ({ search = '', classeId = '', status = '', page = 1, pageSize = 20 } = {}) => {
+export const fetchStudents = async ({
+  search = '',
+  classeId = '',
+  status = '',
+  paymentFilter = '',
+  page = 1,
+  pageSize = 20,
+  lang = '',
+} = {}) => {
   const params = {};
   if (search) params.search = search;
   if (classeId) params.classe = classeId;
   if (status) params.status = status;
+  if (paymentFilter) params.payment_filter = paymentFilter;
   if (page) params.page = page;
   if (pageSize) params.page_size = pageSize;
+  if (lang) params.lang = String(lang).slice(0, 2);
 
   const response = await api.get('/students/', { params });
   return response.data;
@@ -97,6 +107,8 @@ export const exportStudentsFile = async (filters = {}, format = 'excel') => {
     if (filters.classe) params.classe = filters.classe;
     if (filters.search) params.search = filters.search;
     if (filters.status) params.status = filters.status;
+    if (filters.payment_filter) params.payment_filter = filters.payment_filter;
+    if (filters.lang) params.lang = String(filters.lang).slice(0, 2);
   }
   const response = await api.get('/students/export/', {
     params,

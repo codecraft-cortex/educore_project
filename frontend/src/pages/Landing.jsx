@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion, useReducedMotion } from 'framer-motion';
@@ -7,6 +7,7 @@ import logo from '../assets/EduCore_Logo_Transparent.png';
 import heroSchool from '../assets/highschool-hero.jpg';
 import MorphingIcon from '../components/MorphingIcon';
 import LanguageSelector from '../components/LanguageSelector';
+import EarlySlotsModal from '../components/EarlySlotsModal';
 import SwooshNavBar from '../components/SwooshNavBar';
 import {
   MarketingFooter,
@@ -69,16 +70,28 @@ const PLAN_IDS = new Set([
   'classic_6',
   'classic_9',
   'classic_12',
+  'classic_12_promo',
 ]);
 
 function planCopy(t, planId) {
   const id = PLAN_IDS.has(planId) ? planId : 'classic_3';
-  const base = `landing.plans.${id}`;
+  const copyId = id === 'classic_12_promo' ? 'classic_12_promo' : id;
+  const base = `landing.plans.${copyId}`;
   const shared = t('landing.sharedPerks', { returnObjects: true, defaultValue: [] });
   return {
-    label: t(`${base}.label`, { defaultValue: planId }),
-    short: t(`${base}.short`, { defaultValue: planId }),
-    duration: t(`${base}.duration`, { defaultValue: '' }),
+    label: t(`${base}.label`, {
+      defaultValue: id === 'classic_12_promo'
+        ? t('landing.plans.classic_12.label')
+        : planId,
+    }),
+    short: t(`${base}.short`, {
+      defaultValue: id === 'classic_12_promo' ? 'Promo' : planId,
+    }),
+    duration: t(`${base}.duration`, {
+      defaultValue: id === 'classic_12_promo'
+        ? t('landing.plans.classic_12.duration')
+        : '',
+    }),
     description: t(`${base}.description`, { defaultValue: '' }),
     perks: Array.isArray(shared) && shared.length ? shared : [],
   };
@@ -97,6 +110,7 @@ function Landing() {
   const currencyCode = 'XAF';
   const { languageCode, setLanguage } = useLanguagePreference();
   const [plans, setPlans] = useState(FALLBACK_PLANS);
+  const [earlySlots, setEarlySlots] = useState(null);
   const [heroPlanId, setHeroPlanId] = useState(MOST_CHOSEN_PLAN);
   const [cardPlanId, setCardPlanId] = useState(MOST_CHOSEN_PLAN);
   const [paneKey, setPaneKey] = useState(0);
@@ -104,40 +118,72 @@ function Landing() {
   const [activeValue, setActiveValue] = useState(null);
   const [cyclePaused, setCyclePaused] = useState(false);
 
+  const applyPricing = useCallback((json) => {
+    if (!json?.plans?.length) return;
+    const mapped = json.plans.map((p) => ({
+      id: p.id,
+      plan: p.plan,
+      duration_months: p.duration_months,
+      price: p.price,
+      saving: p.saving,
+      currency: p.currency,
+      highlight: p.highlight,
+      badge: p.badge,
+      available: p.available !== false,
+      signup_available: p.signup_available,
+      early_adopter_promo: Boolean(p.early_adopter_promo),
+    }));
+    setPlans(mapped);
+    if (json.early_adopter) {
+      setEarlySlots(json.early_adopter);
+    }
+    const signup = mapped.filter((p) => p.signup_available !== false);
+    const preferred =
+      signup.find((p) => p.id === 'classic_12_promo')?.id ||
+      signup.find((p) => p.id === MOST_CHOSEN_PLAN)?.id ||
+      signup.find((p) => p.highlight)?.id ||
+      signup[0]?.id ||
+      MOST_CHOSEN_PLAN;
+    setHeroPlanId((curr) => (
+      signup.some((p) => p.id === curr) ? curr : preferred
+    ));
+    setCardPlanId((curr) => (
+      signup.some((p) => p.id === curr) ? curr : preferred
+    ));
+  }, []);
+
+  const refreshPricing = useCallback(() => {
+    fetch(`${API_URL}/schools/pricing/`)
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((json) => applyPricing(json))
+      .catch(() => {});
+  }, [applyPricing]);
+
   useEffect(() => {
     let cancelled = false;
     fetch(`${API_URL}/schools/pricing/`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((json) => {
-        if (cancelled || !json?.plans?.length) return;
-        setPlans(
-          json.plans.map((p) => ({
-            id: p.id,
-            plan: p.plan,
-            duration_months: p.duration_months,
-            price: p.price,
-            saving: p.saving,
-            currency: p.currency,
-            highlight: p.highlight,
-            badge: p.badge,
-            available: p.available !== false,
-            signup_available: p.signup_available,
-          })),
-        );
-        const signup = json.plans.filter((p) => p.signup_available !== false);
-        const preferred =
-          signup.find((p) => p.id === MOST_CHOSEN_PLAN)?.id ||
-          signup.find((p) => p.highlight)?.id ||
-          signup[0]?.id ||
-          MOST_CHOSEN_PLAN;
-        setHeroPlanId(preferred);
-        setCardPlanId(preferred);
+        if (!cancelled) applyPricing(json);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [applyPricing]);
+
+  useEffect(() => {
+    const onFocus = () => refreshPricing();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refreshPricing();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [refreshPricing]);
 
   const features = t('landing.features', { returnObjects: true });
   const signupPlans = useMemo(
@@ -151,7 +197,9 @@ function Landing() {
     signupPlans.findIndex((p) => p.id === heroPlan?.id),
   );
   const segCount = Math.max(signupPlans.length, 1);
-  const heroPrice = getPlanPrice(heroPlan.id, currencyCode) ?? heroPlan.price;
+  const heroPrice = heroPlan.early_adopter_promo
+    ? heroPlan.price
+    : (getPlanPrice(heroPlan.id, currencyCode) ?? heroPlan.price);
   const heroParts = formatPlanAmountParts(heroPrice, currencyCode);
 
   const selectHeroPlan = (id, { fromUser = true } = {}) => {
@@ -425,7 +473,11 @@ function Landing() {
                   transition={springTap}
                 >
                   <Link
-                    to={`/register?months=${encodeURIComponent(heroPlan.duration_months || 12)}`}
+                    to={`/register?months=${encodeURIComponent(heroPlan.duration_months || 12)}${
+                      heroPlan.early_adopter_promo || heroPlan.id === 'classic_12_promo'
+                        ? '&promo=1'
+                        : ''
+                    }`}
                     className="lp-specimen-cta"
                   >
                     {t('landing.chooseThisPlan')}
@@ -495,10 +547,15 @@ function Landing() {
             {plans.filter((p) => p.signup_available !== false).map((plan) => {
               const active = plan.id === cardPlanId;
               const unavailable = plan.available === false;
-              const popular = plan.id === MOST_CHOSEN_PLAN;
+              const popular =
+                plan.id === MOST_CHOSEN_PLAN
+                || plan.early_adopter_promo
+                || plan.id === 'classic_12_promo';
               const copy = planCopy(t, plan.id);
               const perks = Array.isArray(copy.perks) ? copy.perks : [];
-              const displayPrice = getPlanPrice(plan.id, currencyCode) ?? plan.price;
+              const displayPrice = plan.early_adopter_promo
+                ? plan.price
+                : (getPlanPrice(plan.id, currencyCode) ?? plan.price);
               const priceParts = formatPlanAmountParts(displayPrice, currencyCode);
               return (
                 <article
@@ -570,7 +627,11 @@ function Landing() {
                       </p>
                     ) : null}
                     <Link
-                      to={`/register?months=${encodeURIComponent(plan.duration_months || 1)}`}
+                      to={`/register?months=${encodeURIComponent(plan.duration_months || 1)}${
+                        plan.early_adopter_promo || plan.id === 'classic_12_promo'
+                          ? '&promo=1'
+                          : ''
+                      }`}
                       className={`lp-btn ${
                         popular || active ? 'lp-btn-primary' : 'lp-btn-outline'
                       } lp-plan-card-cta`}
@@ -682,6 +743,13 @@ function Landing() {
 
         <MarketingFooter />
       </main>
+
+      <EarlySlotsModal
+        remaining={earlySlots?.remaining_slots}
+        total={earlySlots?.total_slots || 20}
+        promoPrice={earlySlots?.annual_promo_price}
+        onRefresh={refreshPricing}
+      />
     </div>
   );
 }

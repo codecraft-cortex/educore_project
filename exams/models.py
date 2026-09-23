@@ -90,7 +90,7 @@ class Epreuve(TenantModel):
             raise ValidationError("L'heure de fin doit être après l'heure de début.")
 
     def check_conflicts(self):
-        """Vérifie les conflits de salle et de surveillant."""
+        """Vérifie les conflits de classe et de surveillant (pas de salle : la classe = salle)."""
         conflicts = []
         qs = Epreuve.objects.for_school(self.school).filter(
             date=self.date
@@ -100,14 +100,6 @@ class Epreuve(TenantModel):
             # Chevauchement horaire ?
             if not (self.heure_fin <= other.heure_debut or
                     self.heure_debut >= other.heure_fin):
-
-                # Conflit de salle
-                if self.salle and self.salle == other.salle:
-                    conflicts.append({
-                        "type": "salle",
-                        "message": f"Conflit de salle '{self.salle.nom}' avec {other.matiere.nom} — {other.classe.nom}",
-                        "epreuve_id": other.id,
-                    })
 
                 # Conflit de surveillant
                 if self.surveillant and self.surveillant == other.surveillant:
@@ -167,32 +159,35 @@ class EmploiDuTemps(TenantModel):
             raise ValidationError("L'heure de fin doit être après l'heure de début.")
 
     def check_conflicts(self):
-        """Vérifie les conflits dans l'emploi du temps."""
+        """Vérifie les conflits EDT (classe / enseignant). Pas de salle : la classe représente sa salle.
+        Intervalles half-open [debut, fin) : un cours 08–10 et un suivant 10–12 ne se chevauchent pas.
+        """
         conflicts = []
         qs = EmploiDuTemps.objects.for_school(self.school).filter(
             jour=self.jour, annee_scolaire=self.annee_scolaire, is_active=True
         ).exclude(pk=self.pk)
 
+        start = self.heure_debut
+        end = self.heure_fin
+        if start is None or end is None:
+            return conflicts
+
         for other in qs:
-            if not (self.heure_fin <= other.heure_debut or
-                    self.heure_debut >= other.heure_fin):
+            # Chevauchement strict : adjacent (fin == debut) autorisé
+            overlaps = start < other.heure_fin and end > other.heure_debut
+            if not overlaps:
+                continue
 
-                if self.salle and self.salle == other.salle:
-                    conflicts.append({
-                        "type": "salle",
-                        "message": f"Salle '{self.salle.nom}' déjà occupée par {other.classe.nom} — {other.matiere.nom}",
-                    })
+            if self.enseignant_id and self.enseignant_id == other.enseignant_id:
+                conflicts.append({
+                    "type": "enseignant",
+                    "message": f"Enseignant déjà occupé avec {other.classe.nom} — {other.matiere.nom}",
+                })
 
-                if self.enseignant and self.enseignant == other.enseignant:
-                    conflicts.append({
-                        "type": "enseignant",
-                        "message": f"Enseignant déjà occupé avec {other.classe.nom} — {other.matiere.nom}",
-                    })
-
-                if self.classe == other.classe:
-                    conflicts.append({
-                        "type": "classe",
-                        "message": f"La classe {self.classe.nom} a déjà un cours à cet horaire",
-                    })
+            if self.classe_id == other.classe_id:
+                conflicts.append({
+                    "type": "classe",
+                    "message": f"La classe {self.classe.nom} a déjà un cours à cet horaire",
+                })
 
         return conflicts

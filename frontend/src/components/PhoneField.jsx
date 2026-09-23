@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   defaultCountryForCurrency,
   formatNationalNumber,
+  nationalFromE164,
   toE164,
 } from '../data/phoneCountries';
 
@@ -19,7 +20,18 @@ export default function PhoneField({
   className = '',
 }) {
   const country = defaultCountryForCurrency(currencyCode);
-  const [national, setNational] = useState('');
+  const [national, setNational] = useState(() =>
+    nationalFromE164(value, country),
+  );
+
+  // Prefill / sync when parent provides a different E.164 value
+  useEffect(() => {
+    if (!value) return;
+    const current = toE164(country.dial, national);
+    if (current === value) return;
+    setNational(nationalFromE164(value, country));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to external value
+  }, [value, country.dial]);
 
   // Sync outward E.164 when national digits change
   useEffect(() => {

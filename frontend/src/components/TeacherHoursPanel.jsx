@@ -155,7 +155,17 @@ export default function TeacherHoursPanel({
     setError('');
     try {
       const res = await generatePaie({ mois, annee });
-      setMessage(t('hr.payslipsGenerated', { count: res.generated || 0 }));
+      const fixe = res.generated_fixe ?? 0;
+      const horaire = res.generated_horaire ?? 0;
+      if (fixe || horaire) {
+        setMessage(t('hr.payslipsGeneratedMixed', {
+          count: res.generated || 0,
+          fixe,
+          horaire,
+        }));
+      } else {
+        setMessage(t('hr.payslipsGenerated', { count: res.generated || 0 }));
+      }
       onPayslipsGenerated?.();
     } catch (err) {
       setError(err?.response?.data?.error || t('errors.saveFailed'));

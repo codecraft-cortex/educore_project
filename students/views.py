@@ -504,12 +504,14 @@ class StudentListCreateView(AdminWriteAttendanceReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsAttendanceStaff]
 
     def get(self, request):
-        from decimal import Decimal
+        from datetime import date
 
-        from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
-        from django.db.models.functions import Coalesce
-
-        from finances.models import FeeType, Transaction
+        from finances.services.pension import (
+            build_payments_map,
+            core_payable_fees,
+            filter_student_ids_by_payment,
+            student_payment_snapshot,
+        )
 
         qs = Student.objects.for_school(request.school).select_related('classe', 'classe__niveau')
         if request.query_params.get('classe'):
@@ -522,48 +524,46 @@ class StudentListCreateView(AdminWriteAttendanceReadMixin, APIView):
         qs = qs.filter(is_active=is_active.lower() == 'true')
         s = capped_search(request.query_params.get('search'))
         if s:
-            qs = qs.filter(Q(nom__icontains=s)|Q(prenom__icontains=s)|Q(matricule__icontains=s))
+            qs = qs.filter(Q(nom__icontains=s) | Q(prenom__icontains=s) | Q(matricule__icontains=s))
 
-        fee = (
-            FeeType.objects.for_school(request.school)
-            .filter(name__iexact='Scolarité', is_active=True)
-            .first()
-        )
-        expected = fee.amount if fee else None
+        payment_filter = (
+            request.query_params.get('payment_filter')
+            or request.query_params.get('payment_status')
+            or ''
+        ).strip()
+        if payment_filter:
+            matched_ids = filter_student_ids_by_payment(request.school, qs, payment_filter)
+            qs = qs.filter(id__in=matched_ids or [])
 
-        paid_qs = (
-            Transaction.objects.for_school(request.school)
-            .confirmed_payments()
-            .filter(student_id=OuterRef('pk'))
-        )
-        if fee:
-            paid_qs = paid_qs.filter(fee_type_id=fee.id)
-        else:
-            paid_qs = paid_qs.filter(fee_type__name__iexact='Scolarité')
-        paid_subq = (
-            paid_qs.values('student_id')
-            .annotate(total=Sum('amount'))
-            .values('total')
-        )
-        qs = qs.annotate(
-            _scolarite_paid=Coalesce(
-                Subquery(paid_subq, output_field=DecimalField(max_digits=12, decimal_places=2)),
-                Value(Decimal('0'), output_field=DecimalField(max_digits=12, decimal_places=2)),
-            )
-        )
-
-        page      = int(request.query_params.get('page', 1))
+        page = int(request.query_params.get('page', 1))
         page_size = int(request.query_params.get('page_size', 25))
-        total     = qs.count()
-        start     = (page - 1) * page_size
+        total = qs.count()
+        start = (page - 1) * page_size
+        page_qs = list(qs[start:start + page_size])
+
+        fees = core_payable_fees(request.school)
+        payments_map = build_payments_map(
+            request.school,
+            student_ids=[st.id for st in page_qs],
+        )
+        today = date.today()
+        snapshots = {
+            st.id: student_payment_snapshot(
+                request.school, st, fees=fees, payments_map=payments_map, today=today,
+            )
+            for st in page_qs
+        }
 
         return Response({
             'count': total, 'page': page,
-            'pages': (total + page_size - 1) // page_size,
+            'pages': (total + page_size - 1) // page_size if page_size else 1,
             'results': StudentListSerializer(
-                qs[start:start + page_size],
+                page_qs,
                 many=True,
-                context={'request': request, 'scolarite_expected': expected},
+                context={
+                    'request': request,
+                    'payment_snapshots': snapshots,
+                },
             ).data,
         })
 
@@ -883,15 +883,84 @@ class ExportStudentsView(APIView):
             if status not in ('all', 'tous', '*'):
                 qs = qs.filter(is_active=True)
 
+        payment_filter = (
+            request.query_params.get('payment_filter')
+            or request.query_params.get('payment_status')
+            or ''
+        ).strip()
+        payment_snapshots = {}
+        if payment_filter:
+            from finances.services.pension import filter_student_ids_by_payment
+            matched_ids = filter_student_ids_by_payment(request.school, qs, payment_filter)
+            qs = qs.filter(id__in=matched_ids or [])
+
+        # Annoter le statut paiement pour la colonne export
+        from datetime import date
+        from finances.services.pension import (
+            build_payments_map,
+            core_payable_fees,
+            student_payment_snapshot,
+        )
+        students_list = list(qs)
+        fees = core_payable_fees(request.school)
+        payments_map = build_payments_map(
+            request.school,
+            student_ids=[st.id for st in students_list],
+        )
+        today = date.today()
+        payment_snapshots = {
+            st.id: student_payment_snapshot(
+                request.school, st, fees=fees, payments_map=payments_map, today=today,
+            )
+            for st in students_list
+        }
+        for st in students_list:
+            st._export_payment_status = payment_snapshots[st.id]['status']
+            st._export_is_debtor = payment_snapshots[st.id]['is_debtor']
+
         exporter, content_type, filename, needs_school = self.EXPORT_FORMATS[fmt]
-        if fmt == 'pdf':
-            payload = exporter(qs, getattr(request.school, 'name', ''), school=request.school)
-        elif fmt == 'word':
-            payload = exporter(qs, getattr(request.school, 'name', ''), school=request.school)
-        elif fmt == 'excel':
-            payload = exporter(qs, school=request.school)
+        # Langue UI (FR/EN) pour l'export opérationnel de liste
+        from schools.document_i18n import is_ui_english
+        en = is_ui_english(request)
+        if en:
+            filename = {
+                'excel': 'student_list.xlsx',
+                'pdf': 'student_list.pdf',
+                'word': 'student_list.docx',
+            }.get(fmt, filename)
         else:
-            payload = exporter(qs)
+            filename = {
+                'excel': 'liste_eleves.xlsx',
+                'pdf': 'liste_eleves.pdf',
+                'word': 'liste_eleves.docx',
+            }.get(fmt, filename)
+
+        try:
+            if fmt == 'pdf':
+                payload = exporter(
+                    students_list,
+                    getattr(request.school, 'name', ''),
+                    school=request.school,
+                    payment_filter=payment_filter or None,
+                    request=request,
+                )
+            elif fmt == 'word':
+                payload = exporter(
+                    students_list,
+                    getattr(request.school, 'name', ''),
+                    school=request.school,
+                    request=request,
+                )
+            elif fmt == 'excel':
+                payload = exporter(students_list, school=request.school, request=request)
+            else:
+                payload = exporter(students_list)
+        except Exception as exc:
+            logger.exception('Export élèves échoué (%s)', fmt)
+            return Response(
+                {"error": f"Erreur lors de l'exportation : {exc}"},
+                status=500,
+            )
         response = HttpResponse(payload, content_type=content_type)
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
@@ -948,7 +1017,7 @@ class PeriodeDetailView(AdminWriteTeacherReadMixin, APIView):
         obj = self._get(pk, request.school)
         if not obj:
             return Response({"error": "Période introuvable."}, status=404)
-        return Response(PeriodeEvaluationSerializer(obj).data)
+        return Response(PeriodeEvaluationSerializer(obj, context={'request': request}).data)
 
     def patch(self, request, pk):
         obj = self._get(pk, request.school)
@@ -1039,7 +1108,7 @@ class BulkNoteView(APIView):
     permission_classes = [IsAuthenticated, IsTeacherOrAbove]
 
     def post(self, request):
-        s = BulkNoteSerializer(data=request.data)
+        s = BulkNoteSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
 
         try:
@@ -1077,6 +1146,50 @@ class BulkNoteView(APIView):
 
 
 # ─────────────────────────────────────────────
+# Stats pédagogie (KPIs dashboard)
+# ─────────────────────────────────────────────
+class AcademicsStatsView(APIView):
+    """
+    KPIs légers : classes avec notes / bulletins pour une période.
+    GET /students/academics/stats/?periode=<id>
+    """
+    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+
+    def get(self, request):
+        school = request.school
+        periode_id = request.query_params.get('periode')
+        classes_qs = Classe.objects.for_school(school).filter(is_active=True)
+        classes_total = classes_qs.count()
+
+        notes_qs = Note.objects.for_school(school).select_related('matiere', 'student')
+        bulletins_qs = Bulletin.objects.for_school(school)
+        # Filtre période optionnel : sans paramètre → toutes les périodes (KPI globaux)
+        if periode_id and str(periode_id).isdigit():
+            notes_qs = notes_qs.filter(periode_id=periode_id)
+            bulletins_qs = bulletins_qs.filter(periode_id=periode_id)
+
+        # Compter via matiere.classe OU student.classe (robustesse)
+        note_class_ids = set(
+            cid for cid in notes_qs.values_list('matiere__classe_id', flat=True) if cid
+        )
+        note_class_ids |= set(
+            cid for cid in notes_qs.values_list('student__classe_id', flat=True) if cid
+        )
+        bulletin_class_ids = set(
+            cid for cid in bulletins_qs.values_list('classe_id', flat=True) if cid
+        )
+
+        return Response({
+            'classes_total': classes_total,
+            'classes_with_notes': len(note_class_ids),
+            'classes_with_bulletins': len(bulletin_class_ids),
+            'notes_count': notes_qs.count(),
+            'bulletins_count': bulletins_qs.count(),
+            'periode_id': int(periode_id) if periode_id and str(periode_id).isdigit() else None,
+        })
+
+
+# ─────────────────────────────────────────────
 # Bulletins
 # ─────────────────────────────────────────────
 class BulletinListView(APIView):
@@ -1090,12 +1203,14 @@ class BulletinListView(APIView):
             qs = qs.filter(periode_id=request.query_params['periode'])
         if request.query_params.get('student'):
             qs = qs.filter(student_id=request.query_params['student'])
-        return Response(BulletinSerializer(qs, many=True, context={'request': request}).data)
+        summary = request.query_params.get('summary') in ('1', 'true', 'True')
+        context = {'request': request, 'summary': summary}
+        return Response(BulletinSerializer(qs, many=True, context=context).data)
 
 
 class GenerateBulletinView(APIView):
     """Génère les bulletins pour toute une classe et une période."""
-    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+    permission_classes = [IsAuthenticated, IsAdminOrTeacher]
 
     def post(self, request):
         from students.period_structure import is_periode_emise
@@ -1111,6 +1226,22 @@ class GenerateBulletinView(APIView):
             periode = PeriodeEvaluation.objects.for_school(request.school).get(pk=periode_id)
         except (Classe.DoesNotExist, PeriodeEvaluation.DoesNotExist):
             return Response({"error": "Classe ou période introuvable."}, status=404)
+
+        # Enseignant : uniquement ses classes (titulaire ou matières assignées)
+        role = getattr(request, 'school_role', None) or getattr(request.user, 'role', None)
+        if role == 'teacher' and not request.user.is_superuser:
+            teaches = (
+                Matiere.objects.for_school(request.school)
+                .filter(classe=classe)
+                .filter(Q(enseignant=request.user) | Q(enseignants=request.user))
+                .exists()
+            )
+            is_titulaire = classe.titulaire_id == request.user.id
+            if not teaches and not is_titulaire:
+                return Response(
+                    {"error": "Vous ne pouvez générer les bulletins que pour vos classes."},
+                    status=403,
+                )
 
         if not is_periode_emise(request.school, periode):
             mode_label = request.school.get_mode_bulletin_display()
@@ -1162,7 +1293,9 @@ class DownloadBulletinView(APIView):
     def get(self, request, pk):
         try:
             bulletin = Bulletin.objects.for_school(request.school).select_related(
-                'student', 'periode', 'classe', 'school', 'signe_par'
+                'student', 'periode', 'classe', 'classe__catalog_level',
+                'classe__niveau', 'classe__niveau__catalog_level',
+                'school', 'signe_par',
             ).get(pk=pk)
         except Bulletin.DoesNotExist:
             return Response({"error": "Bulletin introuvable."}, status=404)
@@ -1172,6 +1305,60 @@ class DownloadBulletinView(APIView):
         response['Content-Disposition'] = (
             f'attachment; filename="bulletin_{bulletin.student.matricule}_{bulletin.periode.nom}.pdf"'
         )
+        return response
+
+
+class BulkDownloadBulletinsView(APIView):
+    """PDF unique : tous les bulletins d'une classe + période (ordre alphabétique)."""
+    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+
+    def get(self, request):
+        from core.pdf_utils import merge_pdf_bytes
+
+        classe_id = request.query_params.get('classe_id') or request.query_params.get('classe')
+        periode_id = request.query_params.get('periode_id') or request.query_params.get('periode')
+        if not classe_id or not periode_id:
+            return Response(
+                {"error": "classe_id et periode_id sont requis."},
+                status=400,
+            )
+
+        try:
+            classe = Classe.objects.for_school(request.school).get(pk=classe_id)
+            periode = PeriodeEvaluation.objects.for_school(request.school).get(pk=periode_id)
+        except (Classe.DoesNotExist, PeriodeEvaluation.DoesNotExist):
+            return Response({"error": "Classe ou période introuvable."}, status=404)
+
+        bulletins = list(
+            Bulletin.objects.for_school(request.school)
+            .filter(classe=classe, periode=periode)
+            .select_related(
+                'student', 'periode', 'classe', 'classe__catalog_level',
+                'classe__niveau', 'classe__niveau__catalog_level',
+                'school', 'signe_par',
+            )
+            .order_by('student__nom', 'student__prenom', 'student__matricule')
+        )
+        if not bulletins:
+            return Response(
+                {"error": "Aucun bulletin pour cette classe et période."},
+                status=404,
+            )
+
+        chunks = [generate_bulletin_pdf(b) for b in bulletins]
+        try:
+            pdf_bytes = merge_pdf_bytes(chunks)
+        except Exception as exc:
+            return Response(
+                {"error": f"Échec de la fusion PDF : {exc}"},
+                status=500,
+            )
+
+        safe_classe = (classe.nom or 'classe').replace(' ', '_')
+        safe_periode = (periode.nom or 'periode').replace(' ', '_')
+        filename = f"bulletins_{safe_classe}_{safe_periode}.pdf"
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
 
 
@@ -1207,7 +1394,12 @@ class HonorRollEligibleView(APIView):
     def get(self, request):
         from decimal import Decimal
         from students.honor_roll import list_eligible_bulletins, default_reason
-        from schools.document_i18n import honor_roll_api_messages, is_document_english
+        from schools.document_i18n import (
+            honor_roll_api_messages,
+            is_document_english,
+            resolve_display_english,
+            translate_mention,
+        )
 
         msgs = honor_roll_api_messages(is_document_english(request.school))
         classe_id = request.query_params.get('classe_id') or request.query_params.get('classe')
@@ -1236,6 +1428,7 @@ class HonorRollEligibleView(APIView):
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
 
+        en = resolve_display_english(request.school, request=request)
         rows = []
         for b in eligible:
             rows.append({
@@ -1247,6 +1440,7 @@ class HonorRollEligibleView(APIView):
                 'rang': b.rang,
                 'effectif_classe': b.effectif_classe,
                 'mention': b.mention or '',
+                'mention_display': translate_mention(b.mention or '', en=en),
                 'suggested_reason': default_reason(
                     school=request.school,
                     student=b.student,
@@ -1300,6 +1494,7 @@ class HonorRollIssueView(APIView):
                 top_n=data.get('top_n', 5),
                 min_average=data.get('min_average', 12),
                 student_ids=data.get('student_ids'),
+                shared_reason=bool(data.get('shared_reason')),
             )
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
@@ -1307,7 +1502,7 @@ class HonorRollIssueView(APIView):
         return Response({
             'message': msgs['issued'].format(count=len(awards)),
             'issued': len(awards),
-            'awards': HonorRollAwardSerializer(awards, many=True).data,
+            'awards': HonorRollAwardSerializer(awards, many=True, context={'request': request}).data,
         }, status=201)
 
 
@@ -1325,7 +1520,7 @@ class HonorRollListView(APIView):
             qs = qs.filter(classe_id=request.query_params['classe'])
         if request.query_params.get('periode'):
             qs = qs.filter(periode_id=request.query_params['periode'])
-        return Response(HonorRollAwardSerializer(qs, many=True).data)
+        return Response(HonorRollAwardSerializer(qs, many=True, context={'request': request}).data)
 
 
 class HonorRollDetailView(APIView):
@@ -1351,7 +1546,11 @@ class HonorRollDownloadView(APIView):
         try:
             award = (
                 HonorRollAward.objects.for_school(request.school)
-                .select_related('student', 'classe', 'periode', 'school', 'issued_by')
+                .select_related(
+                    'student', 'classe', 'classe__catalog_level',
+                    'classe__niveau', 'classe__niveau__catalog_level',
+                    'periode', 'school', 'issued_by',
+                )
                 .get(pk=pk)
             )
         except HonorRollAward.DoesNotExist:
@@ -1364,6 +1563,52 @@ class HonorRollDownloadView(APIView):
             f"tableau_honneur_{award.student.matricule}_{award.periode.nom}.pdf"
             .replace(' ', '_')
         )
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class BulkDownloadHonorRollView(APIView):
+    """PDF unique : tous les certificats d'une classe + période (A→Z)."""
+    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+
+    def get(self, request):
+        from students.honor_roll import generate_honor_rolls_pdf
+
+        classe_id = request.query_params.get('classe_id') or request.query_params.get('classe')
+        periode_id = request.query_params.get('periode_id') or request.query_params.get('periode')
+        if not classe_id or not periode_id:
+            return Response(
+                {"error": "classe_id et periode_id sont requis."},
+                status=400,
+            )
+
+        try:
+            classe = Classe.objects.for_school(request.school).get(pk=classe_id)
+            periode = PeriodeEvaluation.objects.for_school(request.school).get(pk=periode_id)
+        except (Classe.DoesNotExist, PeriodeEvaluation.DoesNotExist):
+            return Response({"error": "Classe ou période introuvable."}, status=404)
+
+        awards = list(
+            HonorRollAward.objects.for_school(request.school)
+            .filter(classe=classe, periode=periode)
+            .select_related(
+                'student', 'classe', 'classe__catalog_level',
+                'classe__niveau', 'classe__niveau__catalog_level',
+                'periode', 'school', 'issued_by',
+            )
+            .order_by('student__nom', 'student__prenom', 'student__matricule')
+        )
+        if not awards:
+            return Response(
+                {"error": "Aucun tableau d'honneur émis pour cette classe et période."},
+                status=404,
+            )
+
+        pdf_bytes = generate_honor_rolls_pdf(awards)
+        safe_classe = (classe.nom or 'classe').replace(' ', '_')
+        safe_periode = (periode.nom or 'periode').replace(' ', '_')
+        filename = f"tableaux_honneur_{safe_classe}_{safe_periode}.pdf"
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response

@@ -60,15 +60,13 @@ const SuperAdminHome = () => {
   }, [stats, t]);
 
   const planData = useMemo(
-    () => (stats?.plans || []).map((p, i) => {
-      const key = PLAN_KEYS[p.plan];
-      return {
-        name: key ? t(`superadmin.${key}`) : p.plan,
-        value: Number(p.total) || Number(p.count) || 0,
-        color: PLAN_COLORS[i % PLAN_COLORS.length],
-      };
-    }),
-    [stats, t],
+    () => (stats?.plans || []).map((p, i) => ({
+      name: p.label || p.plan,
+      value: Number(p.count) || 0,
+      total: Number(p.total) || 0,
+      color: PLAN_COLORS[i % PLAN_COLORS.length],
+    })),
+    [stats],
   );
 
   if (loading) return <SaLoading />;
@@ -134,7 +132,7 @@ const SuperAdminHome = () => {
           icon={Activity}
           label="MRR"
           value={formatCompactMoney(revenus.mrr)}
-          sub={`ARR ${formatCompactMoney(revenus.arr)}`}
+          sub={`${t('superadmin.mrrHint')} · ARR ${formatCompactMoney(revenus.arr)}`}
           color="bg-violet-500"
         />
       </div>
@@ -159,7 +157,7 @@ const SuperAdminHome = () => {
                   formatter={(v) => [formatMoney(v), t('superadmin.kpiRevenue')]}
                   {...CHART_TOOLTIP}
                 />
-                <Area type="monotone" dataKey="revenus" stroke="#f59e0b" fill="url(#revGrad)" strokeWidth={2} />
+                <Area type="monotone" dataKey="revenus" stroke="#f59e0b" fill="url(#revGrad)" strokeWidth={2.5} dot={{ r: 3, fill: '#f59e0b', strokeWidth: 0 }} />
               </AreaChart>
             </ResponsiveContainer>
           )}
@@ -169,7 +167,7 @@ const SuperAdminHome = () => {
           <h2 className="text-slate-900 font-bold mb-6">{t('superadmin.subscriptionChart')}</h2>
           <ResponsiveContainer width="100%" height={160}>
             <PieChart>
-              <Pie data={subStatusData} cx="50%" cy="50%" innerRadius={45} outerRadius={70} dataKey="value" strokeWidth={2} stroke="#ffffff">
+              <Pie data={subStatusData} cx="50%" cy="50%" innerRadius={48} outerRadius={72} paddingAngle={4} dataKey="value" strokeWidth={3} stroke="#ffffff">
                 {subStatusData.map((entry) => (
                   <Cell key={entry.name} fill={entry.color} />
                 ))}
@@ -199,14 +197,14 @@ const SuperAdminHome = () => {
             <p className="text-slate-500 text-sm">{t('common.noData')}</p>
           ) : (
             <ResponsiveContainer width="100%" height={160}>
-              <BarChart data={planData} barSize={40}>
+              <BarChart data={planData} barSize={28} barCategoryGap="30%">
                 <XAxis dataKey="name" stroke="#94a3b8" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis hide />
                 <Tooltip
                   formatter={(v) => [v, t('superadmin.kpiSchools')]}
                   {...CHART_TOOLTIP}
                 />
-                <Bar dataKey="value" radius={[6, 6, 0, 0]}>
+                <Bar dataKey="value" radius={[14, 14, 0, 0]}>
                   {planData.map((entry) => (
                     <Cell key={entry.name} fill={entry.color} />
                   ))}

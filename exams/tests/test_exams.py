@@ -110,7 +110,8 @@ class ConflitTests(TestCase):
         )
         self.assertEqual(len(ep1.check_conflicts()), 0)
 
-    def test_conflit_salle_meme_horaire(self):
+    def test_pas_de_conflit_salle_meme_horaire(self):
+        """La classe représente sa salle : pas de conflit salle entre classes différentes."""
         ep1 = Epreuve.objects.create(
             school=self.school, session=self.session,
             matiere=self.matiere, classe=self.classe, salle=self.salle,
@@ -123,7 +124,8 @@ class ConflitTests(TestCase):
         )
         conflicts = ep2.check_conflicts()
         types = [c['type'] for c in conflicts]
-        self.assertIn('salle', types)
+        self.assertNotIn('salle', types)
+        self.assertEqual(len(ep1.check_conflicts()), 0)
 
     def test_conflit_classe_meme_horaire(self):
         ep1 = Epreuve.objects.create(
@@ -172,8 +174,9 @@ class EmploiDuTempsTests(TestCase):
         with self.assertRaises(ValidationError):
             edt.clean()
 
-    def test_conflit_salle_edt(self):
-        edt1 = EmploiDuTemps.objects.create(
+    def test_pas_de_conflit_salle_edt(self):
+        """La classe représente sa salle : pas de conflit salle entre classes différentes."""
+        EmploiDuTemps.objects.create(
             school=self.school, classe=self.classe, matiere=self.matiere,
             salle=self.salle, jour=0,
             heure_debut=time(8,0), heure_fin=time(10,0), annee_scolaire='2025-2026',
@@ -185,7 +188,7 @@ class EmploiDuTempsTests(TestCase):
         )
         conflicts = edt2.check_conflicts()
         types = [c['type'] for c in conflicts]
-        self.assertIn('salle', types)
+        self.assertNotIn('salle', types)
 
     def test_pas_conflit_jours_differents(self):
         edt1 = EmploiDuTemps.objects.create(
@@ -199,6 +202,26 @@ class EmploiDuTempsTests(TestCase):
             heure_debut=time(8,0), heure_fin=time(10,0), annee_scolaire='2025-2026',
         )
         self.assertEqual(len(edt2.check_conflicts()), 0)
+
+    def test_creneaux_adjacents_autorises(self):
+        """08–10 puis 10–12 (ou 10:05) sur la même classe : pas de conflit."""
+        EmploiDuTemps.objects.create(
+            school=self.school, classe=self.classe, matiere=self.matiere,
+            jour=0, heure_debut=time(8, 0), heure_fin=time(10, 0),
+            annee_scolaire='2025-2026',
+        )
+        adjacent = EmploiDuTemps(
+            school=self.school, classe=self.classe, matiere=self.matiere2,
+            jour=0, heure_debut=time(10, 0), heure_fin=time(12, 0),
+            annee_scolaire='2025-2026',
+        )
+        self.assertEqual(len(adjacent.check_conflicts()), 0)
+        slightly_after = EmploiDuTemps(
+            school=self.school, classe=self.classe, matiere=self.matiere2,
+            jour=0, heure_debut=time(10, 5), heure_fin=time(12, 0),
+            annee_scolaire='2025-2026',
+        )
+        self.assertEqual(len(slightly_after.check_conflicts()), 0)
 
     def test_export_excel(self):
         EmploiDuTemps.objects.create(

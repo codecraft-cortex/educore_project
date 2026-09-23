@@ -69,13 +69,13 @@ class SchoolAdmin(admin.ModelAdmin):
         'name', 'subdomain', 'city', 'is_active',
         'subscription_status_tag', 'plan_tag',
         'referral_code', 'referral_count', 'bonus_tag',
-        'early_tag', 'created_at',
+        'is_early_adopter', 'early_tag', 'created_at',
     ]
     list_filter   = ['is_active', 'is_early_adopter', 'has_referral_bonus',
                      'subscription__plan', 'city']
     search_fields = ['name', 'subdomain', 'email', 'referral_code']
     readonly_fields = ['referral_code', 'registration_order', 'referral_count',
-                       'has_referral_bonus', 'is_early_adopter', 'created_at']
+                       'has_referral_bonus', 'created_at']
     inlines       = [SubscriptionInlineAdmin]
     list_per_page = 25
     date_hierarchy = 'created_at'
@@ -84,15 +84,37 @@ class SchoolAdmin(admin.ModelAdmin):
         ('Informations', {
             'fields': ('name', 'subdomain', 'city', 'phone', 'email', 'logo', 'is_active', 'current_year')
         }),
+        ('Promo early adopter (20 premières écoles)', {
+            'description': (
+                'Cochez pour attribuer le statut « 20 premières écoles » '
+                '(tarif promo annuel). L’ordre est calculé automatiquement.'
+            ),
+            'fields': ('is_early_adopter', 'registration_order'),
+        }),
         ('Parrainage', {
             'fields': ('referral_code', 'referred_by', 'referral_count', 'has_referral_bonus'),
             'classes': ('collapse',),
         }),
-        ('Statut promotionnel', {
-            'fields': ('is_early_adopter', 'registration_order'),
-            'classes': ('collapse',),
-        }),
     )
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        try:
+            from schools.pricing import early_adopter_slots
+            slots = early_adopter_slots()
+            if 'is_early_adopter' in form.base_fields:
+                form.base_fields['is_early_adopter'].help_text = (
+                    f"{slots['remaining_slots']}/{slots['total_slots']} place(s) restante(s)."
+                )
+                if obj is None and slots['available']:
+                    form.base_fields['is_early_adopter'].initial = True
+        except Exception:
+            pass
+        return form
+
+    def save_model(self, request, obj, form, change):
+        obj._early_adopter_explicit = True
+        super().save_model(request, obj, form, change)
 
     def subscription_status_tag(self, obj):
         sub = getattr(obj, 'subscription', None)

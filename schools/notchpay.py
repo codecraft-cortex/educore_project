@@ -119,7 +119,8 @@ def _request(method, path, body=None, *, retries=2):
     except json.JSONDecodeError:
         payload = {}
 
-    if status not in (200, 201):
+    # NotchPay Direct Charge renvoie souvent 202 Accepted
+    if status < 200 or status >= 300:
         msg = payload.get('message') or f'NotchPay HTTP {status}'
         raise NotchPayError(msg, status_code=status, payload=payload)
 
@@ -165,3 +166,42 @@ def retrieve_payment(reference):
     if not is_configured():
         raise NotchPayError('NotchPay non configuré (NOTCHPAY_PUBLIC_KEY manquant).')
     return _request('GET', f'/payments/{reference}')
+
+
+def process_payment(*, reference, channel, phone=''):
+    """
+    Direct Charge : déclenche le prompt Mobile Money (MTN / Orange)
+    sans passer par la page Collect hébergée.
+    """
+    if not is_configured():
+        raise NotchPayError('NotchPay non configuré (NOTCHPAY_PUBLIC_KEY manquant).')
+    ref = (reference or '').strip()
+    if not ref:
+        raise NotchPayError('Référence de paiement manquante.')
+    ch = (channel or '').strip().lower()
+    if not ch:
+        raise NotchPayError('Canal de paiement manquant.')
+
+    body = {'channel': ch, 'data': {}}
+    number = _normalize_cm_momo_phone(phone)
+    if number:
+        body['data']['phone'] = number
+        body['data']['account_number'] = number
+
+    # NotchPay accepte PUT ou POST sur /payments/{reference}
+    return _request('PUT', f'/payments/{ref}', body)
+
+
+def _normalize_cm_momo_phone(phone):
+    """NotchPay attend des chiffres (ex. 237698070143), sans '+'."""
+    digits = ''.join(c for c in str(phone or '') if c.isdigit())
+    if not digits:
+        return ''
+    if digits.startswith('00'):
+        digits = digits[2:]
+    # National 9 chiffres → préfixe Cameroun
+    if len(digits) == 9 and digits[0] in '6789':
+        digits = f'237{digits}'
+    elif len(digits) == 10 and digits.startswith('0'):
+        digits = f'237{digits[1:]}'
+    return digits

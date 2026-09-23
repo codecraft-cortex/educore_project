@@ -10,8 +10,18 @@ export const fetchTransactions = async (params = {}) => {
   return data;
 };
 
+export const fetchTransaction = async (id) => {
+  const { data } = await api.get(`/finances/transactions/${id}/`);
+  return data;
+};
+
 export const fetchFeeTypes = async (params = { active: true }) => {
   const { data } = await api.get('/finances/fees/', { params });
+  return data;
+};
+
+export const fetchStudentFeeBalances = async (studentId) => {
+  const { data } = await api.get(`/finances/fees/balances/${studentId}/`);
   return data;
 };
 

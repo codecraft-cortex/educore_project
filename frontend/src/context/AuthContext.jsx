@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useContext } from 'react';
+import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
 import api from '../services/api';
 import {
   clearAuthTokens,
@@ -8,6 +8,7 @@ import {
   setAuthTokens,
   updateAuthTokens,
 } from '../services/authStorage';
+import { AUTH_SCHOOL_CHANGED_EVENT } from '../services/offlineSync';
 
 const AuthContext = createContext(null);
 
@@ -138,6 +139,14 @@ export const AuthProvider = ({ children }) => {
       });
     }
     applyAuthPayload(data, setters);
+    window.dispatchEvent(
+      new CustomEvent(AUTH_SCHOOL_CHANGED_EVENT, {
+        detail: {
+          schoolId: data.active_school?.id ?? data.school?.id ?? schoolId,
+          role: data.active_role ?? role,
+        },
+      }),
+    );
     return data;
   };
 
@@ -172,12 +181,12 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const updateUser = (updatedData) => {
+  const updateUser = useCallback((updatedData) => {
     setUser((prev) => ({ ...prev, ...updatedData }));
-  };
+  }, []);
 
-  /** Met à jour le snapshot école active (ex. année scolaire après changement en paramètres). */
-  const patchActiveSchool = (patch) => {
+  /** Met à jour le snapshot école active (ex. année scolaire / thème). */
+  const patchActiveSchool = useCallback((patch) => {
     if (!patch || typeof patch !== 'object') return;
     setActiveSchool((prev) => {
       if (!prev) return prev;
@@ -185,7 +194,7 @@ export const AuthProvider = ({ children }) => {
       const unchanged = Object.keys(patch).every((k) => prev[k] === next[k]);
       return unchanged ? prev : next;
     });
-  };
+  }, []);
 
   /** Rôle école JWT uniquement (least privilege). SA console : user.role. */
   const effectiveRole =

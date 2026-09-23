@@ -76,10 +76,23 @@ class LoginView(APIView):
     def post(self, request):
         serializer = LoginSerializer(data=request.data, context={'request': request})
         if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            # Remonter un message lisible (non_field_errors ou error)
+            errors = serializer.errors
+            if 'non_field_errors' in errors:
+                return Response(
+                    {"error": errors['non_field_errors'][0]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return Response(errors, status=status.HTTP_400_BAD_REQUEST)
 
         user = serializer.validated_data['user']
         remember_me = _remember_me_from_request(request, default=False)
+
+        from accounts.login_messages import diagnose_login_block, subscription_block_for_school
+        block = diagnose_login_block(user, request)
+        if block:
+            return Response({"error": block}, status=status.HTTP_403_FORBIDDEN)
+
         affiliations = serialize_affiliations(user)
         warning = getattr(request, 'subscription_warning', None)
         pairs = affiliation_pair_count(affiliations)
@@ -95,8 +108,10 @@ class LoginView(APIView):
             )
 
         if pairs == 0:
+            # diagnose_login_block aurait déjà couvert écoles suspendues/supprimées
+            from accounts.login_messages import login_msg_no_affiliation, _prefers_english
             return Response(
-                {"error": "Aucune affiliation école active pour ce compte."},
+                {"error": login_msg_no_affiliation(en=_prefers_english(request))},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -107,6 +122,9 @@ class LoginView(APIView):
             membership = user.active_memberships().get(
                 school_id=aff['school_id'], role=role,
             )
+            sub_block = subscription_block_for_school(user, membership.school, request)
+            if sub_block:
+                return Response({"error": sub_block}, status=status.HTTP_403_FORBIDDEN)
             tokens = _issue_for_membership(user, membership, remember_me=remember_me)
             logger.info(
                 f"[Auth] Connexion : {user.username} | école : {membership.school.name}"
@@ -169,6 +187,10 @@ class SelectSchoolView(APIView):
         remember_me = _remember_me_from_request(request, default=True)
 
         if membership is not None:
+            from accounts.login_messages import subscription_block_for_school
+            block = subscription_block_for_school(user, membership.school, request)
+            if block:
+                return Response({"error": block}, status=status.HTTP_403_FORBIDDEN)
             tokens = _issue_for_membership(user, membership, remember_me=remember_me)
             logger.info(
                 f"[Auth] École sélectionnée : {user.username} → "
@@ -419,9 +441,8 @@ class UserListCreateView(APIView):
         user_ids = UserSchool.objects.filter(
             school=request.school, is_active=True,
         ).values_list('user_id', flat=True)
-        users = CustomUser.objects.filter(
-            pk__in=user_ids, is_active=True,
-        ).order_by('last_name', 'first_name')
+        # Inclure les comptes suspendus (is_active=False) toujours affiliés
+        users = CustomUser.objects.filter(pk__in=user_ids).order_by('last_name', 'first_name')
         data = []
         for u in users:
             row = UserSerializer(u).data
@@ -430,6 +451,7 @@ class UserListCreateView(APIView):
             ).values_list('role', flat=True))
             row['school_roles'] = ms
             row['school_role'] = ms[0] if ms else None
+            row['is_suspended'] = not u.is_active
             data.append(row)
         return Response(data)
 
@@ -455,18 +477,21 @@ class UserListCreateView(APIView):
 class UserDetailView(APIView):
     permission_classes = [IsAuthenticated, IsSchoolAdmin]
 
-    def _get_user(self, pk, school):
+    def _get_user(self, pk, school, *, allow_inactive=False):
         if not UserSchool.objects.filter(
             user_id=pk, school=school, is_active=True,
         ).exists():
             return None
         try:
-            return CustomUser.objects.get(pk=pk, is_active=True)
+            qs = CustomUser.objects.all()
+            if not allow_inactive:
+                qs = qs.filter(is_active=True)
+            return qs.get(pk=pk)
         except CustomUser.DoesNotExist:
             return None
 
     def get(self, request, pk):
-        user = self._get_user(pk, request.school)
+        user = self._get_user(pk, request.school, allow_inactive=True)
         if not user:
             return Response({"error": "Utilisateur introuvable."}, status=404)
         row = UserSerializer(user).data
@@ -475,20 +500,47 @@ class UserDetailView(APIView):
         ).values_list('role', flat=True))
         row['school_roles'] = ms
         row['school_role'] = ms[0] if ms else None
+        row['is_suspended'] = not user.is_active
         return Response(row)
 
     def patch(self, request, pk):
-        user = self._get_user(pk, request.school)
+        user = self._get_user(pk, request.school, allow_inactive=True)
         if not user:
             return Response({"error": "Utilisateur introuvable."}, status=404)
         if user.role == 'super_admin':
             return Response({"error": "Impossible de modifier ce compte."}, status=403)
 
+        # Suspendre / réactiver le compte plateforme
+        if 'is_active' in request.data or 'is_suspended' in request.data:
+            if user == request.user:
+                return Response(
+                    {"error": "Vous ne pouvez pas suspendre votre propre compte."},
+                    status=400,
+                )
+            if 'is_suspended' in request.data:
+                want_active = not bool(request.data.get('is_suspended'))
+            else:
+                raw = request.data.get('is_active')
+                if isinstance(raw, str):
+                    want_active = raw.lower() in ('1', 'true', 'yes')
+                else:
+                    want_active = bool(raw)
+            user.is_active = want_active
+            user.save(update_fields=['is_active'])
+            row = UserSerializer(user).data
+            ms = list(UserSchool.objects.filter(
+                user=user, school=request.school, is_active=True,
+            ).values_list('role', flat=True))
+            row['school_roles'] = ms
+            row['school_role'] = ms[0] if ms else None
+            row['is_suspended'] = not user.is_active
+            return Response(row)
+
         school_roles = request.data.get('school_roles')
         school_role = request.data.get('role') or request.data.get('school_role')
         data = {
             k: v for k, v in request.data.items()
-            if k not in ('role', 'school_role', 'school_roles')
+            if k not in ('role', 'school_role', 'school_roles', 'is_active', 'is_suspended')
         }
         serializer = UserSerializer(user, data=data, partial=True)
         if not serializer.is_valid():
@@ -528,10 +580,11 @@ class UserDetailView(APIView):
         ).values_list('role', flat=True))
         row['school_roles'] = ms
         row['school_role'] = ms[0] if ms else None
+        row['is_suspended'] = not user.is_active
         return Response(row)
 
     def delete(self, request, pk):
-        user = self._get_user(pk, request.school)
+        user = self._get_user(pk, request.school, allow_inactive=True)
         if not user:
             return Response({"error": "Utilisateur introuvable."}, status=404)
         if user == request.user:

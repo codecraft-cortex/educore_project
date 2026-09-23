@@ -18,11 +18,13 @@ import {
   ChevronRight,
   ClipboardCheck,
   BookOpen,
+  CalendarClock,
+  Wallet,
 } from 'lucide-react';
 import logo from '../assets/logo.png';
 import LanguageSelector from '../components/LanguageSelector';
-import GlobalSearch from '../components/GlobalSearch';
 import { NotificationBell } from '../components/HeaderInbox';
+
 import AccessibilityScale from '../components/AccessibilityScale';
 import AppShellFooter from '../components/AppShellFooter';
 import SwooshNavBar from '../components/SwooshNavBar';
@@ -30,6 +32,26 @@ import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import { displayFirstName } from '../utils/userDisplay';
 import { hydrateOfflineCache } from '../services/db';
 import './MainLayout.css';
+
+/** Prefetch lazy route chunks on hover/focus (faster sidebar nav). */
+const ROUTE_PREFETCH = {
+  '/': () => import('../pages/Dashboard'),
+  '/students': () => import('../pages/students/StudentsList'),
+  '/finances': () => import('../pages/finances/FinanceDashboard'),
+  '/academics': () => import('../pages/academics/AcademicsDashboard'),
+  '/exams': () => import('../pages/exams/ExamsDashboard'),
+  '/hr': () => import('../pages/hr/HRDashboard'),
+  '/stock': () => import('../pages/stock/StockDashboard'),
+  '/accounting': () => import('../pages/accounting/AccountingDashboard'),
+  '/settings': () => import('../pages/settings/Settings'),
+  '/timetable': () => import('../pages/exams/ExamCalendar'),
+  '/subjects': () => import('../pages/subjects/SubjectsHub'),
+};
+
+function prefetchRoute(path) {
+  const loader = ROUTE_PREFETCH[path];
+  if (loader) void loader();
+}
 
 const MorphMenu = ({ isOpen, onClick, openLabel, closeLabel }) => (
   <button
@@ -85,6 +107,8 @@ const NavItem = ({ item, isActive, onClick }) => {
     <Link
       to={item.path}
       onClick={onClick}
+      onMouseEnter={() => prefetchRoute(item.path)}
+      onFocus={() => prefetchRoute(item.path)}
       className={`ml-nav-item ${isActive ? 'active' : ''}`}
       aria-current={isActive ? 'page' : undefined}
     >
@@ -113,8 +137,25 @@ const MainLayout = () => {
 
   useEffect(() => {
     if (!activeSchool?.id || !navigator.onLine) return undefined;
-    void hydrateOfflineCache({ force: false });
-    return undefined;
+    // Defer offline hydrate so dashboard APIs win the first paint after login.
+    let cancelled = false;
+    const run = () => {
+      if (!cancelled) void hydrateOfflineCache({ force: false, includeRosters: false });
+    };
+    let idleId;
+    let timeoutId;
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      idleId = window.requestIdleCallback(run, { timeout: 4000 });
+    } else {
+      timeoutId = window.setTimeout(run, 2500);
+    }
+    return () => {
+      cancelled = true;
+      if (idleId != null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timeoutId != null) window.clearTimeout(timeoutId);
+    };
   }, [activeSchool?.id]);
 
   const roleMatches = (allowed) => {
@@ -130,8 +171,10 @@ const MainLayout = () => {
     { name: t('nav.attendance'), path: '/academics/attendance', icon: ClipboardCheck, roles: ['admin', 'teacher', 'surveillant'] },
     { name: t('nav.academics'), path: '/academics', icon: GraduationCap, roles: ['admin', 'teacher', 'readonly'] },
     { name: t('nav.subjects'), path: '/subjects', icon: BookOpen, roles: ['admin', 'teacher'] },
+    { name: t('nav.timetable'), path: '/timetable', icon: CalendarClock, roles: ['admin', 'teacher'] },
     { name: t('nav.exams'), path: '/exams', icon: CalendarIcon, roles: ['admin', 'teacher'] },
     { name: t('nav.finances'), path: '/finances', icon: CreditCard, roles: ['admin', 'accountant'] },
+    { name: t('nav.accounting'), path: '/accounting', icon: Wallet, roles: ['admin', 'accountant'] },
     { name: t('nav.verification'), path: '/finances/verify', icon: ShieldCheck, roles: ['admin', 'accountant'] },
     { name: t('nav.hr'), path: '/hr', icon: Briefcase, roles: ['admin', 'accountant'] },
     { name: t('nav.stock'), path: '/stock', icon: Package, roles: ['admin', 'accountant'] },
@@ -318,11 +361,7 @@ const MainLayout = () => {
                 openLabel={t('nav.openMenu')}
                 closeLabel={t('nav.closeMenu')}
               />
-              <GlobalSearch
-                className="ml-search-wrap"
-                inputClassName="ml-search-input"
-                placeholder={t('common.search')}
-              />
+
             </div>
 
             <div className="ml-header-right">
@@ -333,6 +372,7 @@ const MainLayout = () => {
                 onChange={setLanguage}
                 label={t('common.language')}
               />
+              <NotificationBell autoFetch pollInterval={35000} />
               {affiliations?.length > 0 && (
                 <label className="ml-school-switch">
                   <Building2 size={16} aria-hidden="true" />
@@ -364,7 +404,7 @@ const MainLayout = () => {
                   )}
                 </label>
               )}
-              <NotificationBell buttonClassName="ml-icon-btn" iconSize={18} />
+
               <div className="ml-header-user">
                 <div className="ml-header-avatar">{initials}</div>
                 <div className="ml-header-user-info">
@@ -377,18 +417,9 @@ const MainLayout = () => {
         </div>
 
         <main id="ml-main-content" className="ml-main">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
-              className="ml-main-page"
-            >
-              <Outlet />
-            </motion.div>
-          </AnimatePresence>
+          <div className="ml-main-page">
+            <Outlet />
+          </div>
           <AppShellFooter />
         </main>
       </div>

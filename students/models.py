@@ -116,6 +116,12 @@ class Classe(TenantModel):
     @property
     def effectif_actuel(self): return self.students.filter(is_active=True).count()
 
+    def is_at_capacity(self, exclude_student_id=None):
+        qs = self.students.filter(is_active=True)
+        if exclude_student_id:
+            qs = qs.exclude(pk=exclude_student_id)
+        return qs.count() >= self.effectif_max
+
 
 class SchoolClassOffer(TenantModel):
     """Offre de classe cochée par l'école pour une année scolaire."""

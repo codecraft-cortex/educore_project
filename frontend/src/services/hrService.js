@@ -81,3 +81,10 @@ export const markPayslipPaid = async (id, payload = {}) => {
   const { data } = await api.post(`/hr/paie/${id}/marquer_payee/`, payload);
   return data;
 };
+
+export const downloadPayslipReceipt = async (id) => {
+  const { data } = await api.get(`/hr/paie/${id}/receipt/`, {
+    responseType: 'blob',
+  });
+  return data;
+};

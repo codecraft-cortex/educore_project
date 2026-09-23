@@ -37,12 +37,12 @@ SESSION_TYPES = frozenset({'composition', 'bepc', 'bac', 'rattrapage', 'autre'})
 # ── Salles ────────────────────────────────────────────────
 SALLES_REQUISES = ['nom']
 SALLES_OPTIONNELLES = ['capacite', 'type_salle', 'is_active']
-SALLES_HEADERS = ['nom', 'capacite', 'type_salle', 'is_active']
+SALLES_HEADERS = ['Nom', 'Capacite', 'Type salle', 'Actif']
 SALLES_SAMPLE = ['Salle A', '40', 'Salle normale', 'TRUE']
 SALLES_ALIASES = {
     'nom': ['name', 'salle', 'room', 'libelle', 'libellé'],
     'capacite': ['capacity', 'places', 'capacité'],
-    'type_salle': ['type', 'room_type', 'categorie'],
+    'type_salle': ['type', 'room_type', 'categorie', 'type salle'],
     'is_active': ['active', 'actif', 'enabled'],
 }
 
@@ -52,8 +52,8 @@ EDT_REQUISES = [
 ]
 EDT_OPTIONNELLES = ['enseignant_username', 'salle', 'is_active']
 EDT_HEADERS = [
-    'classe', 'matiere', 'enseignant_username', 'salle',
-    'jour', 'heure_debut', 'heure_fin', 'annee_scolaire', 'is_active',
+    'Classe', 'Matiere', 'Enseignant username', 'Salle',
+    'Jour', 'Heure debut', 'Heure fin', 'Annee scolaire', 'Actif',
 ]
 EDT_SAMPLE = [
     'Tle A', 'MATH', 'jdupont', 'Salle A', '0', '08:00', '10:00', '2025-2026', 'TRUE',
@@ -63,13 +63,14 @@ EDT_ALIASES = {
     'matiere': ['matière', 'subject', 'code_matiere', 'discipline'],
     'enseignant_username': [
         'enseignant', 'teacher', 'username', 'prof', 'enseignant_login',
+        'enseignant username',
     ],
     'salle': ['room', 'salle_nom', 'room_name'],
     'jour': ['day', 'weekday', 'jour_semaine'],
-    'heure_debut': ['start', 'debut', 'start_time', 'from'],
-    'heure_fin': ['end', 'fin', 'end_time', 'to'],
+    'heure_debut': ['start', 'debut', 'start_time', 'from', 'heure debut'],
+    'heure_fin': ['end', 'fin', 'end_time', 'to', 'heure fin'],
     'annee_scolaire': [
-        'annee', 'année', 'year', 'academic_year', 'school_year',
+        'annee', 'année', 'year', 'academic_year', 'school_year', 'annee scolaire',
     ],
     'is_active': ['active', 'actif', 'enabled'],
 }
@@ -78,19 +79,19 @@ EDT_ALIASES = {
 SESSIONS_REQUISES = ['nom', 'type_examen', 'annee_scolaire', 'date_debut', 'date_fin']
 SESSIONS_OPTIONNELLES = ['description']
 SESSIONS_HEADERS = [
-    'nom', 'type_examen', 'annee_scolaire', 'date_debut', 'date_fin', 'description',
+    'Nom', 'Type examen', 'Annee scolaire', 'Date debut', 'Date fin', 'Description',
 ]
 SESSIONS_SAMPLE = [
     'Composition T1', 'composition', '2025-2026', '01/12/2025', '15/12/2025', '',
 ]
 SESSIONS_ALIASES = {
     'nom': ['name', 'session', 'libelle', 'libellé', 'titre'],
-    'type_examen': ['type', 'exam_type', 'type_exam'],
+    'type_examen': ['type', 'exam_type', 'type_exam', 'type examen'],
     'annee_scolaire': [
-        'annee', 'année', 'year', 'academic_year', 'school_year',
+        'annee', 'année', 'year', 'academic_year', 'school_year', 'annee scolaire',
     ],
-    'date_debut': ['start_date', 'debut', 'from'],
-    'date_fin': ['end_date', 'fin', 'to'],
+    'date_debut': ['start_date', 'debut', 'from', 'date debut'],
+    'date_fin': ['end_date', 'fin', 'to', 'date fin'],
     'description': ['desc', 'details', 'commentaire'],
 }
 
@@ -102,8 +103,8 @@ EPREUVES_OPTIONNELLES = [
     'salle', 'surveillant_username', 'duree_minutes', 'coefficient',
 ]
 EPREUVES_HEADERS = [
-    'session', 'classe', 'matiere', 'date', 'heure_debut', 'heure_fin',
-    'salle', 'surveillant_username', 'duree_minutes', 'coefficient',
+    'Session', 'Classe', 'Matiere', 'Date', 'Heure debut', 'Heure fin',
+    'Salle', 'Surveillant username', 'Duree minutes', 'Coefficient',
 ]
 EPREUVES_SAMPLE = [
     'Composition T1', 'Tle A', 'MATH', '05/12/2025', '08:00', '10:00',
@@ -114,13 +115,14 @@ EPREUVES_ALIASES = {
     'classe': ['class', 'class_name', 'nom_classe'],
     'matiere': ['matière', 'subject', 'code_matiere', 'discipline'],
     'date': ['jour', 'exam_date'],
-    'heure_debut': ['start', 'debut', 'start_time'],
-    'heure_fin': ['end', 'fin', 'end_time'],
+    'heure_debut': ['start', 'debut', 'start_time', 'heure debut'],
+    'heure_fin': ['end', 'fin', 'end_time', 'heure fin'],
     'salle': ['room', 'salle_nom'],
     'surveillant_username': [
         'surveillant', 'supervisor', 'proctor', 'username_surveillant',
+        'surveillant username',
     ],
-    'duree_minutes': ['duree', 'duration', 'minutes'],
+    'duree_minutes': ['duree', 'duration', 'minutes', 'duree minutes'],
     'coefficient': ['coef', 'coeff'],
 }
 

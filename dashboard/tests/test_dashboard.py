@@ -16,6 +16,7 @@ from dashboard.services import (
     get_teacher_dashboard,
     get_finance_chart_data,
     get_attendance_stats,
+    get_teacher_performance_kpis,
     _get_alertes,
     _get_subscription_alert,
 )
@@ -336,3 +337,141 @@ class AlertesTests(TestCase):
             {'eleves_sans_paiement': 0, 'total_creances_estimees': 0}
         )
         self.assertEqual(len(alertes), 0)
+
+
+# ─────────────────────────────────────────────
+# KPI enseignants (taux de réussite)
+# ─────────────────────────────────────────────
+class TeacherPerformanceKpiTests(TestCase):
+
+    def setUp(self):
+        self.school = make_school(name='École KPI', subdomain='kpi-ens')
+        self.school.seuil_admission = 10
+        self.school.current_year = '2025-2026'
+        self.school.save(update_fields=['seuil_admission', 'current_year'])
+        self.admin, self.comptable, self.prof = make_users(self.school)
+        self.prof2 = User.objects.create_user(username='prof_kpi2', password='test', role='readonly')
+        from accounts.models import UserSchool
+        UserSchool.objects.create(user=self.prof2, school=self.school, role='teacher')
+
+        self.niveau, self.classe, self.matiere = make_academic(self.school, self.prof)
+        self.matiere.set_enseignants([self.prof])
+
+        self.classe_b = Classe.objects.create(
+            school=self.school, nom='Tle B', niveau=self.niveau, titulaire=self.prof2,
+        )
+        self.matiere_phys = Matiere.objects.create(
+            school=self.school, nom='Physique', code='PHYS',
+            coefficient=3, classe=self.classe_b,
+        )
+        self.matiere_phys.set_enseignants([self.prof2])
+
+        # Maths co-enseignée
+        self.matiere_co = Matiere.objects.create(
+            school=self.school, nom='Maths avancée', code='MATH2',
+            coefficient=4, classe=self.classe,
+        )
+        self.matiere_co.set_enseignants([self.prof, self.prof2])
+
+        self.periode = PeriodeEvaluation.objects.create(
+            school=self.school, nom='Trimestre 1', type_periode='trimestre',
+            numero=1, annee_scolaire='2025-2026', is_active=True,
+        )
+        self.students = make_students(self.school, self.classe, 4)
+        self.students_b = []
+        for i in range(2):
+            self.students_b.append(Student.objects.create(
+                school=self.school,
+                matricule=f'B{i:03d}',
+                nom=f'NOMB{i}',
+                prenom=f'PrenomB{i}',
+                classe=self.classe_b,
+            ))
+
+    def _note(self, student, matiere, value, note_max=20):
+        return Note.objects.create(
+            school=self.school,
+            student=student,
+            matiere=matiere,
+            periode=self.periode,
+            note=value,
+            note_max=note_max,
+            saisie_par=self.prof,
+        )
+
+    def test_classement_matiere_et_meilleur_enseignant(self):
+        # Maths : 3 réussites / 4 → 75%
+        for i, val in enumerate([14, 12, 11, 8]):
+            self._note(self.students[i], self.matiere, val)
+        # Physique : 2/2 → 100% → top matière, prof2
+        self._note(self.students_b[0], self.matiere_phys, 15)
+        self._note(self.students_b[1], self.matiere_phys, 13)
+
+        data = get_teacher_performance_kpis(
+            self.school, periode_id=self.periode.id,
+        )
+        self.assertTrue(data['success'])
+        self.assertEqual(data['seuil_admission'], 10.0)
+        self.assertGreaterEqual(len(data['classement_matieres']), 2)
+
+        top = data['classement_matieres'][0]
+        self.assertEqual(top['matiere_nom'], 'Physique')
+        self.assertEqual(top['classe_nom'], 'Tle B')
+        self.assertEqual(top['taux_reussite'], 100.0)
+        self.assertEqual(len(top['enseignants']), 1)
+        self.assertEqual(top['enseignants'][0]['id'], self.prof2.id)
+
+        best = data['meilleur_enseignant']
+        self.assertIsNotNone(best)
+        self.assertEqual(best['enseignant_id'], self.prof2.id)
+        self.assertEqual(best['taux_reussite'], 100.0)
+
+    def test_matiere_multi_enseignants_listes(self):
+        for i, val in enumerate([16, 15, 14, 13]):
+            self._note(self.students[i], self.matiere_co, val)
+
+        data = get_teacher_performance_kpis(
+            self.school, periode_id=self.periode.id, classe_id=self.classe.id,
+        )
+        row = next(r for r in data['classement_matieres'] if r['matiere_id'] == self.matiere_co.id)
+        self.assertTrue(row['multi_enseignants'])
+        ids = {e['id'] for e in row['enseignants']}
+        self.assertEqual(ids, {self.prof.id, self.prof2.id})
+
+        # Les deux enseignants apparaissent dans le classement agrégé
+        ens_ids = {e['enseignant_id'] for e in data['classement_enseignants']}
+        self.assertEqual(ens_ids, {self.prof.id, self.prof2.id})
+
+    def test_meme_enseignant_plusieurs_matieres(self):
+        # Prof enseigne Maths (classe A) et Physique (on lui assigne aussi)
+        self.matiere_phys.add_enseignant(self.prof)
+        for i, val in enumerate([18, 17, 16, 15]):
+            self._note(self.students[i], self.matiere, val)
+        self._note(self.students_b[0], self.matiere_phys, 12)
+        self._note(self.students_b[1], self.matiere_phys, 9)  # 1/2 = 50%
+
+        data = get_teacher_performance_kpis(self.school, periode_id=self.periode.id)
+        ens = next(
+            e for e in data['classement_enseignants']
+            if e['enseignant_id'] == self.prof.id
+        )
+        mat_names = {m['matiere_nom'] for m in ens['matieres']}
+        self.assertIn('Maths', mat_names)
+        self.assertIn('Physique', mat_names)
+        self.assertGreaterEqual(ens['n_matieres'], 2)
+
+    def test_filtre_classe(self):
+        self._note(self.students[0], self.matiere, 14)
+        self._note(self.students_b[0], self.matiere_phys, 14)
+        data = get_teacher_performance_kpis(
+            self.school, periode_id=self.periode.id, classe_id=self.classe.id,
+        )
+        classes = {r['classe_nom'] for r in data['classement_matieres']}
+        self.assertEqual(classes, {'Tle A'})
+
+    def test_vide_sans_notes(self):
+        data = get_teacher_performance_kpis(self.school, periode_id=self.periode.id)
+        self.assertTrue(data['success'])
+        self.assertEqual(data['classement_matieres'], [])
+        self.assertIsNone(data['meilleur_enseignant'])
+

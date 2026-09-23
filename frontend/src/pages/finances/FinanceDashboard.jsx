@@ -21,6 +21,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
+import { CHART, chartTooltipProps, axisTick } from '../../components/charts/chartTheme';
 import { useAuth } from '../../context/AuthContext';
 import { getLocalReceipt, listLocalReceipts } from '../../services/db';
 import { printOfflineReceipt } from '../../utils/offlineReceipt';
@@ -28,6 +29,7 @@ import {
   cancelTransaction,
   downloadReceiptPdf,
   fetchFinanceDashboard,
+  fetchTransaction,
   fetchTransactions,
   verifyFinanceChain,
 } from '../../services/financeService';
@@ -48,6 +50,8 @@ const FinanceDashboard = () => {
   const [chainBusy, setChainBusy] = useState(false);
   const [chainResult, setChainResult] = useState(null);
   const [offlineReceipts, setOfflineReceipts] = useState([]);
+  const [detailTx, setDetailTx] = useState(null);
+  const [detailBusy, setDetailBusy] = useState(false);
 
   const getStatusLabel = (status) => {
     if (status === 'confirmed') return t('common.confirmed');
@@ -177,6 +181,33 @@ const FinanceDashboard = () => {
     }
   };
 
+  const openTransactionDetail = async (idOrReceipt) => {
+    setDetailBusy(true);
+    setError('');
+    try {
+      let id = idOrReceipt;
+      if (idOrReceipt && typeof idOrReceipt === 'object') {
+        id = idOrReceipt.id;
+      }
+      if (!id || Number.isNaN(Number(id))) {
+        const found = transactions.find(
+          (x) => x.receipt_number === idOrReceipt || String(x.id) === String(idOrReceipt),
+        );
+        id = found?.id;
+      }
+      if (!id) {
+        setError(t('finances.transactionNotFound'));
+        return;
+      }
+      const data = await fetchTransaction(id);
+      setDetailTx(data);
+    } catch (err) {
+      setError(err.response?.data?.error || t('errors.loadFailed'));
+    } finally {
+      setDetailBusy(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20 text-gray-500">
@@ -243,10 +274,15 @@ const FinanceDashboard = () => {
           <p className="mt-1 opacity-80">
             {t('finances.chainChecked', { count: chainResult.checked ?? 0 })}
           </p>
-          {(chainResult.errors || []).slice(0, 3).map((err) => (
-            <p key={`${err.receipt}-${err.error}`} className="mt-1 text-xs">
+          {(chainResult.errors || []).slice(0, 5).map((err) => (
+            <button
+              key={`${err.receipt}-${err.error}`}
+              type="button"
+              className="mt-1 text-xs underline text-left hover:opacity-80"
+              onClick={() => openTransactionDetail(err.transaction_id || err.receipt)}
+            >
               {err.receipt}: {err.error}
-            </p>
+            </button>
           ))}
         </div>
       ) : null}
@@ -300,15 +336,24 @@ const FinanceDashboard = () => {
                 <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="colorAmount" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#10B981" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
+                      <stop offset="0%" stopColor={CHART.primary} stopOpacity={0.35} />
+                      <stop offset="100%" stopColor={CHART.primary} stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} />
-                  <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6B7280', fontSize: 12 }} width={60} />
-                  <Tooltip formatter={(v) => formatMoney(v)} />
-                  <Area type="monotone" dataKey="amount" stroke="#10B981" strokeWidth={3} fillOpacity={1} fill="url(#colorAmount)" />
+                  <CartesianGrid strokeDasharray="0" vertical={false} stroke={CHART.grid} />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
+                  <YAxis axisLine={false} tickLine={false} tick={axisTick} width={56} />
+                  <Tooltip {...chartTooltipProps((v) => formatMoney(v))} />
+                  <Area
+                    type="monotone"
+                    dataKey="amount"
+                    stroke={CHART.primary}
+                    strokeWidth={CHART.strokeWidth}
+                    fillOpacity={1}
+                    fill="url(#colorAmount)"
+                    dot={{ r: 3.5, fill: CHART.primary, strokeWidth: 0 }}
+                    activeDot={{ r: 6, fill: CHART.primarySoft, stroke: CHART.primary, strokeWidth: 2 }}
+                  />
                 </AreaChart>
               </ResponsiveContainer>
             )}
@@ -394,7 +439,11 @@ const FinanceDashboard = () => {
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {filtered.map((trx) => (
-                <tr key={trx.id} className="hover:bg-gray-50 transition-colors">
+                <tr
+                  key={trx.id}
+                  className="hover:bg-gray-50 transition-colors cursor-pointer"
+                  onClick={() => openTransactionDetail(trx.id)}
+                >
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-primary">{trx.receipt_number}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{formatDate(trx.created_at || trx.signed_at, dateLocale)}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-medium">{trx.student_nom}</td>
@@ -404,7 +453,7 @@ const FinanceDashboard = () => {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">{formatMoney(trx.amount)}</td>
                   <td className="px-6 py-4 whitespace-nowrap">{getStatusBadge(trx.status)}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                  <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium" onClick={(e) => e.stopPropagation()}>
                     <div className="flex justify-end space-x-3">
                       <button
                         type="button"
@@ -441,6 +490,64 @@ const FinanceDashboard = () => {
           </table>
         </div>
       </div>
+
+      {(detailTx || detailBusy) ? (
+        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/40" onClick={() => setDetailTx(null)}>
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white shadow-xl border border-slate-200 p-5 max-h-[85vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-bold text-gray-900">{t('finances.transactionDetail')}</h2>
+              <button type="button" onClick={() => setDetailTx(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label={t('common.close')}>
+                <XCircle className="w-4 h-4" />
+              </button>
+            </div>
+            {detailBusy && !detailTx ? (
+              <p className="text-sm text-gray-500 flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" /> {t('common.loading')}
+              </p>
+            ) : detailTx ? (
+              <dl className="space-y-3 text-sm">
+                <div className="flex justify-between gap-4">
+                  <dt className="text-gray-500">{t('common.reference')}</dt>
+                  <dd className="font-semibold text-gray-900">{detailTx.receipt_number}</dd>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <dt className="text-gray-500">{t('common.student')}</dt>
+                  <dd className="font-medium text-gray-900">{detailTx.student_nom || '—'}</dd>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <dt className="text-gray-500">{t('common.amount')}</dt>
+                  <dd className="font-bold text-gray-900">{formatMoney(detailTx.amount)}</dd>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <dt className="text-gray-500">{t('common.status')}</dt>
+                  <dd>{getStatusBadge(detailTx.status)}</dd>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <dt className="text-gray-500">{t('common.date')}</dt>
+                  <dd>{formatDate(detailTx.created_at || detailTx.signed_at, dateLocale)}</dd>
+                </div>
+                <div>
+                  <dt className="text-gray-500 mb-1">Hash</dt>
+                  <dd className="font-mono text-[11px] break-all bg-slate-50 rounded-lg p-2 border border-slate-100">{detailTx.hash || '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-gray-500 mb-1">Previous hash</dt>
+                  <dd className="font-mono text-[11px] break-all bg-slate-50 rounded-lg p-2 border border-slate-100">{detailTx.previous_hash || '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-gray-500 mb-1">Signature RSA</dt>
+                  <dd className="font-mono text-[11px] break-all bg-slate-50 rounded-lg p-2 border border-slate-100">{detailTx.signature || '—'}</dd>
+                </div>
+              </dl>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };

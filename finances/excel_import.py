@@ -18,7 +18,7 @@ logger = logging.getLogger('educore')
 
 COLONNES_REQUISES = ['name', 'amount']
 COLONNES_OPTIONNELLES = ['description', 'is_recurring', 'is_active']
-TEMPLATE_HEADERS = ['name', 'amount', 'description', 'is_recurring', 'is_active']
+TEMPLATE_HEADERS = ['Nom', 'Montant', 'Description', 'Recurrent', 'Actif']
 SAMPLE_ROW = ['Scolarité', '150000', 'Frais annuels', 'FALSE', 'TRUE']
 FEE_ALIASES = {
     'name': [

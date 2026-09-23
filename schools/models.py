@@ -36,6 +36,11 @@ class School(models.Model):
     name         = models.CharField(max_length=255, verbose_name="Nom de l'école")
     subdomain    = models.SlugField(unique=True, verbose_name="Sous-domaine")
     is_active    = models.BooleanField(default=True, verbose_name="Active")
+    deleted_at   = models.DateTimeField(
+        null=True, blank=True,
+        verbose_name="Supprimée le",
+        help_text="Soft-delete : école marquée comme supprimée (distinct de suspendue).",
+    )
     address      = models.TextField(blank=True)
     city         = models.CharField(max_length=100, blank=True)
     country      = models.CharField(max_length=100, blank=True, verbose_name="Pays")
@@ -48,7 +53,17 @@ class School(models.Model):
         verbose_name="Logo (documents officiels)",
         help_text="PNG transparent généré à l'upload (JPG/WebP/HEIC convertis).",
     )
-    theme_color  = models.CharField(max_length=7, default='#1B4FD8', verbose_name="Couleur principale (Hex)")
+    theme_color  = models.CharField(
+        max_length=7,
+        default='#1B4FD8',
+        verbose_name="Couleur principale (Hex)",
+    )
+    theme_color_secondary = models.CharField(
+        max_length=7,
+        default='#10B981',
+        verbose_name="Couleur secondaire (Hex)",
+        help_text="Deuxième couleur de la charte école (accents, dégradés).",
+    )
     current_year = models.CharField(max_length=9, default='2025-2026')
     has_used_trial = models.BooleanField(
         default=False,
@@ -168,12 +183,21 @@ class School(models.Model):
                 code = generate_referral_code()
             self.referral_code = code
 
-        # Déterminer si c'est un early adopter (20 premières écoles)
-        if not self.pk and not self.is_early_adopter:
+        # Early adopter (20 premières) — auto à la création sauf choix explicite (admin)
+        explicit = getattr(self, '_early_adopter_explicit', False)
+        if not self.pk and not self.is_early_adopter and not explicit:
             count = School.objects.filter(is_active=True).count()
             if count < 20:
                 self.is_early_adopter = True
                 self.registration_order = count + 1
+
+        if self.is_early_adopter and self.registration_order is None:
+            qs = School.objects.filter(is_early_adopter=True)
+            if self.pk:
+                qs = qs.exclude(pk=self.pk)
+            self.registration_order = qs.count() + 1
+        elif not self.is_early_adopter:
+            self.registration_order = None
 
         super().save(*args, **kwargs)
 
@@ -184,13 +208,33 @@ class School(models.Model):
 
     @property
     def eligible_for_promo_annual(self):
-        """Conservé pour compat : early adopter ou bonus parrainage."""
-        return self.is_early_adopter or self.has_referral_bonus
+        """
+        Annuel à 100 000 FCFA à vie : uniquement après activation du bonus
+        parrainage (3 écoles + claim). Les early adopters n'y donnent pas droit
+        au renouvellement.
+        """
+        return bool(self.has_referral_bonus)
+
+    def count_valid_referrals(self):
+        """Source de vérité : lignes Referral valides dont cette école est le parrain."""
+        return self.referral_sent.filter(is_valid=True).count()
+
+    def sync_referral_count(self, *, save=True):
+        """
+        Aligne le champ dénormalisé `referral_count` sur les parrainages réels.
+        Corrige les écarts (création via admin, seed, etc.).
+        """
+        count = self.count_valid_referrals()
+        if self.referral_count != count:
+            self.referral_count = count
+            if save and self.pk:
+                type(self).objects.filter(pk=self.pk).update(referral_count=count)
+        return count
 
     @property
     def referral_progress(self):
         """Progression du parrainage (pour la barre de progression)."""
-        raw = self.referral_count or 0
+        raw = self.sync_referral_count(save=True) if self.pk else (self.referral_count or 0)
         count = min(raw, 3)
         ready = raw >= 3 and not self.has_referral_bonus
         return {
@@ -211,9 +255,10 @@ class School(models.Model):
         """
         if self.has_referral_bonus:
             return True, "Bonus parrainage déjà activé."
-        if (self.referral_count or 0) < 3:
+        count = self.sync_referral_count(save=True)
+        if count < 3:
             return False, (
-                f"Encore {3 - (self.referral_count or 0)} parrainage(s) "
+                f"Encore {3 - count} parrainage(s) "
                 "nécessaire(s) pour activer le bonus."
             )
         self.has_referral_bonus = True
@@ -239,7 +284,6 @@ class Subscription(models.Model):
 
     PLAN_CHOICES = [
         (PLAN_CLASSIC, 'Offre Classique'),
-        (PLAN_LOYALTY, 'Offre Fidélité (legacy)'),
         (PLAN_SANDBOX, 'Test paiement (100 FCFA)'),
     ]
 
@@ -284,17 +328,14 @@ class Subscription(models.Model):
         verbose_name="Dernier rappel de renouvellement",
     )
 
-    # Fidélité mensuelle
+    # Historique (champs legacy — plus utilisés par le produit)
     loyalty_active = models.BooleanField(
         default=False,
-        help_text="True = en cours de fidélité mensuelle (15 000 FCFA)",
+        help_text="Legacy — non utilisé (ancienne offre Fidélité).",
     )
     missed_month = models.BooleanField(
         default=False,
-        help_text=(
-            "True = a raté un mois → paye 20 000 ce mois "
-            "mais fidélité restaurée le suivant"
-        ),
+        help_text="Legacy — non utilisé (ancienne offre Fidélité).",
     )
 
     notes = models.TextField(blank=True)
@@ -411,7 +452,7 @@ class Subscription(models.Model):
                 saving_pct = round(100 * saving / (CLASSIC_MONTHLY_REF * 12))
                 monthly_equiv = price // 12
                 description = (
-                    f"Tarif promo parrainage / early adopter — {price:,} FCFA à vie"
+                    f"Tarif promo parrainage — {price:,} FCFA à vie"
                     .replace(',', ' ')
                 )
             plans[key] = {
@@ -617,10 +658,7 @@ class Referral(models.Model):
         new_school.save(update_fields=['referred_by'])
 
         # Incrémenter le compteur du parrain (le bonus s'active via claim)
-        referrer.referral_count = Referral.objects.filter(
-            referrer=referrer, is_valid=True
-        ).count()
-        referrer.save(update_fields=['referral_count'])
+        referrer.sync_referral_count(save=True)
 
         ready = referrer.referral_count >= 3 and not referrer.has_referral_bonus
         return True, (

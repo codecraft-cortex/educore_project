@@ -67,14 +67,16 @@ export const CHART_TOOLTIP = {
   contentStyle: {
     background: '#ffffff',
     border: '1px solid #e2e8f0',
-    borderRadius: 8,
+    borderRadius: 14,
     color: '#0f172a',
-    boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)',
-    padding: '8px 12px',
+    boxShadow: '0 12px 32px rgba(15, 23, 42, 0.08)',
+    padding: '10px 12px',
+    fontSize: 12,
   },
-  labelStyle: { color: '#0f172a', fontWeight: 600, marginBottom: 4 },
+  labelStyle: { color: '#64748B', fontWeight: 600, marginBottom: 4 },
   itemStyle: { color: '#334155', fontWeight: 500 },
   wrapperStyle: { outline: 'none', zIndex: 20 },
+  cursor: { fill: 'rgba(15, 23, 42, 0.04)' },
 };
 
 export const SaLoading = () => {

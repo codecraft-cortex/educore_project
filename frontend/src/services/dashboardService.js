@@ -39,6 +39,27 @@ export const fetchAttendanceStats = async ({ classeId, dateFrom, dateTo } = {}) 
 };
 
 /**
+ * KPI enseignants (taux de réussite par matière × classe)
+ * GET /api/dashboard/stats/enseignants/?periode_id=&classe_id=&annee_scolaire=
+ */
+export const fetchTeacherPerformance = async ({
+  periodeId,
+  classeId,
+  anneeScolaire,
+  limit,
+  minNotes,
+} = {}) => {
+  const params = {};
+  if (periodeId) params.periode_id = periodeId;
+  if (classeId) params.classe_id = classeId;
+  if (anneeScolaire) params.annee_scolaire = anneeScolaire;
+  if (limit != null) params.limit = limit;
+  if (minNotes != null) params.min_notes = minNotes;
+  const response = await api.get('/dashboard/stats/enseignants/', { params });
+  return response.data;
+};
+
+/**
  * Alertes actives (abonnement, créances, présences)
  * GET /api/dashboard/alertes/
  */
@@ -159,6 +180,7 @@ export default {
   fetchDashboard,
   fetchFinanceCharts,
   fetchAttendanceStats,
+  fetchTeacherPerformance,
   fetchAlertes,
   fetchSchoolProfile,
   fetchSubscription,

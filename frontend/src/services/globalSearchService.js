@@ -37,6 +37,7 @@ function searchPages(q, role, t) {
     { id: 'page-attendance', label: t('nav.attendance'), path: '/academics/attendance', roles: CLASSES },
     { id: 'page-academics', label: t('nav.academics'), path: '/academics', roles: PEDAGOGY },
     { id: 'page-exams', label: t('nav.exams'), path: '/exams', roles: PEDAGOGY },
+    { id: 'page-timetable', label: t('nav.timetable'), path: '/timetable', roles: PEDAGOGY },
     { id: 'page-finances', label: t('nav.finances'), path: '/finances', roles: FINANCE },
     { id: 'page-hr', label: t('nav.hr'), path: '/hr', roles: HR_STOCK },
     { id: 'page-stock', label: t('nav.stock'), path: '/stock', roles: HR_STOCK },

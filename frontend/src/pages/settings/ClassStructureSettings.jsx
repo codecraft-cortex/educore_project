@@ -1,14 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GraduationCap, Save, CheckCircle, AlertTriangle } from 'lucide-react';
-import ImportExcelButton from '../../components/ImportExcelButton';
 import api from '../../services/api';
-import {
-  downloadStructureTemplate,
-  importStructureFile,
-} from '../../services/academicService';
-import { formatImportResultMessage } from '../../services/excelImportService';
-import { downloadBlob } from '../../utils/format';
 import {
   fetchClassCatalog,
   fetchClassOffers,
@@ -221,27 +214,6 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
           </h2>
           <p className="text-sm text-slate-500 mt-1">{t('settings.classesLede')}</p>
         </div>
-        {isAdmin ? (
-          <ImportExcelButton
-            label={t('common.importExcel')}
-            importingLabel={t('common.importing')}
-            templateLabel={t('common.importTemplate')}
-            onImport={async (file) => {
-              try {
-                const result = await importStructureFile(file);
-                alert(formatImportResultMessage(result, t));
-                await load();
-              } catch (err) {
-                const data = err?.response?.data;
-                alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-              }
-            }}
-            onDownloadTemplate={async () => {
-              const blob = await downloadStructureTemplate();
-              downloadBlob(blob, 'template_import_structure_classes.xlsx');
-            }}
-          />
-        ) : null}
       </div>
 
       {error ? (

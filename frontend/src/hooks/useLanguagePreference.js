@@ -1,82 +1,99 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_LANGUAGE,
+  LANGUAGES,
   getLanguage,
-  languageFromCountry,
+  languageFromSchool,
+  isLanguageExplicit,
+  markLanguageExplicit,
   readStoredLanguage,
   writeStoredLanguage,
 } from '../data/languages';
+import { useAuth } from '../context/AuthContext';
+
+function normalizeLang(code) {
+  const base = String(code || '').split('-')[0].toLowerCase();
+  return LANGUAGES.some((l) => l.code === base) ? base : null;
+}
+
+function setDjangoLanguageCookie(code) {
+  try {
+    document.cookie = `django_language=${code};path=/;max-age=31536000;SameSite=Lax`;
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyLanguage(i18n, code, setCode) {
+  writeStoredLanguage(code);
+  setCode(code);
+  setDjangoLanguageCookie(code);
+  if (normalizeLang(i18n.language) !== code) {
+    void i18n.changeLanguage(code);
+  }
+}
 
 /**
- * Persisted UI language (fr | en) with optional IP-based default.
- * Local languages are out of scope — only LANGUAGES codes apply.
+ * Langue UI (fr | en).
+ * Avec une école active : langue = système éducatif (en → EN, sinon FR),
+ * sauf bascule manuelle explicite pour cette école.
  */
 export function useLanguagePreference() {
   const { i18n } = useTranslation();
+  const { activeSchool } = useAuth() || {};
   const [code, setCode] = useState(
-    () => readStoredLanguage() || i18n.language || DEFAULT_LANGUAGE,
+    () => readStoredLanguage() || normalizeLang(i18n.language) || DEFAULT_LANGUAGE,
   );
-  const [ready, setReady] = useState(() => Boolean(readStoredLanguage()));
+  const [ready, setReady] = useState(false);
+  const lastSchoolIdRef = useRef(null);
 
   useEffect(() => {
-    if (readStoredLanguage()) {
+    const sync = (lng) => {
+      const next = normalizeLang(lng) || readStoredLanguage() || DEFAULT_LANGUAGE;
+      setCode((prev) => (prev === next ? prev : next));
+    };
+    sync(i18n.language);
+    i18n.on('languageChanged', sync);
+    return () => {
+      i18n.off('languageChanged', sync);
+    };
+  }, [i18n]);
+
+  // Forcer la langue de l'école (anglophone=EN, francophone/technique=FR)
+  useEffect(() => {
+    if (!activeSchool?.id) {
       setReady(true);
-      return undefined;
+      return;
     }
 
-    let cancelled = false;
-    const ctrl = new AbortController();
+    const schoolId = activeSchool.id;
+    const schoolChanged = lastSchoolIdRef.current !== schoolId;
+    if (schoolChanged) {
+      lastSchoolIdRef.current = schoolId;
+      // Changement d'école → repartir de la langue obligatoire de l'école
+      markLanguageExplicit(false);
+    }
 
-    (async () => {
-      try {
-        const res = await fetch('https://ipapi.co/json/', {
-          signal: ctrl.signal,
-          headers: { Accept: 'application/json' },
-        });
-        if (!res.ok) throw new Error('geo failed');
-        const data = await res.json();
-        if (cancelled) return;
-        const already = readStoredLanguage();
-        if (already) {
-          setCode(already);
-          void i18n.changeLanguage(already);
-          return;
-        }
-        const detected = languageFromCountry(data?.country_code);
-        setCode(detected);
-        writeStoredLanguage(detected);
-        void i18n.changeLanguage(detected);
-      } catch {
-        if (!cancelled) {
-          const already = readStoredLanguage();
-          if (already) {
-            setCode(already);
-            void i18n.changeLanguage(already);
-          } else {
-            setCode(DEFAULT_LANGUAGE);
-            writeStoredLanguage(DEFAULT_LANGUAGE);
-            void i18n.changeLanguage(DEFAULT_LANGUAGE);
-          }
-        }
-      } finally {
-        if (!cancelled) setReady(true);
-      }
-    })();
+    const schoolLang = languageFromSchool(activeSchool);
+    const allowOverride = isLanguageExplicit() && !schoolChanged;
+    if (allowOverride) {
+      const stored = readStoredLanguage() || schoolLang;
+      applyLanguage(i18n, stored, setCode);
+      setReady(true);
+      return;
+    }
 
-    return () => {
-      cancelled = true;
-      ctrl.abort();
-    };
-  }, []);
+    applyLanguage(i18n, schoolLang, setCode);
+    setReady(true);
+  }, [activeSchool?.id, activeSchool?.education_system, i18n, activeSchool]);
 
   const setLanguage = useCallback(
     (next) => {
       const lang = getLanguage(next);
       if (!lang) return;
-      setCode(lang.code);
-      writeStoredLanguage(lang.code);
-      void i18n.changeLanguage(lang.code);
+      markLanguageExplicit(true);
+      applyLanguage(i18n, lang.code, setCode);
     },
     [i18n],
   );

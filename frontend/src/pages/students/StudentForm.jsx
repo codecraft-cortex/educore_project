@@ -397,9 +397,18 @@ const StudentForm = () => {
                 className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary sm:text-sm"
               >
                 <option value="">{t('students.selectClass')}</option>
-                {filteredClasses.map((c) => (
-                  <option key={c.id} value={c.id}>{c.nom}</option>
-                ))}
+                {filteredClasses.map((c) => {
+                  const current = c.effectif_actuel ?? c.student_count ?? 0;
+                  const max = c.effectif_max ?? 60;
+                  const full = current >= max;
+                  const isCurrent = String(c.id) === String(formData.classe);
+                  return (
+                    <option key={c.id} value={c.id} disabled={full && !isCurrent}>
+                      {c.nom}
+                      {full && !isCurrent ? ` (${t('students.classFull')})` : ` (${current}/${max})`}
+                    </option>
+                  );
+                })}
               </select>
               {filteredClasses.length === 0 ? (
                 <p className="mt-1 text-xs text-gray-500">

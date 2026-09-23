@@ -1,23 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Edit3, Loader2, Package, Plus, ArrowLeftRight, Trash2, X } from 'lucide-react';
-import ImportExcelButton from '../../components/ImportExcelButton';
 import { useAuth } from '../../context/AuthContext';
 import {
   createArticle,
   createMouvement,
   deleteMouvement,
-  downloadStockArticlesTemplate,
   fetchArticles,
   fetchMouvements,
-  importStockArticlesFile,
   updateArticle,
   updateMouvement,
 } from '../../services/stockService';
 import { fetchFeeTypes } from '../../services/financeService';
 import { fetchStudents } from '../../services/studentService';
-import { formatImportResultMessage } from '../../services/excelImportService';
-import { downloadBlob, formatDate, formatMoney } from '../../utils/format';
+import { formatDate, formatMoney } from '../../utils/format';
 
 const EMPTY_ARTICLE = {
   nom: '',
@@ -303,22 +299,6 @@ const StockDashboard = () => {
     }
   };
 
-  const handleImportArticles = async (file) => {
-    try {
-      const result = await importStockArticlesFile(file);
-      alert(formatImportResultMessage(result, t));
-      await load();
-    } catch (err) {
-      const data = err?.response?.data;
-      alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-    }
-  };
-
-  const handleDownloadStockTemplate = async () => {
-    const blob = await downloadStockArticlesTemplate();
-    downloadBlob(blob, 'template_import_stock_articles.xlsx');
-  };
-
   if (loading) {
     return (
       <div className="flex justify-center py-20 text-gray-500">
@@ -336,13 +316,6 @@ const StockDashboard = () => {
         </div>
         {canWrite ? (
           <div className="flex flex-wrap gap-2 items-center">
-            <ImportExcelButton
-              label={t('common.importExcel')}
-              importingLabel={t('common.importing')}
-              templateLabel={t('common.importTemplate')}
-              onImport={handleImportArticles}
-              onDownloadTemplate={handleDownloadStockTemplate}
-            />
             <button
               type="button"
               onClick={() => setModal('mouvement')}

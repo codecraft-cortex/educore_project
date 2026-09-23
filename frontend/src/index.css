@@ -126,7 +126,7 @@
   /* Legacy compatibility */
   --primary: var(--c-brand);
   --primary-hover: var(--c-brand-dark);
-  --secondary: var(--c-success);
+  --secondary: var(--c-secondary);
   --background: var(--bg-scene);
   --surface: var(--glass-bg-card);
   --text: var(--text-primary);
@@ -137,7 +137,7 @@
 @theme {
   --color-primary: var(--c-brand);
   --color-primary-hover: var(--c-brand-dark);
-  --color-secondary: var(--c-success);
+  --color-secondary: var(--c-secondary);
   --color-background: var(--bg-scene);
   --color-surface: var(--glass-bg-card);
   /* Soft slate for product UI borders (avoids currentColor / pure black edges) */

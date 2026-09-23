@@ -294,6 +294,7 @@ class ExportStudentsTests(TestCase):
         self.assertIn('Matricule', headers)
         self.assertIn('Nom', headers)
         self.assertIn('Prénom', headers)
+        self.assertIn('Scolarité', headers)
 
     def test_export_pdf(self):
         qs = Student.objects.for_school(self.school).filter(is_active=True)

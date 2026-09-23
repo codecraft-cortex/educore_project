@@ -18,6 +18,7 @@ from .payments import (
     create_renewal_checkout,
     create_signup_checkout,
     handle_webhook_event,
+    process_pending_payment,
     verify_local_payment,
 )
 from .pricing import public_pricing_payload
@@ -283,14 +284,41 @@ class SchoolRegisterView(APIView):
 
         return Response({
             "success": True,
-            "message": "Paiement initialisé. Redirection vers NotchPay.",
-            "authorization_url": result['authorization_url'],
+            "message": "Paiement initialisé. Choisissez votre opérateur Mobile Money.",
+            "authorization_url": result.get('authorization_url') or '',
             "reference": result['reference'],
             "amount": result['amount'],
             "currency": result['currency'],
             "plan": result['plan'],
             "duration_months": result.get('duration_months'),
         }, status=201)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class NotchPayProcessView(APIView):
+    """
+    Direct Charge — envoie le prompt Mobile Money (reste sur EduCore).
+    Body: { reference, channel: cm.mtn|cm.orange, phone }
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'register'
+
+    def post(self, request):
+        reference = (request.data.get('reference') or '').strip()
+        channel = (request.data.get('channel') or '').strip()
+        phone = (request.data.get('phone') or '').strip()
+        try:
+            result = process_pending_payment(
+                reference=reference, channel=channel, phone=phone,
+            )
+        except ValueError as e:
+            return Response({"error": str(e)}, status=400)
+        except NotchPayError as e:
+            return Response({"error": str(e)}, status=502)
+
+        return Response(result, status=202)
 
 
 @method_decorator(csrf_exempt, name='dispatch')

@@ -5,10 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { fetchClassesList, fetchStudentsList } from '../../services/classesService';
 import {
   downloadAttendanceExport,
-  downloadAttendanceTemplate,
   fetchAttendanceDetail,
   fetchAttendanceSessions,
-  importAttendanceFile,
   saveBulkAttendance,
 } from '../../services/academicService';
 import {
@@ -16,9 +14,7 @@ import {
   getClassesOffline,
   getClassRosterOffline,
 } from '../../services/db';
-import ImportExcelButton from '../../components/ImportExcelButton';
-import { formatImportResultMessage } from '../../services/excelImportService';
-import { downloadBlob, formatDate } from '../../utils/format';
+import { downloadBlob, formatDate, readApiError, toLocalDateString } from '../../utils/format';
 
 const AttendanceTracking = () => {
   const { t } = useTranslation();
@@ -32,7 +28,7 @@ const AttendanceTracking = () => {
 
   const [classes, setClasses] = useState([]);
   const [classeId, setClasseId] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(() => toLocalDateString());
   const [rows, setRows] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -40,9 +36,9 @@ const AttendanceTracking = () => {
   const [exporting, setExporting] = useState(false);
   const [exportFrom, setExportFrom] = useState(() => {
     const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().split('T')[0];
+    return toLocalDateString(new Date(d.getFullYear(), d.getMonth(), 1));
   });
-  const [exportTo, setExportTo] = useState(() => new Date().toISOString().split('T')[0]);
+  const [exportTo, setExportTo] = useState(() => toLocalDateString());
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -224,16 +220,26 @@ const AttendanceTracking = () => {
     }
     setExporting(true);
     setError('');
+    setMessage('');
     try {
+      // Inclure la date d'appel courante si hors de la plage export
+      let from = exportFrom;
+      let to = exportTo;
+      if (date && (!from || date < from)) from = date;
+      if (date && (!to || date > to)) to = date;
       const blob = await downloadAttendanceExport({
         ...(classeId ? { classe: classeId } : {}),
-        date_from: exportFrom,
-        date_to: exportTo,
+        date_from: from,
+        date_to: to,
       });
-      downloadBlob(blob, `presences_${exportFrom}_${exportTo}.xlsx`);
+      if (blob instanceof Blob && blob.type && blob.type.includes('application/json')) {
+        const msg = await readApiError({ response: { data: blob } }, t('academics.exportFailed'));
+        throw new Error(msg);
+      }
+      downloadBlob(blob, `presences_${from}_${to}.xlsx`);
       setMessage(t('academics.exportDone'));
-    } catch {
-      setError(t('academics.exportFailed'));
+    } catch (err) {
+      setError(await readApiError(err, t('academics.exportFailed')));
     } finally {
       setExporting(false);
     }
@@ -249,26 +255,6 @@ const AttendanceTracking = () => {
           <h1 className="text-2xl font-bold text-gray-900">{t('academics.attendancePageTitle')}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ImportExcelButton
-            label={t('common.importExcel')}
-            importingLabel={t('common.importing')}
-            templateLabel={t('common.importTemplate')}
-            onImport={async (file) => {
-              try {
-                const result = await importAttendanceFile(file);
-                alert(formatImportResultMessage(result, t));
-                await loadGrid();
-                await loadSessions();
-              } catch (err) {
-                const data = err?.response?.data;
-                alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-              }
-            }}
-            onDownloadTemplate={async () => {
-              const blob = await downloadAttendanceTemplate();
-              downloadBlob(blob, 'template_import_presences.xlsx');
-            }}
-          />
           <button
             type="button"
             onClick={handleSave}

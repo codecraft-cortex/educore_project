@@ -27,8 +27,8 @@ USERS_OPTIONNELLES = [
     'email', 'first_name', 'last_name', 'phone', 'password_temp', 'is_active',
 ]
 USERS_HEADERS = [
-    'username', 'email', 'first_name', 'last_name', 'phone',
-    'role', 'password_temp', 'is_active',
+    'Username', 'Email', 'Prenom', 'Nom', 'Telephone',
+    'Role', 'Mot de passe temp', 'Actif',
 ]
 USERS_SAMPLE = [
     'jdupont', 'j.dupont@ecole.cm', 'Jean', 'Dupont', '690000001',
@@ -43,6 +43,7 @@ USERS_ALIASES = {
     'role': ['role_ecole', 'school_role', 'fonction'],
     'password_temp': [
         'password', 'mot_de_passe', 'mdp', 'temp_password', 'password_temporaire',
+        'mot de passe temp', 'mot_de_passe_temp', 'password temp',
     ],
     'is_active': ['active', 'actif', 'enabled'],
 }

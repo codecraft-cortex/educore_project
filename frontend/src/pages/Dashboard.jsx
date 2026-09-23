@@ -14,18 +14,28 @@ import { dateLocaleFromI18n } from '../utils/format';
 import { displayFirstName } from '../utils/userDisplay';
 import { getDaypartGreeting } from '../utils/greeting';
 import GlobalSearch from '../components/GlobalSearch';
-import { NotificationBell } from '../components/HeaderInbox';
-import TeacherDashboard from './TeacherDashboard';
 import './Dashboard.css';
 import {
-  ResponsiveContainer, LineChart, Line, XAxis, YAxis,
+  ResponsiveContainer, AreaChart, Area, XAxis, YAxis,
   CartesianGrid, Tooltip, Legend, PieChart, Pie, Cell,
 } from 'recharts';
 import {
+  CHART, chartTooltipProps, axisTick,
+} from '../components/charts/chartTheme';
+import {
   Users, GraduationCap, Building2, Wallet, Clock,
   Plus, ChevronDown,
-  AlertTriangle, RefreshCw, ChevronRight, Gift, Copy, Check,
+  AlertTriangle, RefreshCw, ChevronRight, Gift, Copy, Check, CalendarDays,
 } from 'lucide-react';
+
+const TeacherDashboard = React.lazy(() => import('./TeacherDashboard'));
+
+function computeDaysRemaining(endIso) {
+  if (!endIso) return null;
+  const end = new Date(endIso);
+  if (Number.isNaN(end.getTime())) return null;
+  return Math.max(0, Math.floor((end.getTime() - Date.now()) / 86_400_000));
+}
 
 /** Open palm — reads as a friendly wave next to the greeting */
 function WavingHandIcon({ size = 34, className = '' }) {
@@ -125,7 +135,7 @@ const EventBadge = ({ typeKey, label }) => {
   );
 };
 
-const PIE_COLORS = ['#10B981', '#4F46E5', '#EF4444', '#F59E0B'];
+const PIE_COLORS = CHART.palette;
 
 const SchoolAdminDashboard = () => {
   const { t, i18n } = useTranslation();
@@ -250,6 +260,31 @@ const SchoolAdminDashboard = () => {
   useEffect(() => {
     setAlertes(dash?.alertes ?? []);
   }, [dash?.alertes]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadAlertes = async () => {
+      try {
+        const { fetchAlertes } = await import('../services/dashboardService');
+        const data = await fetchAlertes();
+        if (!cancelled) setAlertes(data?.alertes || []);
+      } catch {
+        /* keep current */
+      }
+    };
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') loadAlertes();
+    }, 35000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') loadAlertes();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
   const referral = dash?.referral;
   const referralProgress = referral?.progress;
   const referralCount = referralProgress?.count ?? 0;
@@ -258,6 +293,44 @@ const SchoolAdminDashboard = () => {
   const canClaimBonus = Boolean(referral?.can_claim);
   const hasReferralBonus = Boolean(referral?.has_bonus || referralProgress?.unlocked);
   const showReferralPanel = dash?.role === 'admin' && referral;
+  const subscription = dash?.abonnement;
+  const [daysLeft, setDaysLeft] = useState(
+    () => subscription?.days_remaining ?? null,
+  );
+
+  useEffect(() => {
+    const refreshDays = () => {
+      const fromEnd = computeDaysRemaining(subscription?.end_date);
+      if (fromEnd != null) {
+        setDaysLeft(fromEnd);
+        return;
+      }
+      setDaysLeft(
+        subscription?.days_remaining != null ? subscription.days_remaining : null,
+      );
+    };
+    refreshDays();
+    // Recalcule périodiquement (et au retour d’onglet) pour suivre n → n-1
+    const id = window.setInterval(refreshDays, 60 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshDays();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [subscription?.end_date, subscription?.days_remaining]);
+
+  const subStatus = subscription?.status || 'none';
+  const graceLeft = subscription?.grace_days_left ?? 0;
+  const endDateLabel = subscription?.end_date
+    ? new Date(subscription.end_date).toLocaleDateString(locale, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
+    : null;
 
   const copyReferralCode = async () => {
     if (!referral?.code) return;
@@ -323,13 +396,6 @@ const SchoolAdminDashboard = () => {
             placeholder={t('common.search')}
             compact
           />
-          <NotificationBell
-            buttonClassName="db-icon-btn"
-            iconSize={20}
-            items={alertes}
-            autoFetch={false}
-            onItemsChange={setAlertes}
-          />
           {canRecordPayment ? (
             <Link to="/finances/new" className="db-btn-primary">
               <Plus size={16} /> {t('dashboard.newAction')}
@@ -355,18 +421,22 @@ const SchoolAdminDashboard = () => {
 
       {showReferralPanel ? (
         <motion.div
-          className={`db-referral-card${canClaimBonus || hasReferralBonus ? ' is-ready' : ''}`}
+          className={`db-split-strip${canClaimBonus || hasReferralBonus ? ' is-ready' : ''}${subStatus === 'expired' || subStatus === 'grace' ? ' is-urgent' : ''}`}
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: [0.23, 1, 0.32, 1] }}
         >
-          <div className="db-referral-main">
-            <div className="db-referral-icon" aria-hidden="true">
-              <Gift size={20} />
+          <div className="db-split-pane db-split-pane--referral">
+            <div className="db-split-head">
+              <span className="db-split-icon" aria-hidden="true">
+                <Gift size={16} />
+              </span>
+              <div className="db-split-titles">
+                <h2>{t('dashboard.referralTitle')}</h2>
+                <p>{t('dashboard.referralStripLede')}</p>
+              </div>
             </div>
-            <div className="db-referral-copy">
-              <h2>{t('dashboard.referralTitle')}</h2>
-              <p>{t('dashboard.referralLede')}</p>
+            <div className="db-split-body">
               {referral?.code ? (
                 <button
                   type="button"
@@ -378,55 +448,107 @@ const SchoolAdminDashboard = () => {
                   {copiedCode ? <Check size={14} /> : <Copy size={14} />}
                 </button>
               ) : null}
-            </div>
-          </div>
-          <div
-            className="db-referral-meter"
-            aria-label={t('common.referralsProgress', {
-              count: referralCount,
-              target: referralTarget,
-            })}
-          >
-            <span className="db-referral-count">
-              {referralCount}
-              <small>/{referralTarget}</small>
-            </span>
-            <div className="db-referral-bar">
-              <span style={{ width: `${Math.min(100, referralPercent)}%` }} />
-            </div>
-          </div>
-          {(canClaimBonus || hasReferralBonus || claimMsg || (!hasReferralBonus && !canClaimBonus)) ? (
-            <div className="db-referral-actions">
-              {!hasReferralBonus && !canClaimBonus ? (
-                <span className="db-referral-msg" style={{ color: '#64748b' }}>
-                  {t('common.referralsRemaining', {
-                    count: referralProgress?.remaining ?? Math.max(0, referralTarget - referralCount),
-                  })}
+              <div
+                className="db-referral-meter"
+                aria-label={t('common.referralsProgress', {
+                  count: referralCount,
+                  target: referralTarget,
+                })}
+              >
+                <span className="db-referral-count">
+                  {referralCount}
+                  <small>/{referralTarget}</small>
                 </span>
-              ) : null}
-              {canClaimBonus ? (
-                <button
-                  type="button"
-                  className="db-btn-primary db-referral-cta"
-                  disabled={claimBusy}
-                  onClick={handleClaimBonus}
-                >
-                  <Gift size={16} />
-                  {claimBusy ? t('dashboard.referralClaiming') : t('dashboard.referralClaimCta')}
-                </button>
-              ) : null}
-              {hasReferralBonus ? (
-                <Link
-                  to="/settings?tab=subscription&months=12"
-                  className="db-btn-primary db-referral-cta"
-                >
-                  {t('dashboard.referralEnjoyCta')}
-                  <ChevronRight size={16} />
-                </Link>
-              ) : null}
-              {claimMsg ? <p className="db-referral-msg">{claimMsg}</p> : null}
+                <div className="db-referral-bar">
+                  <span style={{ width: `${Math.min(100, referralPercent)}%` }} />
+                </div>
+              </div>
             </div>
-          ) : null}
+            {(canClaimBonus || hasReferralBonus || claimMsg) ? (
+              <div className="db-referral-actions">
+                {canClaimBonus ? (
+                  <button
+                    type="button"
+                    className="db-btn-primary db-referral-cta"
+                    disabled={claimBusy}
+                    onClick={handleClaimBonus}
+                  >
+                    <Gift size={14} />
+                    {claimBusy ? t('dashboard.referralClaiming') : t('dashboard.referralClaimCta')}
+                  </button>
+                ) : null}
+                {hasReferralBonus ? (
+                  <Link
+                    to="/settings?tab=subscription&months=12&promo=1"
+                    className="db-btn-primary db-referral-cta"
+                  >
+                    {t('dashboard.referralEnjoyCta')}
+                    <ChevronRight size={14} />
+                  </Link>
+                ) : null}
+                {claimMsg ? <p className="db-referral-msg">{claimMsg}</p> : null}
+              </div>
+            ) : (
+              <p className="db-split-foot">
+                {t('common.referralsRemaining', {
+                  count: referralProgress?.remaining ?? Math.max(0, referralTarget - referralCount),
+                })}
+              </p>
+            )}
+          </div>
+
+          <div className="db-split-pane db-split-pane--sub">
+            <div className="db-split-head">
+              <span className="db-split-icon db-split-icon--sub" aria-hidden="true">
+                <CalendarDays size={16} />
+              </span>
+              <div className="db-split-titles">
+                <h2>{t('dashboard.subscriptionStripTitle')}</h2>
+                <p>
+                  {subStatus === 'active' && endDateLabel
+                    ? t('dashboard.subscriptionEndsOn', { date: endDateLabel })
+                    : subStatus === 'grace'
+                      ? t('dashboard.subscriptionGraceHint')
+                      : subStatus === 'expired'
+                        ? t('dashboard.subscriptionExpiredHint')
+                        : t('dashboard.subscriptionNoneHint')}
+                </p>
+              </div>
+            </div>
+            <div className="db-split-sub-metric">
+              {subStatus === 'active' ? (
+                <>
+                  <span className="db-split-days">{daysLeft ?? '—'}</span>
+                  <span className="db-split-days-label">
+                    {t('dashboard.subscriptionDaysLeft', { count: daysLeft ?? 0 })}
+                  </span>
+                </>
+              ) : null}
+              {subStatus === 'grace' ? (
+                <>
+                  <span className="db-split-days is-warn">{graceLeft}</span>
+                  <span className="db-split-days-label">
+                    {t('dashboard.subscriptionGraceDays', { count: graceLeft })}
+                  </span>
+                </>
+              ) : null}
+              {subStatus === 'expired' || subStatus === 'none' ? (
+                <>
+                  <span className="db-split-days is-danger">0</span>
+                  <span className="db-split-days-label">
+                    {t('dashboard.subscriptionDaysLeft', { count: 0 })}
+                  </span>
+                </>
+              ) : null}
+            </div>
+            <Link
+              to="/settings?tab=subscription"
+              className="db-split-renew"
+            >
+              {t('dashboard.subscriptionRenewCta')}
+              <ChevronRight size={14} />
+            </Link>
+          </div>
         </motion.div>
       ) : null}
 
@@ -559,32 +681,30 @@ const SchoolAdminDashboard = () => {
                 <div className="db-empty-chart">{t('dashboard.noChartData')}</div>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 11 }} tickFormatter={(v) => fmt(v)} />
+                  <AreaChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+                    <defs>
+                      <linearGradient id="dbRevenueFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={CHART.primary} stopOpacity={0.35} />
+                        <stop offset="100%" stopColor={CHART.primary} stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="0" stroke={CHART.grid} vertical={false} />
+                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
+                    <YAxis axisLine={false} tickLine={false} tick={axisTick} tickFormatter={(v) => fmt(v)} width={48} />
                     <Tooltip
-                      formatter={(v, name) => [fmtCFA(v), name]}
-                      contentStyle={{
-                        borderRadius: 12,
-                        border: '1px solid #E2E8F0',
-                        background: '#FFFFFF',
-                        boxShadow: '0 10px 25px rgba(0,0,0,0.08)',
-                        fontSize: 13,
-                        color: '#0F172A',
-                      }}
-                      labelStyle={{ color: '#64748B', fontWeight: 600 }}
+                      {...chartTooltipProps((v, name) => [fmtCFA(v), name])}
                     />
-                    <Legend wrapperStyle={{ fontSize: 13, color: '#64748b' }} />
-                    <Line
+                    <Legend wrapperStyle={{ fontSize: 12, color: CHART.axis }} />
+                    <Area
                       type="monotone"
                       dataKey={revenueLabel}
-                      stroke="#10b981"
-                      strokeWidth={2.5}
-                      dot={{ r: 4, fill: '#10b981', strokeWidth: 0 }}
-                      activeDot={{ r: 6, fill: '#6ee7b7' }}
+                      stroke={CHART.primary}
+                      strokeWidth={CHART.strokeWidth}
+                      fill="url(#dbRevenueFill)"
+                      dot={{ r: 3.5, fill: CHART.primary, strokeWidth: 0 }}
+                      activeDot={{ r: 6, fill: CHART.primarySoft, stroke: CHART.primary, strokeWidth: 2 }}
                     />
-                  </LineChart>
+                  </AreaChart>
                 </ResponsiveContainer>
               )}
             </div>
@@ -600,12 +720,22 @@ const SchoolAdminDashboard = () => {
                   <div style={{ position: 'relative', width: 160, height: 160, flexShrink: 0 }}>
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
-                        <Pie data={pieData} cx="50%" cy="50%" innerRadius={52} outerRadius={72} paddingAngle={3} dataKey="value">
+                        <Pie
+                          data={pieData}
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={CHART.pieInner}
+                          outerRadius={CHART.pieOuter}
+                          paddingAngle={CHART.piePad}
+                          dataKey="value"
+                          stroke="#fff"
+                          strokeWidth={3}
+                        >
                           {pieData.map((_, i) => (
                             <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
                           ))}
                         </Pie>
-                        <Tooltip formatter={(v) => [v, t('dashboard.studentsTooltip')]} />
+                        <Tooltip {...chartTooltipProps((v) => [v, t('dashboard.studentsTooltip')])} />
                       </PieChart>
                     </ResponsiveContainer>
                     <div className="db-pie-center">
@@ -762,7 +892,11 @@ const SchoolAdminDashboard = () => {
 export default function Dashboard() {
   const { effectiveRole } = useAuth();
   if (effectiveRole === 'teacher' || effectiveRole === 'surveillant') {
-    return <TeacherDashboard />;
+    return (
+      <React.Suspense fallback={<div className="flex items-center justify-center min-h-[40vh] text-slate-500 text-sm">Chargement…</div>}>
+        <TeacherDashboard />
+      </React.Suspense>
+    );
   }
   return <SchoolAdminDashboard />;
 }

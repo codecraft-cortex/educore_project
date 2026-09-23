@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Eye, EyeOff } from 'lucide-react';
@@ -21,6 +21,7 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 
 function Register() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const reduced = useReducedMotion() ?? false;
   const [params] = useSearchParams();
   const { languageCode, setLanguage } = useLanguagePreference();
@@ -32,12 +33,19 @@ function Register() {
     .toUpperCase();
   const wantSandbox =
     params.get('plan') === 'sandbox' || params.get('test') === '1';
+  const wantEarlyPromo =
+    params.get('promo') === '1'
+    || params.get('early') === '1'
+    || params.get('plan') === 'classic_12_promo';
 
   const [offer, setOffer] = useState(wantSandbox ? 'sandbox' : 'classic');
   const [sandboxAvailable, setSandboxAvailable] = useState(
     Boolean(import.meta.env.DEV) || wantSandbox,
   );
-  const [durationMonths, setDurationMonths] = useState(initialMonths);
+  const [durationMonths, setDurationMonths] = useState(
+    wantEarlyPromo ? 12 : initialMonths,
+  );
+  const [earlyPromo, setEarlyPromo] = useState(wantEarlyPromo);
   const [schoolName, setSchoolName] = useState('');
   const [contactName, setContactName] = useState('');
   const [email, setEmail] = useState('');
@@ -115,7 +123,11 @@ function Register() {
 
   const isSandbox = offer === 'sandbox';
   const row = getClassicRow(durationMonths);
-  const payAmount = isSandbox ? SANDBOX_PRICE : row.price;
+  const payAmount = isSandbox
+    ? SANDBOX_PRICE
+    : earlyPromo && durationMonths === 12
+      ? 100_000
+      : row.price;
   const emailTrim = email.trim();
   const emailLooksValid =
     !emailTrim || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim);
@@ -149,10 +161,23 @@ function Register() {
         referral_code: referralCode.trim().toUpperCase(),
         password,
         password2,
+        early_promo: !isSandbox && earlyPromo && durationMonths === 12,
+        plan_id:
+          !isSandbox && earlyPromo && durationMonths === 12
+            ? 'classic_12_promo'
+            : undefined,
       });
-      const payUrl = data?.authorization_url;
-      if (payUrl) {
-        window.location.href = payUrl;
+      if (data?.reference) {
+        navigate('/payment/checkout', {
+          state: {
+            reference: data.reference,
+            amount: data.amount,
+            currency: data.currency || 'XAF',
+            phone: phone.trim(),
+            plan: data.plan,
+            duration_months: data.duration_months,
+          },
+        });
         return;
       }
       setFormError(t('register.checkoutMissingUrl'));
@@ -160,12 +185,16 @@ function Register() {
       const d = err?.response?.data;
       const msg =
         d?.error ||
+        d?.message ||
         d?.password?.[0] ||
         d?.email?.[0] ||
         d?.school_name?.[0] ||
         d?.plan?.[0] ||
         (typeof d === 'object' && d
           ? Object.values(d).flat?.()?.[0]
+          : null) ||
+        (err?.code === 'ERR_NETWORK' || !err?.response
+          ? t('register.backendUnreachable')
           : null) ||
         t('register.createFailed');
       setFormError(String(msg));
@@ -214,7 +243,10 @@ function Register() {
         <PricingSelector
           className="rg-pricing"
           selectedMonths={durationMonths}
-          onSelectMonths={setDurationMonths}
+          onSelectMonths={(months) => {
+            setDurationMonths(months);
+            if (months !== 12) setEarlyPromo(false);
+          }}
           offer={offer}
           onOfferChange={setOffer}
           showSandbox={sandboxAvailable}

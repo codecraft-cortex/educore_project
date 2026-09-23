@@ -156,9 +156,27 @@ def classic_grid():
     return rows
 
 
+def early_adopter_slots():
+    """Quotas des 20 premières écoles (early adopter)."""
+    from schools.models import School
+
+    total = 20
+    used = School.objects.filter(is_early_adopter=True).count()
+    remaining = max(0, total - used)
+    return {
+        'total_slots': total,
+        'used_slots': used,
+        'remaining_slots': remaining,
+        'available': remaining > 0,
+        'annual_promo_price': REFERRAL_ANNUAL_PRICE,
+        'annual_standard_price': CLASSIC_PRICES[12],
+    }
+
+
 def public_pricing_payload():
     """Réponse publique /api/schools/pricing/."""
     classic_rows = classic_grid()
+    early = early_adopter_slots()
     plans = []
     for row in classic_rows:
         is_monthly = row['months'] == 1
@@ -178,11 +196,39 @@ def public_pricing_payload():
                 if is_monthly
                 else f"Paiement groupé — économisez {row['saving']:,} FCFA".replace(',', ' ')
             ),
-            'highlight': row['months'] == 12,
+            'highlight': row['months'] == 12 and not early['available'],
             'badge': f"-{row['saving_pct']}%" if row['saving'] else None,
             'available': True,
             'signup_available': True,
+            'early_adopter_promo': False,
         })
+
+    # Carte promo 20 premières écoles — absente dès que le quota est plein
+    if early['available']:
+        promo_price = REFERRAL_ANNUAL_PRICE
+        promo_saving = CLASSIC_MONTHLY_REF * 12 - promo_price
+        plans.append({
+            'id': 'classic_12_promo',
+            'plan': PLAN_CLASSIC,
+            'duration_months': 12,
+            'label': 'Annuel Promotionnel — 20 premières écoles',
+            'price': promo_price,
+            'saving': promo_saving,
+            'saving_pct': round(100 * promo_saving / (CLASSIC_MONTHLY_REF * 12)),
+            'monthly_equiv': promo_price // 12,
+            'currency': 'FCFA',
+            'duration': '12 mois',
+            'description': (
+                f"Tarif early adopter — {promo_price:,} FCFA à vie "
+                f"({early['remaining_slots']} place(s) restante(s) sur {early['total_slots']})"
+            ).replace(',', ' '),
+            'highlight': True,
+            'badge': 'PROMO',
+            'available': True,
+            'signup_available': True,
+            'early_adopter_promo': True,
+        })
+
     if sandbox_plan_enabled():
         plans.append({
             'id': 'sandbox',
@@ -204,6 +250,7 @@ def public_pricing_payload():
             'available': True,
             'signup_available': True,
             'note': 'Réservé aux tests — désactivé si DEBUG=False',
+            'early_adopter_promo': False,
         })
     return {
         'currency': 'XAF',
@@ -225,6 +272,7 @@ def public_pricing_payload():
             if sandbox_plan_enabled()
             else None
         ),
+        'early_adopter': early,
         'plans': plans,
         'bonus_offert': {
             'title': '2 mois offerts à la première souscription',

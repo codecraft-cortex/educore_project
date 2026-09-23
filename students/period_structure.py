@@ -34,6 +34,21 @@ TRIMESTRE_LABELS = {
     3: 'Trimestre 3',
 }
 
+SEQUENCE_LABELS_EN = {
+    1: 'Sequence 1',
+    2: 'Sequence 2',
+    3: 'Sequence 3',
+    4: 'Sequence 4',
+    5: 'Sequence 5',
+    6: 'Sequence 6',
+}
+
+TRIMESTRE_LABELS_EN = {
+    1: 'Term 1',
+    2: 'Term 2',
+    3: 'Term 3',
+}
+
 # Modes d'émission des bulletins remis aux familles
 # sequentiel : S1…S6 + Annuel
 # trimestriel (hybride) : S1, T1, S3, T2, S5, Annuel
@@ -57,41 +72,58 @@ EMISES_TRIMESTRIEL = [
 ]
 
 
+def _period_label_sets(school):
+    from schools.document_i18n import is_document_english
+    if is_document_english(school):
+        return SEQUENCE_LABELS_EN, TRIMESTRE_LABELS_EN, 'Annual'
+    return SEQUENCE_LABELS, TRIMESTRE_LABELS, 'Annuel'
+
+
 def ensure_period_structure(school, annee_scolaire: str | None = None) -> list[PeriodeEvaluation]:
     """
     Crée si absentes les 6 séquences, 3 trimestres et 1 annuel pour l'année donnée.
-    Retourne la liste des périodes de l'année (existantes + créées).
+    Noms FR ou EN selon education_system de l'école ; met à jour le nom si mauvaise langue.
     """
     year = (annee_scolaire or '').strip() or resolve_current_year(school)
+    seq_labels, trim_labels, annuel_nom = _period_label_sets(school)
     created_or_existing: list[PeriodeEvaluation] = []
 
-    for num, nom in SEQUENCE_LABELS.items():
-        obj, _ = PeriodeEvaluation.objects.get_or_create(
+    for num, nom in seq_labels.items():
+        obj, created = PeriodeEvaluation.objects.get_or_create(
             school=school,
             annee_scolaire=year,
             type_periode='sequence',
             numero=num,
             defaults={'nom': nom, 'is_active': True},
         )
+        if not created and obj.nom != nom:
+            obj.nom = nom
+            obj.save(update_fields=['nom'])
         created_or_existing.append(obj)
 
-    for num, nom in TRIMESTRE_LABELS.items():
-        obj, _ = PeriodeEvaluation.objects.get_or_create(
+    for num, nom in trim_labels.items():
+        obj, created = PeriodeEvaluation.objects.get_or_create(
             school=school,
             annee_scolaire=year,
             type_periode='trimestre',
             numero=num,
             defaults={'nom': nom, 'is_active': True},
         )
+        if not created and obj.nom != nom:
+            obj.nom = nom
+            obj.save(update_fields=['nom'])
         created_or_existing.append(obj)
 
-    annuel, _ = PeriodeEvaluation.objects.get_or_create(
+    annuel, created = PeriodeEvaluation.objects.get_or_create(
         school=school,
         annee_scolaire=year,
         type_periode='annuel',
         numero=1,
-        defaults={'nom': 'Annuel', 'is_active': True},
+        defaults={'nom': annuel_nom, 'is_active': True},
     )
+    if not created and annuel.nom != annuel_nom:
+        annuel.nom = annuel_nom
+        annuel.save(update_fields=['nom'])
     created_or_existing.append(annuel)
     return created_or_existing
 

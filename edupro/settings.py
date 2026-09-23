@@ -56,6 +56,8 @@ SANDBOX_PLAN_ENABLED = (
 
 # Backups PostgreSQL (pg_dump)
 BACKUP_DIR = env('BACKUP_DIR', str(BASE_DIR / 'backups'))
+if RUNNING_TESTS:
+    BACKUP_DIR = str(BASE_DIR / 'test_backups')
 
 
 # ─────────────────────────────────────────────
@@ -80,7 +82,7 @@ THIRD_PARTY_APPS = [
 
 LOCAL_APPS = [
     'core',
-    'schools',
+    'schools.apps.SchoolsConfig',
     'accounts',
     'students',
     'finances',
@@ -91,6 +93,7 @@ LOCAL_APPS = [
     'hr.apps.HrConfig',
     'stock',
     'portal',
+    'accounting.apps.AccountingConfig',
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -107,6 +110,7 @@ MIDDLEWARE = [
     'middleware.subscription.SubscriptionMiddleware', # Vérif abonnement
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.locale.LocaleMiddleware',      # FR/EN (après Session)
+    'middleware.school_locale.SchoolLocaleMiddleware',  # défaut EN/FR selon école
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
@@ -122,7 +126,7 @@ X_FRAME_OPTIONS = 'DENY'
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = 'same-origin'
 
-if not DEBUG:
+if not DEBUG and not RUNNING_TESTS:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     USE_X_FORWARDED_HOST = True
     SECURE_SSL_REDIRECT = env('SECURE_SSL_REDIRECT', 'True') == 'True'
@@ -256,6 +260,9 @@ REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': (
         'rest_framework.renderers.JSONRenderer',
     ),
+    # Les exports fichier utilisent ?format=excel|pdf|word — ne pas laisser DRF
+    # interpréter ce paramètre comme négociation de contenu (sinon 404).
+    'URL_FORMAT_OVERRIDE': None,
     'DEFAULT_THROTTLE_CLASSES': (
         'rest_framework.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',

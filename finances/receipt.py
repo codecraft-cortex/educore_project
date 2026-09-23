@@ -8,17 +8,14 @@ from __future__ import annotations
 import io
 from decimal import Decimal
 
-import qrcode
 from django.conf import settings
 from django.db.models import Sum
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
-from reportlab.lib.pagesizes import A5
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import (
     HRFlowable,
-    Image,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -26,6 +23,13 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from core.pdf_formats import (
+    RECEIPT_CONTENT_WIDTH,
+    RECEIPT_MARGINS,
+    RECEIPT_PAGE,
+    draw_receipt_cut_guide,
+)
+from core.qr_branding import branded_qr_reportlab_image
 from schools.document_branding import school_logo_image
 from schools.document_i18n import is_document_english, receipt_labels
 
@@ -130,8 +134,12 @@ def _student_meta(student, L: dict) -> list[tuple[str, str]]:
 def _remaining_for_fee(transaction) -> Decimal:
     """Reste dû pour ce type de frais (après cette transaction confirmée)."""
     from finances.models import Transaction
+    from finances.services.pension import resolve_fee_amount
 
-    fee_due = Decimal(str(transaction.fee_type.amount or 0))
+    fee_due = resolve_fee_amount(
+        transaction.fee_type,
+        student=transaction.student,
+    )
     qs = (
         Transaction.objects.for_school(transaction.school)
         .confirmed_payments()
@@ -169,17 +177,14 @@ def _contact_block(school, style) -> list:
 
 def generate_receipt_pdf(transaction) -> bytes:
     """
-    Génère un reçu PDF A5 pour une transaction.
-    Retourne les bytes du PDF.
+    Génère un reçu PDF A4 paysage (contenu moitié gauche + trait de découpe).
+    Deux reçus tiennent sur une feuille A4 paysage.
     """
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
-        pagesize=A5,
-        rightMargin=10 * mm,
-        leftMargin=10 * mm,
-        topMargin=8 * mm,
-        bottomMargin=8 * mm,
+        pagesize=RECEIPT_PAGE,
+        **RECEIPT_MARGINS,
     )
 
     styles = getSampleStyleSheet()
@@ -309,7 +314,7 @@ def generate_receipt_pdf(transaction) -> bytes:
     if logo_img is not None:
         header = Table(
             [[logo_img, identity_flowables]],
-            colWidths=[26 * mm, 108 * mm],
+            colWidths=[24 * mm, RECEIPT_CONTENT_WIDTH - 24 * mm],
         )
         header.setStyle(TableStyle([
             ('VALIGN', (0, 0), (0, 0), 'MIDDLE'),
@@ -376,7 +381,7 @@ def generate_receipt_pdf(transaction) -> bytes:
 
     meta = Table(
         [[left_lines, right_lines]],
-        colWidths=[72 * mm, 62 * mm],
+        colWidths=[RECEIPT_CONTENT_WIDTH * 0.55, RECEIPT_CONTENT_WIDTH * 0.45],
     )
     meta.setStyle(TableStyle([
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
@@ -399,7 +404,7 @@ def generate_receipt_pdf(transaction) -> bytes:
 
     remaining = _remaining_for_fee(transaction)
     motif = L['settled'] if remaining <= 0 else L['installment']
-    fee_name = transaction.fee_type.name if transaction.fee_type_id else '—'
+    fee_name = transaction.fee_type.display_name if transaction.fee_type_id else '—'
 
     op_header = [
         Paragraph(L['fee_type'], th_style),
@@ -413,9 +418,10 @@ def generate_receipt_pdf(transaction) -> bytes:
         Paragraph(_fmt_money(transaction.amount), td_style),
         Paragraph(_fmt_money(remaining), td_style),
     ]
+    w = RECEIPT_CONTENT_WIDTH
     op_table = Table(
         [op_header, op_row],
-        colWidths=[42 * mm, 28 * mm, 32 * mm, 32 * mm],
+        colWidths=[w * 0.32, w * 0.20, w * 0.24, w * 0.24],
     )
     op_table.setStyle(TableStyle([
         ('LINEBELOW', (0, 0), (-1, 0), 0.5, DASH),
@@ -447,7 +453,7 @@ def generate_receipt_pdf(transaction) -> bytes:
     ]
     footer = Table(
         [[nb_block, sig_block]],
-        colWidths=[90 * mm, 44 * mm],
+        colWidths=[RECEIPT_CONTENT_WIDTH * 0.65, RECEIPT_CONTENT_WIDTH * 0.35],
     )
     footer.setStyle(TableStyle([
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
@@ -459,9 +465,9 @@ def generate_receipt_pdf(transaction) -> bytes:
     content.append(footer)
     content.append(Spacer(1, 3 * mm))
 
-    # ── QR + traçabilité (compact, bas de page) ───
+    # ── QR brandé (coins arrondis + logo école) + traçabilité ───
     verify_url = f"{getattr(settings, 'FRONTEND_URL', 'https://educore.cm')}/verify/{transaction.uuid}"
-    qr_img = _generate_qr(verify_url)
+    qr_img = branded_qr_reportlab_image(verify_url, school, size_mm=30)
     hash_short = (transaction.hash[:20] + '…') if transaction.hash else '—'
     crypto = [
         Paragraph(L['verify'], small_style),
@@ -469,9 +475,10 @@ def generate_receipt_pdf(transaction) -> bytes:
         Paragraph(f"hash : {hash_short}", mono_style),
         Paragraph("SHA-256 · RSA-2048 · EduCore", mono_style),
     ]
+    qr_w = 34 * mm
     qr_section = Table(
         [[qr_img, crypto]],
-        colWidths=[22 * mm, 112 * mm],
+        colWidths=[qr_w, RECEIPT_CONTENT_WIDTH - qr_w],
     )
     qr_section.setStyle(TableStyle([
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -484,18 +491,5 @@ def generate_receipt_pdf(transaction) -> bytes:
     ]))
     content.append(qr_section)
 
-    doc.build(content)
+    doc.build(content, onFirstPage=draw_receipt_cut_guide, onLaterPages=draw_receipt_cut_guide)
     return buffer.getvalue()
-
-
-def _generate_qr(data: str) -> Image:
-    """Génère un QR code et retourne un objet Image ReportLab."""
-    qr = qrcode.QRCode(version=1, box_size=4, border=1)
-    qr.add_data(data)
-    qr.make(fit=True)
-
-    img_buffer = io.BytesIO()
-    qr.make_image(fill_color='black', back_color='white').save(img_buffer, format='PNG')
-    img_buffer.seek(0)
-
-    return Image(img_buffer, width=18 * mm, height=18 * mm)

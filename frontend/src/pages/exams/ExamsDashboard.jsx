@@ -9,24 +9,16 @@ import {
   deleteEpreuve,
   deleteSalle,
   downloadConvocationPdf,
-  downloadEpreuvesTemplate,
-  downloadSallesTemplate,
-  downloadSessionsTemplate,
   fetchEpreuves,
   fetchExamConflicts,
   fetchExamSessions,
   fetchSalles,
-  importEpreuvesFile,
-  importSallesFile,
-  importSessionsFile,
   updateEpreuve,
   updateExamSession,
 } from '../../services/examsService';
 import { fetchClassesList, fetchStudentsList } from '../../services/classesService';
 import { fetchMatieres, fetchSchoolAcademicYears } from '../../services/academicService';
 import { useAuth } from '../../context/AuthContext';
-import ImportExcelButton from '../../components/ImportExcelButton';
-import { formatImportResultMessage } from '../../services/excelImportService';
 import { dateLocaleFromI18n, downloadBlob, formatDate } from '../../utils/format';
 
 const SESSION_TYPES = [
@@ -400,69 +392,6 @@ const ExamsDashboard = () => {
         <div className="flex flex-wrap items-center gap-2">
           {canWrite ? (
             <>
-              <ImportExcelButton
-                label={t('exams.importExcelSection')}
-                importingLabel={t('common.importing')}
-                templateLabel={t('exams.importSalles')}
-                hint={t('exams.importExcelHint')}
-                onImport={async (file) => {
-                  try {
-                    const result = await importSallesFile(file);
-                    alert(formatImportResultMessage(result, t));
-                    const s = await fetchSalles();
-                    setSalles(Array.isArray(s) ? s : s?.results || []);
-                  } catch (err) {
-                    const data = err?.response?.data;
-                    alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-                  }
-                }}
-                onDownloadTemplate={async () => {
-                  const blob = await downloadSallesTemplate();
-                  downloadBlob(blob, 'template_import_salles.xlsx');
-                }}
-              />
-              <ImportExcelButton
-                label={t('exams.importSessions')}
-                importingLabel={t('common.importing')}
-                templateLabel={t('common.importTemplate')}
-                hint=""
-                onImport={async (file) => {
-                  try {
-                    const result = await importSessionsFile(file);
-                    alert(formatImportResultMessage(result, t));
-                    const sess = await fetchExamSessions();
-                    setSessions(Array.isArray(sess) ? sess : sess?.results || []);
-                  } catch (err) {
-                    const data = err?.response?.data;
-                    alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-                  }
-                }}
-                onDownloadTemplate={async () => {
-                  const blob = await downloadSessionsTemplate();
-                  downloadBlob(blob, 'template_import_sessions_examen.xlsx');
-                }}
-              />
-              <ImportExcelButton
-                label={t('exams.importEpreuves')}
-                importingLabel={t('common.importing')}
-                templateLabel={t('common.importTemplate')}
-                hint=""
-                onImport={async (file) => {
-                  try {
-                    const result = await importEpreuvesFile(file);
-                    alert(formatImportResultMessage(result, t));
-                    const ep = await fetchEpreuves();
-                    setEpreuves(Array.isArray(ep) ? ep : ep?.results || []);
-                  } catch (err) {
-                    const data = err?.response?.data;
-                    alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-                  }
-                }}
-                onDownloadTemplate={async () => {
-                  const blob = await downloadEpreuvesTemplate();
-                  downloadBlob(blob, 'template_import_epreuves.xlsx');
-                }}
-              />
               <button
                 type="button"
                 onClick={openSessionForm}
@@ -484,7 +413,7 @@ const ExamsDashboard = () => {
             to="/exams/timetable"
             className="inline-flex items-center px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 hover:border-slate-300 transition-colors"
           >
-            <Calendar className="w-4 h-4 mr-2 text-slate-500" /> {t('exams.timetableLink')}
+            <Calendar className="w-4 h-4 mr-2 text-slate-500" /> {t('exams.examTimetableLink')}
           </Link>
         </div>
       </div>

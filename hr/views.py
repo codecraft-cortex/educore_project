@@ -146,9 +146,28 @@ class FichePaieViewSet(AdminWriteAccountantReadMixin, viewsets.ModelViewSet):
         fiche.save()
         return Response({'status': 'Fiche de paie marquée comme payée'})
 
+    @action(detail=True, methods=['get'], url_path='receipt')
+    def receipt(self, request, pk=None):
+        """Télécharge le reçu PDF (signatures) d'une fiche payée."""
+        from django.http import HttpResponse
+        from hr.payslip_receipt import generate_payslip_receipt_pdf
+
+        fiche = self.get_object()
+        if not fiche.is_paid:
+            return Response(
+                {'error': 'Marquez d’abord la fiche comme payée pour télécharger le reçu.'},
+                status=400,
+            )
+        pdf = generate_payslip_receipt_pdf(fiche)
+        name = getattr(fiche.personnel, 'nom', 'personnel') or 'personnel'
+        filename = f"recu_paie_{name}_{fiche.mois:02d}_{fiche.annee}.pdf".replace(' ', '_')
+        response = HttpResponse(pdf, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
     @action(detail=False, methods=['post'], url_path='generer')
     def generer(self, request):
-        """Génère les fiches selon school.mode_paie (fixe ou horaire)."""
+        """Génère les fiches mixtes du mois (fixe + horaire selon chaque contrat)."""
         if active_role(request) != 'admin':
             return Response({'error': 'Réservé à l\'administrateur.'}, status=403)
         try:
@@ -157,9 +176,12 @@ class FichePaieViewSet(AdminWriteAccountantReadMixin, viewsets.ModelViewSet):
         except (TypeError, ValueError):
             return Response({'error': 'mois et annee sont requis.'}, status=400)
         personnel_ids = request.data.get('personnel_ids')
-        result = generate_paie_for_school(
-            request.school, mois, annee, personnel_ids=personnel_ids,
-        )
+        try:
+            result = generate_paie_for_school(
+                request.school, mois, annee, personnel_ids=personnel_ids,
+            )
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=400)
         return Response(result, status=201)
 
 

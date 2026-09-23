@@ -5,12 +5,13 @@ from decimal import Decimal
 
 from finances.models import FeeType
 
+# (name, amount, recurring, description, category)
 DEFAULT_FEE_TYPES = (
-    ('Scolarité', Decimal('50000'), True, 'Frais de scolarité'),
-    ('Inscription', Decimal('15000'), False, "Frais d'inscription"),
-    ('Tenue scolaire', Decimal('10000'), False, 'Uniforme / tenue'),
-    ('Matériel', Decimal('5000'), False, 'Fournitures et matériel'),
-    ('Examen', Decimal('5000'), False, "Frais d'examen"),
+    ('Pension', Decimal('300000'), False, 'Pension / scolarité annuelle', FeeType.CATEGORY_PENSION),
+    ('Inscription', Decimal('15000'), False, "Frais d'inscription", FeeType.CATEGORY_INSCRIPTION),
+    ('Tenue scolaire', Decimal('10000'), False, 'Uniforme / tenue', FeeType.CATEGORY_STANDARD),
+    ('Matériel', Decimal('5000'), False, 'Fournitures et matériel', FeeType.CATEGORY_STANDARD),
+    ('Examen', Decimal('5000'), False, "Frais d'examen", FeeType.CATEGORY_STANDARD),
 )
 
 
@@ -23,15 +24,17 @@ def ensure_default_fee_types(school):
     if school is None:
         return 0
     created = 0
-    for name, amount, recurring, description in DEFAULT_FEE_TYPES:
+    for name, amount, recurring, description, category in DEFAULT_FEE_TYPES:
         _, was_created = FeeType.objects.get_or_create(
             school=school,
             name=name,
+            parent=None,
             defaults={
                 'amount': amount,
                 'is_recurring': recurring,
                 'description': description,
                 'is_active': True,
+                'category': category,
             },
         )
         if was_created:

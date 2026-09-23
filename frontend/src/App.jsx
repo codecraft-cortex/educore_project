@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { UiScaleProvider } from './context/UiScaleContext';
@@ -10,52 +10,57 @@ import PlatformLogin from './pages/PlatformLogin';
 import ForgotPassword from './pages/ForgotPassword';
 import SelectSchool from './pages/SelectSchool';
 import Landing from './pages/Landing';
-import Demo from './pages/marketing/Demo';
-import References from './pages/marketing/References';
 import Register from './pages/Register';
 import PaymentCallback from './pages/PaymentCallback';
-import Dashboard from './pages/Dashboard';
+import PaymentCheckout from './pages/PaymentCheckout';
 import NotFound from './pages/NotFound';
 import Unauthorized from './pages/Unauthorized';
-import StudentsList from './pages/students/StudentsList';
-import StudentForm from './pages/students/StudentForm';
-import StudentDetail from './pages/students/StudentDetail';
-import FinanceDashboard from './pages/finances/FinanceDashboard';
-import PaymentForm from './pages/finances/PaymentForm';
-import ReceiptVerification from './pages/finances/ReceiptVerification';
-import ClassesList from './pages/academics/ClassesList';
-import AcademicsDashboard from './pages/academics/AcademicsDashboard';
-import AttendanceTracking from './pages/academics/AttendanceTracking';
-import GradesEntry from './pages/academics/GradesEntry';
-import ReportCards from './pages/academics/ReportCards';
-import HonorRoll from './pages/academics/HonorRoll';
-import ExamsDashboard from './pages/exams/ExamsDashboard';
-import ExamCalendar from './pages/exams/ExamCalendar';
-import HRDashboard from './pages/hr/HRDashboard';
-import SubjectsHub from './pages/subjects/SubjectsHub';
-import StockDashboard from './pages/stock/StockDashboard';
-import Settings from './pages/settings/Settings';
-import SettingsAdvanced from './pages/settings/SettingsAdvanced';
 import NetworkBanner from './components/NetworkBanner';
 import OfflinePwaRedirect from './components/OfflinePwaRedirect';
-import SuperAdminHome from './pages/superadmin/SuperAdminHome';
-import SuperAdminSchools from './pages/superadmin/SuperAdminSchools';
-import SuperAdminSubscriptions from './pages/superadmin/SuperAdminSubscriptions';
-import SuperAdminUsers from './pages/superadmin/SuperAdminUsers';
-import SuperAdminTransactions from './pages/superadmin/SuperAdminTransactions';
-import SuperAdminRevenues from './pages/superadmin/SuperAdminRevenues';
-import SuperAdminReports from './pages/superadmin/SuperAdminReports';
-import SuperAdminBackups from './pages/superadmin/SuperAdminBackups';
-import SuperAdminTickets from './pages/superadmin/SuperAdminTickets';
-import SuperAdminPasswordResets from './pages/superadmin/SuperAdminPasswordResets';
-import SuperAdminSettings from './pages/superadmin/SuperAdminSettings';
-
 import PortalLayout from './layouts/PortalLayout';
-import PortalDashboard from './pages/portal/PortalDashboard';
-import PortalGrades from './pages/portal/PortalGrades';
-import PortalAttendance from './pages/portal/PortalAttendance';
-import PortalPayments from './pages/portal/PortalPayments';
-import PortalBulletins from './pages/portal/PortalBulletins';
+
+const Demo = lazy(() => import('./pages/marketing/Demo'));
+const References = lazy(() => import('./pages/marketing/References'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const StudentsList = lazy(() => import('./pages/students/StudentsList'));
+const StudentForm = lazy(() => import('./pages/students/StudentForm'));
+const StudentDetail = lazy(() => import('./pages/students/StudentDetail'));
+const FinanceDashboard = lazy(() => import('./pages/finances/FinanceDashboard'));
+const PaymentForm = lazy(() => import('./pages/finances/PaymentForm'));
+const ReceiptVerification = lazy(() => import('./pages/finances/ReceiptVerification'));
+const ClassesList = lazy(() => import('./pages/academics/ClassesList'));
+const AcademicsDashboard = lazy(() => import('./pages/academics/AcademicsDashboard'));
+const AttendanceTracking = lazy(() => import('./pages/academics/AttendanceTracking'));
+const GradesEntry = lazy(() => import('./pages/academics/GradesEntry'));
+const ReportCards = lazy(() => import('./pages/academics/ReportCards'));
+const HonorRoll = lazy(() => import('./pages/academics/HonorRoll'));
+const TeacherPerformance = lazy(() => import('./pages/academics/TeacherPerformance'));
+const ExamsDashboard = lazy(() => import('./pages/exams/ExamsDashboard'));
+const ExamCalendar = lazy(() => import('./pages/exams/ExamCalendar'));
+const ExamTimetable = lazy(() => import('./pages/exams/ExamTimetable'));
+const HRDashboard = lazy(() => import('./pages/hr/HRDashboard'));
+const SubjectsHub = lazy(() => import('./pages/subjects/SubjectsHub'));
+const StockDashboard = lazy(() => import('./pages/stock/StockDashboard'));
+const Settings = lazy(() => import('./pages/settings/Settings'));
+const SettingsAdvanced = lazy(() => import('./pages/settings/SettingsAdvanced'));
+const SuperAdminHome = lazy(() => import('./pages/superadmin/SuperAdminHome'));
+const SuperAdminSchools = lazy(() => import('./pages/superadmin/SuperAdminSchools'));
+const SuperAdminSubscriptions = lazy(() => import('./pages/superadmin/SuperAdminSubscriptions'));
+const SuperAdminUsers = lazy(() => import('./pages/superadmin/SuperAdminUsers'));
+const SuperAdminTransactions = lazy(() => import('./pages/superadmin/SuperAdminTransactions'));
+const SuperAdminRevenues = lazy(() => import('./pages/superadmin/SuperAdminRevenues'));
+const SuperAdminReports = lazy(() => import('./pages/superadmin/SuperAdminReports'));
+const SuperAdminBackups = lazy(() => import('./pages/superadmin/SuperAdminBackups'));
+const SuperAdminTickets = lazy(() => import('./pages/superadmin/SuperAdminTickets'));
+const SuperAdminPasswordResets = lazy(() => import('./pages/superadmin/SuperAdminPasswordResets'));
+const SuperAdminSettings = lazy(() => import('./pages/superadmin/SuperAdminSettings'));
+const PortalDashboard = lazy(() => import('./pages/portal/PortalDashboard'));
+const PortalGrades = lazy(() => import('./pages/portal/PortalGrades'));
+const PortalAttendance = lazy(() => import('./pages/portal/PortalAttendance'));
+const PortalPayments = lazy(() => import('./pages/portal/PortalPayments'));
+const PortalBulletins = lazy(() => import('./pages/portal/PortalBulletins'));
+const AccountingDashboard = lazy(() => import('./pages/accounting/AccountingDashboard'));
+const SuperAdminAccounting = lazy(() => import('./pages/superadmin/SuperAdminAccounting'));
 
 /** Aligné sur les permissions backend (rôle école JWT) */
 const MANAGER = ['admin'];
@@ -74,6 +79,12 @@ const ROLES = {
   superAdmin: ['super_admin'],
 };
 
+const PageFallback = (
+  <div className="flex items-center justify-center min-h-[40vh] text-slate-500 text-sm">
+    Chargement…
+  </div>
+);
+
 function App() {
   return (
     <UiScaleProvider>
@@ -81,6 +92,7 @@ function App() {
         <Router>
         <NetworkBanner />
         <OfflinePwaRedirect />
+        <Suspense fallback={PageFallback}>
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/demo" element={<Demo />} />
@@ -90,12 +102,12 @@ function App() {
           <Route path="/superadmin/login" element={<PlatformLogin />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/payment/checkout" element={<PaymentCheckout />} />
           <Route path="/payment/callback" element={<PaymentCallback />} />
           <Route path="/verify" element={<ReceiptVerification />} />
           <Route path="/verify/:id" element={<ReceiptVerification />} />
           <Route path="/unauthorized" element={<Unauthorized />} />
 
-          {/* Portail élève / parent */}
           <Route element={<ProtectedRoute allowedRoles={PORTAL} />}>
             <Route element={<PortalLayout />}>
               <Route path="/portal" element={<PortalDashboard />} />
@@ -110,12 +122,10 @@ function App() {
             <Route path="/select-school" element={<SelectSchool />} />
           </Route>
 
-          {/* École — personnel */}
           <Route element={<ProtectedRoute allowedRoles={STAFF} />}>
             <Route element={<MainLayout />}>
               <Route path="/dashboard" element={<Dashboard />} />
 
-              {/* Élèves — lecture + export pour enseignant ; écriture admin/comptable */}
               <Route element={<ProtectedRoute allowedRoles={ROLES.students} />}>
                 <Route path="/students" element={<StudentsList />} />
                 <Route path="/students/:id" element={<StudentDetail />} />
@@ -125,7 +135,6 @@ function App() {
                 <Route path="/students/:id/edit" element={<StudentForm />} />
               </Route>
 
-              {/* Académique — lecture (readonly) ou enseignant+ */}
               <Route element={<ProtectedRoute allowedRoles={ROLES.academicRead} />}>
                 <Route path="/academics" element={<AcademicsDashboard />} />
               </Route>
@@ -133,35 +142,33 @@ function App() {
                 <Route path="/academics/grades" element={<GradesEntry />} />
                 <Route path="/academics/reports" element={<ReportCards />} />
                 <Route path="/academics/honor-roll" element={<HonorRoll />} />
+                <Route path="/academics/teacher-performance" element={<TeacherPerformance />} />
                 <Route path="/subjects" element={<SubjectsHub />} />
+                <Route path="/timetable" element={<ExamCalendar />} />
                 <Route path="/exams" element={<ExamsDashboard />} />
-                <Route path="/exams/timetable" element={<ExamCalendar />} />
+                <Route path="/exams/timetable" element={<ExamTimetable />} />
               </Route>
 
-              {/* Classes + présences — enseignant, surveillant, admin */}
               <Route element={<ProtectedRoute allowedRoles={ROLES.attendance} />}>
                 <Route path="/classes" element={<ClassesList />} />
                 <Route path="/academics/attendance" element={<AttendanceTracking />} />
               </Route>
 
-              {/* Finances (lecture) & stocks — comptable et admin */}
               <Route element={<ProtectedRoute allowedRoles={ROLES.accountantPlus} />}>
                 <Route path="/finances" element={<FinanceDashboard />} />
                 <Route path="/finances/verify" element={<ReceiptVerification />} />
                 <Route path="/stock" element={<StockDashboard />} />
+                <Route path="/accounting" element={<AccountingDashboard />} />
               </Route>
 
-              {/* Enregistrement paiement — admin FULL ACCESS uniquement */}
               <Route element={<ProtectedRoute allowedRoles={ROLES.financeWrite} />}>
                 <Route path="/finances/new" element={<PaymentForm />} />
               </Route>
 
-              {/* RH — lecture comptable + admin ; écriture admin côté API */}
               <Route element={<ProtectedRoute allowedRoles={ROLES.hr} />}>
                 <Route path="/hr" element={<HRDashboard />} />
               </Route>
 
-              {/* Paramètres — admin école */}
               <Route element={<ProtectedRoute allowedRoles={ROLES.adminPlus} />}>
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/settings/advanced" element={<SettingsAdvanced />} />
@@ -169,7 +176,6 @@ function App() {
             </Route>
           </Route>
 
-          {/* Super admin plateforme — pas d'école requise */}
           <Route
             element={
               <ProtectedRoute allowedRoles={ROLES.superAdmin} requireSchool={false} />
@@ -182,6 +188,7 @@ function App() {
               <Route path="/superadmin/users" element={<SuperAdminUsers />} />
               <Route path="/superadmin/transactions" element={<SuperAdminTransactions />} />
               <Route path="/superadmin/revenues" element={<SuperAdminRevenues />} />
+              <Route path="/superadmin/accounting" element={<SuperAdminAccounting />} />
               <Route path="/superadmin/reports" element={<SuperAdminReports />} />
               <Route path="/superadmin/backups" element={<SuperAdminBackups />} />
               <Route path="/superadmin/tickets" element={<SuperAdminTickets />} />
@@ -192,6 +199,7 @@ function App() {
 
           <Route path="*" element={<NotFound />} />
         </Routes>
+        </Suspense>
       </Router>
       </AuthProvider>
     </UiScaleProvider>

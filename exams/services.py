@@ -81,12 +81,27 @@ def check_all_conflicts(school):
     return {"total_conflicts": total, "has_conflicts": total > 0, "conflicts": conflicts}
 
 
+def _emploi_du_temps_classe(school, classe_id):
+    if not classe_id:
+        return None
+    from students.models import Classe
+    try:
+        return (
+            Classe.objects.for_school(school)
+            .select_related('catalog_level', 'niveau', 'niveau__catalog_level')
+            .get(pk=classe_id)
+        )
+    except Classe.DoesNotExist:
+        return None
+
+
 def _emploi_du_temps_grid(school, annee_scolaire, classe_id=None):
     """Construit la grille EDT : (jours, horaires, cells[row][col])."""
     from .models import EmploiDuTemps
     from schools.document_i18n import edt_labels, is_document_english
 
-    L = edt_labels(is_document_english(school))
+    classe = _emploi_du_temps_classe(school, classe_id)
+    L = edt_labels(is_document_english(school, classe=classe))
     jours = L['days']
     qs = EmploiDuTemps.objects.for_school(school).filter(
         annee_scolaire=annee_scolaire, is_active=True,
@@ -168,39 +183,44 @@ def export_emploi_du_temps_excel(school, annee_scolaire, classe_id=None):
 
 
 def export_emploi_du_temps_pdf(school, annee_scolaire, classe_id=None):
+    """PDF emploi du temps A4 paysage (moitié gauche + découpe, 2 / feuille)."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
-    from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+
+    from core.pdf_formats import (
+        RECEIPT_CONTENT_WIDTH,
+        RECEIPT_MARGINS,
+        RECEIPT_PAGE,
+        draw_receipt_cut_guide,
+    )
 
     jours, cells = _emploi_du_temps_grid(school, annee_scolaire, classe_id)
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
-        pagesize=landscape(A4),
-        leftMargin=10 * mm,
-        rightMargin=10 * mm,
-        topMargin=12 * mm,
-        bottomMargin=12 * mm,
+        pagesize=RECEIPT_PAGE,
+        **RECEIPT_MARGINS,
     )
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
-        'EdtTitle', parent=styles['Heading1'], fontSize=14,
-        alignment=TA_CENTER, spaceAfter=6,
+        'EdtTitle', parent=styles['Heading1'], fontSize=11,
+        alignment=TA_CENTER, spaceAfter=3,
     )
     sub_style = ParagraphStyle(
-        'EdtSub', parent=styles['Normal'], fontSize=9,
-        alignment=TA_CENTER, textColor=colors.grey, spaceAfter=10,
+        'EdtSub', parent=styles['Normal'], fontSize=7,
+        alignment=TA_CENTER, textColor=colors.grey, spaceAfter=4,
     )
     cell_style = ParagraphStyle(
-        'EdtCell', parent=styles['Normal'], fontSize=7, alignment=TA_CENTER, leading=9,
+        'EdtCell', parent=styles['Normal'], fontSize=5.5, alignment=TA_CENTER, leading=7,
     )
 
     from schools.document_i18n import edt_labels, is_document_english
-    L = edt_labels(is_document_english(school))
+    classe = _emploi_du_temps_classe(school, classe_id)
+    L = edt_labels(is_document_english(school, classe=classe))
 
     data = [[L['time']] + jours]
     for (debut, fin), values in cells:
@@ -212,40 +232,57 @@ def export_emploi_du_temps_pdf(school, annee_scolaire, classe_id=None):
     if len(data) == 1:
         data.append(['—'] + [''] * 6)
 
-    table = Table(data, repeatRows=1, colWidths=[22 * mm] + [40 * mm] * 6)
+    # 7 colonnes dans ~132 mm utiles
+    time_w = 16 * mm
+    day_w = (RECEIPT_CONTENT_WIDTH - time_w) / 6
+    table = Table(data, repeatRows=1, colWidths=[time_w] + [day_w] * 6)
     table.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1B4FD8')),
         ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
         ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, 0), 8),
-        ('FONTSIZE', (0, 1), (-1, -1), 7),
+        ('FONTSIZE', (0, 0), (-1, 0), 6),
+        ('FONTSIZE', (0, 1), (-1, -1), 5.5),
         ('GRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#CBD5E1')),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
         ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#F8FAFC')]),
-        ('TOPPADDING', (0, 0), (-1, -1), 4),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('TOPPADDING', (0, 0), (-1, -1), 2),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+        ('LEFTPADDING', (0, 0), (-1, -1), 1),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 1),
     ]))
 
     from schools.document_branding import append_school_header
     story = []
-    append_school_header(story, school, title_style, sub_style, logo_mm=18)
+    append_school_header(story, school, title_style, sub_style, logo_mm=12)
     story.append(Paragraph(L['title'].format(year=annee_scolaire), sub_style))
     story.append(table)
-    doc.build(story)
+    doc.build(story, onFirstPage=draw_receipt_cut_guide, onLaterPages=draw_receipt_cut_guide)
     return buffer.getvalue()
 
 
 def export_emploi_du_temps_word(school, annee_scolaire, classe_id=None):
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Pt, RGBColor
+    from docx.shared import Inches, Pt, RGBColor
     from schools.document_i18n import edt_labels, is_document_english
 
     jours, cells = _emploi_du_temps_grid(school, annee_scolaire, classe_id)
-    L = edt_labels(is_document_english(school))
+    classe = _emploi_du_temps_classe(school, classe_id)
+    L = edt_labels(is_document_english(school, classe=classe))
 
     document = Document()
+
+    logo = getattr(school, 'logo', None)
+    if logo:
+        try:
+            p = document.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = p.add_run()
+            run.add_picture(logo.path, width=Inches(0.85))
+        except Exception:
+            pass
+
     title = document.add_heading(school.name or 'EduCore', level=1)
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     subtitle = document.add_paragraph(L['title'].format(year=annee_scolaire))

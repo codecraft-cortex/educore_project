@@ -70,6 +70,17 @@ export function digitsOnly(value) {
   return String(value || '').replace(/\D/g, '');
 }
 
+/** National digits from an E.164 value for a given country dial. */
+export function nationalFromE164(e164, country) {
+  const digits = digitsOnly(e164);
+  const dial = digitsOnly(country?.dial);
+  if (!digits) return '';
+  if (dial && digits.startsWith(dial)) {
+    return formatNationalNumber(digits.slice(dial.length), country);
+  }
+  return formatNationalNumber(digits, country);
+}
+
 /** Format national digits with spaces per country groups. */
 export function formatNationalNumber(digits, country) {
   const max = (country?.groups || []).reduce((a, b) => a + b, 0) || 15;

@@ -13,6 +13,7 @@ from .services import (
     get_teacher_dashboard,
     get_finance_chart_data,
     get_attendance_stats,
+    get_teacher_performance_kpis,
 )
 
 logger = logging.getLogger('educore')
@@ -129,6 +130,27 @@ class AttendanceStatsView(APIView):
             date_from  = parse_date(date_from),
             date_to    = parse_date(date_to),
         )
+        return Response(data)
+
+
+class TeacherPerformanceStatsView(APIView):
+    """
+    KPI enseignants : taux de réussite par matière × classe.
+    Query params : periode_id, classe_id, annee_scolaire, limit, min_notes
+    """
+    permission_classes = [IsAuthenticated, IsTeacherOrAbove]
+
+    def get(self, request):
+        data = get_teacher_performance_kpis(
+            school=request.school,
+            periode_id=request.query_params.get('periode_id'),
+            classe_id=request.query_params.get('classe_id'),
+            annee_scolaire=request.query_params.get('annee_scolaire'),
+            limit=request.query_params.get('limit', 50),
+            min_notes=request.query_params.get('min_notes', 1),
+        )
+        if data.get('success') is False:
+            return Response(data, status=400)
         return Response(data)
 
 

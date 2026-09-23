@@ -24,8 +24,13 @@ PUBLIC_PATHS = frozenset([
     '/api/schools/pricing/',
     '/api/schools/referral/validate/',
     '/api/schools/register/',
+    # Toujours consultable pour afficher le statut / CTA renouvellement
+    '/api/schools/subscription/',
+    '/api/schools/subscription/renew/',
+    '/api/schools/subscription/checkout/',
     '/api/payments/notchpay/webhook/',
     '/api/payments/notchpay/verify/',
+    '/api/payments/notchpay/process/',
     '/admin/',
 ])
 

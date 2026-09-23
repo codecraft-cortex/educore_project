@@ -197,7 +197,7 @@ async function purgeStaleCache() {
  * Prefetch reference data for offline use (students, fees, classes, rosters).
  * Throttled to once per 6h unless force=true.
  */
-export const hydrateOfflineCache = async ({ force = false } = {}) => {
+export const hydrateOfflineCache = async ({ force = false, includeRosters = false } = {}) => {
   if (!navigator.onLine) return { ok: false, reason: 'offline' };
 
   const meta = await db.meta.get('lastHydrateAt');
@@ -209,9 +209,9 @@ export const hydrateOfflineCache = async ({ force = false } = {}) => {
   }
 
   try {
-    // Large schools may still need pagination / incremental hydrate later.
+    // Keep first paint fast: students + fees + classes only (no N class roster round-trips).
     const [studentsPage, fees, classesRaw] = await Promise.all([
-      fetchStudentsList({ page_size: 2000, active: true }),
+      fetchStudentsList({ page_size: 500, active: true }),
       fetchFeeTypes({ active: true }),
       fetchClassesList({ active: true }),
     ]);
@@ -242,27 +242,35 @@ export const hydrateOfflineCache = async ({ force = false } = {}) => {
       })),
     );
 
-    // Rosters per class (best-effort, sequential to avoid hammering API)
-    for (const c of classes.slice(0, 100)) {
-      try {
-        const page = await fetchStudentsList({
-          classe: c.id,
-          page_size: 200,
-          active: true,
-        });
-        const roster = page?.results || [];
-        await db.classRosters.put({
-          classeId: c.id,
-          cachedAt: nowIso(),
-          students: roster.map((s) => ({
-            id: s.id,
-            nom_complet: s.nom_complet || `${s.prenom || ''} ${s.nom || ''}`.trim(),
-            matricule: s.matricule,
-          })),
-        });
-        await upsertStudentsCache(roster);
-      } catch {
-        /* skip class */
+    // Rosters are optional — only when explicitly requested (e.g. PaymentForm offline).
+    if (includeRosters) {
+      const batch = classes.slice(0, 40);
+      for (let i = 0; i < batch.length; i += 4) {
+        const slice = batch.slice(i, i + 4);
+        await Promise.all(
+          slice.map(async (c) => {
+            try {
+              const page = await fetchStudentsList({
+                classe: c.id,
+                page_size: 200,
+                active: true,
+              });
+              const roster = page?.results || [];
+              await db.classRosters.put({
+                classeId: c.id,
+                cachedAt: nowIso(),
+                students: roster.map((s) => ({
+                  id: s.id,
+                  nom_complet: s.nom_complet || `${s.prenom || ''} ${s.nom || ''}`.trim(),
+                  matricule: s.matricule,
+                })),
+              });
+              await upsertStudentsCache(roster);
+            } catch {
+              /* skip class */
+            }
+          }),
+        );
       }
     }
 

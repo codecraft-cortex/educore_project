@@ -88,10 +88,12 @@ def issue_honor_roll_awards(
     min_average=Decimal('12.00'),
     student_ids=None,
     use_default_reason_if_blank: bool = True,
+    shared_reason: bool = False,
 ):
     """
     Crée (ou met à jour) les certificats pour les élèves éligibles.
-    `reason` : motif commun ; si vide et use_default_reason_if_blank, motif auto localisé.
+    Par défaut : motif auto localisé **par élève** (moyenne / rang).
+    Si shared_reason=True et reason non vide : même motif pour tous.
     """
     from students.models import HonorRollAward
     from schools.document_i18n import honor_roll_api_messages
@@ -108,11 +110,14 @@ def issue_honor_roll_awards(
         return []
 
     reason_common = (reason or '').strip()
+    # Motif personnalisé par élève sauf demande explicite d'un motif partagé
+    use_shared = bool(shared_reason) and bool(reason_common)
     awards = []
     msgs = honor_roll_api_messages(is_document_english(school))
     for bulletin in eligible:
-        per_reason = reason_common
-        if not per_reason and use_default_reason_if_blank:
+        if use_shared:
+            per_reason = reason_common
+        elif use_default_reason_if_blank:
             per_reason = default_reason(
                 school=school,
                 student=bulletin.student,
@@ -121,6 +126,8 @@ def issue_honor_roll_awards(
                 rang=bulletin.rang,
                 effectif=bulletin.effectif_classe,
             )
+        else:
+            per_reason = reason_common
         if not per_reason:
             raise ValueError(msgs['reason_required'])
 
@@ -147,21 +154,40 @@ def issue_honor_roll_awards(
 
 
 def generate_honor_roll_pdf(award) -> bytes:
-    """Certificat A4 paysage : fond PNG + textes localisés FR/EN."""
+    """Certificat A4 paysage pour un élève."""
+    return generate_honor_rolls_pdf([award])
+
+
+def generate_honor_rolls_pdf(awards) -> bytes:
+    """Un ou plusieurs certificats (1 page paysage par élève), ordre conservé."""
     from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
+
+    awards = list(awards)
+    if not awards:
+        raise ValueError('No honor roll awards')
+
+    page_w, page_h = landscape(A4)
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=landscape(A4))
+    for award in awards:
+        _draw_honor_roll_page(c, award, page_w, page_h)
+        c.showPage()
+    c.save()
+    return buffer.getvalue()
+
+
+def _draw_honor_roll_page(c, award, page_w, page_h):
+    """Dessine une page de certificat sur le canvas (sans showPage/save)."""
+    from reportlab.lib.units import mm
     from reportlab.lib.utils import ImageReader
 
     school = award.school
     student = award.student
     periode = award.periode
-    en = is_document_english(school, student)
+    classe = getattr(award, 'classe', None) or getattr(student, 'classe', None)
+    en = is_document_english(school, student, classe=classe)
     L = honor_roll_labels(en)
-
-    page_w, page_h = landscape(A4)
-    buffer = io.BytesIO()
-    c = canvas.Canvas(buffer, pagesize=landscape(A4))
 
     if BACKGROUND_PATH.exists():
         c.drawImage(
@@ -221,11 +247,13 @@ def generate_honor_roll_pdf(award) -> bytes:
     c.setLineWidth(1.2)
     c.line(page_w / 2 - 70 * mm, page_h - 112 * mm, page_w / 2 + 70 * mm, page_h - 112 * mm)
 
+    from schools.document_i18n import localize_periode_nom, translate_mention
+
     c.setFillColorRGB(*grey)
     c.setFont('Helvetica', 9)
     info_bits = [
         f"{L['class']} : {award.classe.nom}",
-        f"{L['period']} : {periode.nom}",
+        f"{L['period']} : {localize_periode_nom(periode.nom, en=en)}",
         f"{L['year']} : {periode.annee_scolaire}",
     ]
     if award.moyenne is not None:
@@ -239,7 +267,8 @@ def generate_honor_roll_pdf(award) -> bytes:
 
     c.setFillColorRGB(*navy)
     c.setFont('Helvetica', 11)
-    reason = (award.reason or '').strip()
+    from schools.document_i18n import resolve_honor_reason
+    reason = resolve_honor_reason(award)
     _draw_wrapped_centered(
         c, reason, page_w / 2, page_h - 138 * mm,
         max_width=140 * mm, font='Helvetica', size=11, leading=14,
@@ -266,10 +295,6 @@ def generate_honor_roll_pdf(award) -> bytes:
             ref=str(award.uuid)[:8].upper(),
         ),
     )
-
-    c.showPage()
-    c.save()
-    return buffer.getvalue()
 
 
 def _draw_wrapped_centered(c, text, x, y, *, max_width, font, size, leading):

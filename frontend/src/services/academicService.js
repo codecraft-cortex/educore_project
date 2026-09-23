@@ -42,6 +42,11 @@ export const fetchNotes = async (params = {}) => {
   return data;
 };
 
+export const fetchAcademicsStats = async (params = {}) => {
+  const { data } = await api.get('/students/academics/stats/', { params });
+  return data;
+};
+
 export const bulkSaveNotes = async (payload) => {
   const { data } = await api.post('/students/notes/bulk/', payload);
   return data;
@@ -174,6 +179,14 @@ export const downloadBulletinPdf = async (id) => {
   return data;
 };
 
+export const downloadBulletinsBulkPdf = async ({ classeId, periodeId }) => {
+  const { data } = await api.get('/students/bulletins/bulk-download/', {
+    params: { classe_id: classeId, periode_id: periodeId },
+    responseType: 'blob',
+  });
+  return data;
+};
+
 export const fetchHonorRollEligible = async (params = {}) => {
   const { data } = await api.get('/students/honor-roll/eligible/', { params });
   return data;
@@ -195,6 +208,14 @@ export const revokeHonorRoll = async (id) => {
 
 export const downloadHonorRollPdf = async (id) => {
   const { data } = await api.get(`/students/honor-roll/${id}/download/`, {
+    responseType: 'blob',
+  });
+  return data;
+};
+
+export const downloadHonorRollBulkPdf = async ({ classeId, periodeId }) => {
+  const { data } = await api.get('/students/honor-roll/bulk-download/', {
+    params: { classe_id: classeId, periode_id: periodeId },
     responseType: 'blob',
   });
   return data;

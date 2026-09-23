@@ -42,19 +42,23 @@ def get_global_stats():
     nouvelles_mois  = School.objects.filter(created_at__gte=this_month).count()
 
     # ── Revenus ───────────────────────────────
+    from decimal import Decimal
+    from schools.pricing import CLASSIC_PRICES, REFERRAL_ANNUAL_PRICE, SANDBOX_PRICE
+
     subs = Subscription.objects.all()
+    active_subs = list(
+        subs.filter(is_active=True, end_date__gte=now).only(
+            'plan', 'duration_months', 'amount_paid',
+        )
+    )
 
-    mrr = subs.filter(
-        is_active=True,
-        end_date__gte=now,
-        duration_months=1,
-    ).aggregate(t=Sum('amount_paid'))['t'] or 0
-
-    arr = subs.filter(
-        is_active=True,
-        end_date__gte=now,
-        duration_months=12,
-    ).aggregate(t=Sum('amount_paid'))['t'] or 0
+    # MRR = somme des montants proratisés mensuellement (pack N mois → amount/N)
+    mrr = Decimal('0')
+    for s in active_subs:
+        months = max(int(s.duration_months or 1), 1)
+        paid = Decimal(s.amount_paid or 0)
+        mrr += paid / months
+    arr = mrr * 12
 
     revenu_total = subs.aggregate(t=Sum('amount_paid'))['t'] or 0
     revenu_mois  = subs.filter(
@@ -70,12 +74,35 @@ def get_global_stats():
         .order_by('mois')
     )
 
-    # ── Plans ─────────────────────────────────
-    par_plan = list(
-        subs.filter(is_active=True, end_date__gte=now)
-        .values('plan')
-        .annotate(count=Count('id'), total=Sum('amount_paid'))
-        .order_by('-count')
+    # ── Plans par offre (durée + montant) ─────
+    OFFER_LABELS = {
+        (1, CLASSIC_PRICES[1]): 'Classique 1 mois — 20 000 FCFA',
+        (3, CLASSIC_PRICES[3]): 'Classique 3 mois — 54 000 FCFA',
+        (6, CLASSIC_PRICES[6]): 'Classique 6 mois — 96 000 FCFA',
+        (9, CLASSIC_PRICES[9]): 'Classique 9 mois — 135 000 FCFA',
+        (12, CLASSIC_PRICES[12]): 'Classique annuel — 120 000 FCFA',
+        (12, REFERRAL_ANNUAL_PRICE): 'Bonus annuel — 100 000 FCFA',
+        (1, SANDBOX_PRICE): 'Sandbox — 100 FCFA',
+    }
+
+    offer_buckets = {}
+    for s in active_subs:
+        months = int(s.duration_months or 1)
+        amount = int(Decimal(s.amount_paid or 0))
+        key = (months, amount)
+        label = OFFER_LABELS.get(key)
+        if not label:
+            if s.plan == 'sandbox':
+                label = f'Sandbox — {amount} FCFA'
+            else:
+                label = f'Classique {months} mois — {amount:,} FCFA'.replace(',', ' ')
+        bucket = offer_buckets.setdefault(label, {'label': label, 'count': 0, 'total': Decimal('0'), 'duration_months': months, 'amount': amount})
+        bucket['count'] += 1
+        bucket['total'] += Decimal(s.amount_paid or 0)
+
+    plans_list = sorted(
+        offer_buckets.values(),
+        key=lambda x: (-x['count'], x['duration_months'], x['amount']),
     )
 
     # ── Élèves ────────────────────────────────
@@ -130,11 +157,14 @@ def get_global_stats():
 
         "plans": [
             {
-                "plan":  item['plan'],
+                "plan":  item['label'],
+                "label": item['label'],
                 "count": item['count'],
                 "total": float(item['total']),
+                "duration_months": item['duration_months'],
+                "amount": item['amount'],
             }
-            for item in par_plan
+            for item in plans_list
         ],
 
         "eleves": {
@@ -199,6 +229,8 @@ def get_schools_list(search=None, status=None, plan=None, page=1, page_size=20):
             "email":           school.email,
             "phone":           school.phone,
             "is_active":       school.is_active,
+            "education_system": school.education_system or '',
+            "education_system_display": school.get_education_system_display() if school.education_system else '',
             "referral_code":   school.referral_code,
             "referral_count":  school.referral_count,
             "has_bonus":       school.has_referral_bonus,

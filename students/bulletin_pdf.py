@@ -129,7 +129,7 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
     periode = bulletin.periode
     classe = bulletin.classe
 
-    en = is_document_english(school, student)
+    en = is_document_english(school, student, classe=classe)
     L = bulletin_labels(en)
     bilingual = (getattr(school, 'education_system', '') or '').lower() == 'bilingual'
 

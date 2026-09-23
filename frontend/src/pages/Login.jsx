@@ -16,7 +16,11 @@ const Login = () => {
   const { t } = useTranslation();
   const { languageCode, setLanguage } = useLanguagePreference();
   const location = useLocation();
-  const [username, setUsername] = useState(location.state?.username || '');
+  const prefillUsername =
+    location.state?.username ||
+    new URLSearchParams(location.search).get('username') ||
+    '';
+  const [username, setUsername] = useState(prefillUsername);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);

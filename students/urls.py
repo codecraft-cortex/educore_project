@@ -14,10 +14,12 @@ from .views import (
     PeriodeListCreateView, PeriodeDetailView,
     NoteListCreateView, NoteDetailView, BulkNoteView,
     BulletinListView, GenerateBulletinView,
-    DownloadBulletinView, SignBulletinView,
+    DownloadBulletinView, BulkDownloadBulletinsView, SignBulletinView,
     HonorRollEligibleView, HonorRollIssueView,
     HonorRollListView, HonorRollDetailView, HonorRollDownloadView,
+    BulkDownloadHonorRollView,
     StudentPhotoView,
+    AcademicsStatsView,
 )
 
 urlpatterns = [
@@ -51,6 +53,7 @@ urlpatterns = [
     path('honor-roll/eligible/',          HonorRollEligibleView.as_view(),  name='honor-roll-eligible'),
     path('honor-roll/issue/',             HonorRollIssueView.as_view(),     name='honor-roll-issue'),
     path('honor-roll/',                   HonorRollListView.as_view(),      name='honor-roll-list'),
+    path('honor-roll/bulk-download/',     BulkDownloadHonorRollView.as_view(), name='honor-roll-bulk-download'),
     path('honor-roll/<int:pk>/',          HonorRollDetailView.as_view(),    name='honor-roll-detail'),
     path('honor-roll/<int:pk>/download/', HonorRollDownloadView.as_view(),  name='honor-roll-download'),
 
@@ -77,9 +80,13 @@ urlpatterns = [
     path('notes/<int:pk>/', NoteDetailView.as_view(),     name='note-detail'),
     path('notes/bulk/',     BulkNoteView.as_view(),       name='note-bulk'),
 
+    # Stats pédagogie
+    path('academics/stats/', AcademicsStatsView.as_view(), name='academics-stats'),
+
     # Bulletins
     path('bulletins/',                    BulletinListView.as_view(),     name='bulletin-list'),
     path('bulletins/generate/',           GenerateBulletinView.as_view(), name='bulletin-generate'),
+    path('bulletins/bulk-download/',      BulkDownloadBulletinsView.as_view(), name='bulletin-bulk-download'),
     path('bulletins/<int:pk>/download/',  DownloadBulletinView.as_view(), name='bulletin-download'),
     path('bulletins/<int:pk>/signer/',    SignBulletinView.as_view(),     name='bulletin-sign'),
 ]

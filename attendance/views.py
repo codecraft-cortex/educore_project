@@ -219,7 +219,10 @@ class AttendanceExportView(APIView):
         from core.security import sanitize_excel_value
 
         status_labels = dict(Attendance.STATUS_CHOICES)
-        for row_i, att in enumerate(qs[:5000], 2):
+        rows = list(qs[:5000])
+        if not rows:
+            ws.cell(2, 1, 'Aucune présence enregistrée pour cette plage / classe.')
+        for row_i, att in enumerate(rows, 2):
             row_vals = [
                 att.date.isoformat() if att.date else '',
                 att.classe.nom if att.classe_id else '',

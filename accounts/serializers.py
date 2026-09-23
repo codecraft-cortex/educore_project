@@ -13,11 +13,20 @@ class LoginSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True)
 
     def validate(self, data):
+        from accounts.login_messages import (
+            login_msg_user_deleted,
+            login_msg_user_suspended,
+            _prefers_english,
+        )
+
         username = data['username']
         password = data['password']
+        request = self.context.get('request')
+        en = _prefers_english(request)
 
-        # Message neutre — évite l'énumération (mdp inutilisable / mauvais identifiants)
         invalid_msg = (
+            "Incorrect credentials. Check your username and password."
+            if en else
             "Identifiants incorrects. Vérifiez votre nom d'utilisateur et mot de passe."
         )
 
@@ -25,15 +34,29 @@ class LoginSerializer(serializers.Serializer):
         if existing is not None and not existing.has_usable_password():
             raise serializers.ValidationError(invalid_msg)
 
+        # Soft-deleted / suspended : après vérif mdp pour éviter l'énumération
         user = authenticate(
-            request=self.context.get('request'),
+            request=request,
             username=username,
             password=password,
         )
         if not user:
+            # authenticate() échoue aussi si is_active=False — retomber sur lookup
+            if existing is not None and existing.check_password(password):
+                if getattr(existing, 'deleted_at', None):
+                    raise serializers.ValidationError(
+                        login_msg_user_deleted(username, en=en)
+                    )
+                if not existing.is_active:
+                    raise serializers.ValidationError(
+                        login_msg_user_suspended(username, en=en)
+                    )
             raise serializers.ValidationError(invalid_msg)
+
+        if getattr(user, 'deleted_at', None):
+            raise serializers.ValidationError(login_msg_user_deleted(username, en=en))
         if not user.is_active:
-            raise serializers.ValidationError(invalid_msg)
+            raise serializers.ValidationError(login_msg_user_suspended(username, en=en))
 
         data['user'] = user
         return data

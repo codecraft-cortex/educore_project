@@ -23,8 +23,8 @@ COLONNES_OPTIONNELLES = [
     'seuil_alerte', 'prix_achat', 'prix_vente', 'is_active',
 ]
 TEMPLATE_HEADERS = [
-    'nom', 'reference', 'categorie', 'description',
-    'quantite_actuelle', 'seuil_alerte', 'prix_achat', 'prix_vente', 'is_active',
+    'Nom', 'Reference', 'Categorie', 'Description',
+    'Quantite actuelle', 'Seuil alerte', 'Prix achat', 'Prix vente', 'Actif',
 ]
 SAMPLE_ROW = ['Chemise garçon', 'UNI-001', 'uniforme', 'Taille M', '50', '10', '3500', '5000', 'TRUE']
 STOCK_ALIASES = {
@@ -34,12 +34,14 @@ STOCK_ALIASES = {
     'description': ['desc', 'details', 'detail', 'notes'],
     'quantite_actuelle': [
         'quantite', 'quantité', 'qty', 'quantity', 'stock', 'qte', 'qté',
+        'quantite actuelle',
     ],
     'seuil_alerte': [
         'seuil', 'alert_threshold', 'min_stock', 'stock_min', 'reorder_level',
+        'seuil alerte',
     ],
-    'prix_achat': ['purchase_price', 'cout', 'coût', 'buy_price', 'pa'],
-    'prix_vente': ['sale_price', 'sell_price', 'pv', 'prix'],
+    'prix_achat': ['purchase_price', 'cout', 'coût', 'buy_price', 'pa', 'prix achat'],
+    'prix_vente': ['sale_price', 'sell_price', 'pv', 'prix', 'prix vente'],
     'is_active': ['active', 'actif', 'enabled'],
 }
 

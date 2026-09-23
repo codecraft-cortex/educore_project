@@ -2,18 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Save, Check, Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import ImportExcelButton from '../../components/ImportExcelButton';
 import { fetchClassesList, fetchStudentsList } from '../../services/classesService';
 import {
   bulkSaveNotes,
-  downloadNotesTemplate,
   fetchMatieres,
   fetchNotes,
   fetchPeriodes,
-  importNotesFile,
 } from '../../services/academicService';
-import { formatImportResultMessage } from '../../services/excelImportService';
-import { downloadBlob } from '../../utils/format';
 import { localizedMatiereName } from '../../utils/localizedLabel';
 
 const GradesEntry = () => {
@@ -134,22 +129,6 @@ const GradesEntry = () => {
     }
   };
 
-  const handleImportNotes = async (file) => {
-    try {
-      const result = await importNotesFile(file);
-      alert(formatImportResultMessage(result, t));
-      await loadGrid();
-    } catch (err) {
-      const data = err?.response?.data;
-      alert(data?.error || data?.fichier?.[0] || t('common.importFailed'));
-    }
-  };
-
-  const handleDownloadNotesTemplate = async () => {
-    const blob = await downloadNotesTemplate();
-    downloadBlob(blob, 'template_import_notes.xlsx');
-  };
-
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -160,13 +139,6 @@ const GradesEntry = () => {
           <h1 className="text-2xl font-bold text-gray-900">{t('academics.gradesPageTitle')}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ImportExcelButton
-            label={t('common.importExcel')}
-            importingLabel={t('common.importing')}
-            templateLabel={t('common.importTemplate')}
-            onImport={handleImportNotes}
-            onDownloadTemplate={handleDownloadNotesTemplate}
-          />
           <button
             type="button"
             onClick={handleSave}
@@ -201,7 +173,7 @@ const GradesEntry = () => {
         <div className="flex-1 min-w-[180px]">
           <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.period')}</label>
           <select value={periodeId} onChange={(e) => setPeriodeId(e.target.value)} className="block w-full px-3 py-2 border border-gray-300 rounded-lg sm:text-sm">
-            {periodes.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+            {periodes.map((p) => <option key={p.id} value={p.id}>{p.nom_display || p.nom}</option>)}
           </select>
         </div>
       </div>

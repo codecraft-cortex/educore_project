@@ -379,31 +379,60 @@ def get_teacher_dashboard(school, user):
 # Helpers privés
 # ─────────────────────────────────────────────
 def _get_creances(school, tx_qs_confirmed, total_students):
-    """Calcule les créances (élèves n'ayant pas payé tous leurs frais)."""
+    """Calcule les créances (élèves avec montant encore exigible : inscription + échéances)."""
+    from decimal import Decimal
+
     from students.models import Student
     from finances.models import FeeType
+    from finances.services.pension import (
+        build_payments_map,
+        core_payable_fees,
+        student_payment_snapshot,
+    )
 
-    # Total des frais non récurrents attendus
-    frais_obligatoires = FeeType.objects.for_school(school).filter(
-        is_active=True, is_recurring=False
-    ).aggregate(total=Sum('amount'))['total'] or 0
+    frais_racines = list(
+        FeeType.objects.for_school(school).filter(
+            is_active=True, is_recurring=False, parent__isnull=True,
+        )
+    )
+    frais_obligatoires = sum(
+        (Decimal(str(f.amount or 0)) for f in frais_racines),
+        Decimal('0'),
+    )
 
-    # Élèves avec au moins un paiement
     eleves_ayant_paye = tx_qs_confirmed.values('student').distinct().count()
-    eleves_sans_paiement = max(0, total_students - eleves_ayant_paye)
 
-    # Somme des montants encaissés par élève
+    students = list(
+        Student.objects.for_school(school)
+        .filter(is_active=True)
+        .select_related('classe')
+    )
+    fees = core_payable_fees(school)
+    payments_map = build_payments_map(school, student_ids=[s.id for s in students])
+    eleves_creanciers = 0
+    total_creances = Decimal('0')
+    for student in students:
+        snap = student_payment_snapshot(
+            school, student, fees=fees, payments_map=payments_map,
+        )
+        if snap['is_debtor']:
+            eleves_creanciers += 1
+            total_creances += Decimal(str(snap['currently_due_remaining'] or 0))
+
+    eleves_sans_paiement = eleves_creanciers
+
     par_eleve = list(
         tx_qs_confirmed
         .values('student__nom', 'student__prenom', 'student__matricule')
         .annotate(total_paye=Sum('amount'))
-        .order_by('total_paye')[:5]  # Les 5 plus mauvais payeurs
+        .order_by('total_paye')[:5]
     )
 
     return {
+        "eleves_ayant_paye": eleves_ayant_paye,
         "eleves_sans_paiement": eleves_sans_paiement,
         "frais_obligatoires_unitaire": float(frais_obligatoires),
-        "total_creances_estimees": float(frais_obligatoires * eleves_sans_paiement),
+        "total_creances_estimees": float(total_creances),
         "mauvais_payeurs": [
             {
                 "nom":       f"{item['student__nom']} {item['student__prenom']}",
@@ -427,9 +456,13 @@ def _get_subscription_alert(school):
     elif sub.is_in_grace_period:
         status = "grace"
         urgent = True
-    else:
+    elif sub.is_expired:
         status = "expired"
         urgent = True
+    else:
+        # end_date futur mais flag is_active=False → pas « expiré »
+        status = "none"
+        urgent = False
 
     return {
         "status":          status,
@@ -615,3 +648,281 @@ def get_attendance_stats(school, classe_id=None, date_from=None, date_to=None):
             for item in par_classe
         ],
     }
+
+
+# ─────────────────────────────────────────────
+# KPI enseignants (taux de réussite par matière)
+# ─────────────────────────────────────────────
+def _display_name(user):
+    if not user:
+        return ''
+    full = f'{(user.first_name or "").strip()} {(user.last_name or "").strip()}'.strip()
+    return full or user.username or f'#{user.pk}'
+
+
+def _note_sur_20(note, note_max):
+    try:
+        n = float(note)
+        mx = float(note_max) if note_max is not None else 20.0
+    except (TypeError, ValueError):
+        return None
+    if mx <= 0:
+        return None
+    if mx == 20.0:
+        return n
+    return round(n * 20.0 / mx, 2)
+
+
+def get_teacher_performance_kpis(
+    school,
+    periode_id=None,
+    classe_id=None,
+    annee_scolaire=None,
+    limit=50,
+    min_notes=1,
+):
+    """
+    Classement pédagogique basé sur le taux de réussite des notes
+    (note_sur_20 ≥ seuil_admission de l'école), par matière × classe.
+
+    - Une matière peut avoir plusieurs enseignants → tous sont listés.
+    - Un même enseignant peut apparaître plusieurs fois (autres matières / classes).
+    - Le « meilleur enseignant » agrège ses matières (moyenne pondérée par n_notes).
+    """
+    from collections import defaultdict
+
+    from students.models import Matiere, Note, PeriodeEvaluation
+
+    annee = (annee_scolaire or '').strip() or resolve_current_year(school)
+    try:
+        seuil = float(getattr(school, 'seuil_admission', None) or 10)
+    except (TypeError, ValueError):
+        seuil = 10.0
+
+    try:
+        limit = max(1, min(int(limit or 50), 200))
+    except (TypeError, ValueError):
+        limit = 50
+    try:
+        min_notes = max(1, int(min_notes or 1))
+    except (TypeError, ValueError):
+        min_notes = 1
+
+    periode = None
+    notes_qs = (
+        Note.objects.for_school(school)
+        .select_related('matiere', 'matiere__classe', 'periode')
+        .filter(matiere__is_active=True, matiere__classe__is_active=True)
+    )
+
+    if periode_id:
+        periode = PeriodeEvaluation.objects.for_school(school).filter(pk=periode_id).first()
+        if not periode:
+            return {
+                'success': False,
+                'error': 'Période introuvable.',
+            }
+        notes_qs = notes_qs.filter(periode=periode)
+        annee = periode.annee_scolaire or annee
+    else:
+        notes_qs = notes_qs.filter(periode__annee_scolaire=annee)
+
+    if classe_id:
+        notes_qs = notes_qs.filter(matiere__classe_id=classe_id)
+
+    # Agrégation par matière
+    stats_by_matiere = defaultdict(lambda: {
+        'n_notes': 0,
+        'n_reussis': 0,
+        'somme': 0.0,
+    })
+    matiere_meta = {}
+
+    for row in notes_qs.values(
+        'matiere_id',
+        'note',
+        'note_max',
+        'matiere__nom',
+        'matiere__code',
+        'matiere__classe_id',
+        'matiere__classe__nom',
+    ):
+        mid = row['matiere_id']
+        n20 = _note_sur_20(row['note'], row['note_max'])
+        if n20 is None:
+            continue
+        bucket = stats_by_matiere[mid]
+        bucket['n_notes'] += 1
+        bucket['somme'] += n20
+        if n20 >= seuil:
+            bucket['n_reussis'] += 1
+        if mid not in matiere_meta:
+            matiere_meta[mid] = {
+                'matiere_id': mid,
+                'matiere_nom': row['matiere__nom'] or '',
+                'matiere_code': row['matiere__code'] or '',
+                'classe_id': row['matiere__classe_id'],
+                'classe_nom': row['matiere__classe__nom'] or '',
+            }
+
+    matiere_ids = [
+        mid for mid, st in stats_by_matiere.items() if st['n_notes'] >= min_notes
+    ]
+    if not matiere_ids:
+        empty = {
+            'success': True,
+            'seuil_admission': seuil,
+            'annee_scolaire': annee,
+            'periode': None,
+            'classe_id': int(classe_id) if classe_id else None,
+            'classement_matieres': [],
+            'classement_enseignants': [],
+            'meilleur_enseignant': None,
+            'hint': (
+                'Aucune note trouvée pour ces filtres. '
+                'Saisissez des notes puis actualisez.'
+            ),
+        }
+        if periode:
+            empty['periode'] = {
+                'id': periode.id,
+                'nom': periode.nom,
+                'type_periode': periode.type_periode,
+                'annee_scolaire': periode.annee_scolaire,
+            }
+        return empty
+
+    # Enseignants par matière (M2M + FK legacy)
+    matieres = (
+        Matiere.objects.for_school(school)
+        .filter(pk__in=matiere_ids)
+        .prefetch_related('enseignants')
+        .select_related('enseignant')
+    )
+    teachers_by_matiere = {}
+    for m in matieres:
+        users = list(m.enseignants.all())
+        if not users and m.enseignant_id:
+            users = [m.enseignant]
+        teachers_by_matiere[m.id] = [
+            {
+                'id': u.id,
+                'username': u.username,
+                'nom_complet': _display_name(u),
+            }
+            for u in users
+            if u is not None
+        ]
+
+    classement_matieres = []
+    for mid in matiere_ids:
+        st = stats_by_matiere[mid]
+        n = st['n_notes']
+        taux = round(st['n_reussis'] / n * 100, 1) if n else 0.0
+        moyenne = round(st['somme'] / n, 2) if n else 0.0
+        meta = matiere_meta[mid]
+        enseignants = teachers_by_matiere.get(mid, [])
+        classement_matieres.append({
+            **meta,
+            'taux_reussite': taux,
+            'moyenne': moyenne,
+            'n_notes': n,
+            'n_reussis': st['n_reussis'],
+            'enseignants': enseignants,
+            'enseignants_label': (
+                ', '.join(e['nom_complet'] for e in enseignants)
+                if enseignants
+                else '— non assigné —'
+            ),
+            'multi_enseignants': len(enseignants) > 1,
+        })
+
+    classement_matieres.sort(
+        key=lambda r: (-r['taux_reussite'], -r['moyenne'], -r['n_notes'], r['matiere_nom']),
+    )
+    for i, row in enumerate(classement_matieres, start=1):
+        row['rang'] = i
+    classement_matieres = classement_matieres[:limit]
+
+    # Agrégat par enseignant (crédit partagé si co-enseignants)
+    by_teacher = defaultdict(lambda: {
+        'n_notes': 0,
+        'n_reussis': 0,
+        'somme_notes': 0.0,
+        'matieres': [],
+        'meta': None,
+    })
+    for row in classement_matieres:
+        for ens in row['enseignants']:
+            tid = ens['id']
+            bucket = by_teacher[tid]
+            if bucket['meta'] is None:
+                bucket['meta'] = ens
+            bucket['n_notes'] += row['n_notes']
+            bucket['n_reussis'] += row['n_reussis']
+            bucket['somme_notes'] += row['moyenne'] * row['n_notes']
+            bucket['matieres'].append({
+                'rang_matiere': row['rang'],
+                'matiere_id': row['matiere_id'],
+                'matiere_nom': row['matiere_nom'],
+                'classe_id': row['classe_id'],
+                'classe_nom': row['classe_nom'],
+                'taux_reussite': row['taux_reussite'],
+                'moyenne': row['moyenne'],
+                'n_notes': row['n_notes'],
+                'co_enseignants': [
+                    e for e in row['enseignants'] if e['id'] != tid
+                ],
+            })
+
+    classement_enseignants = []
+    for tid, st in by_teacher.items():
+        n = st['n_notes']
+        taux = round(st['n_reussis'] / n * 100, 1) if n else 0.0
+        moyenne = round(st['somme_notes'] / n, 2) if n else 0.0
+        mats = sorted(
+            st['matieres'],
+            key=lambda m: (-m['taux_reussite'], -m['moyenne']),
+        )
+        classement_enseignants.append({
+            'enseignant_id': tid,
+            'username': st['meta']['username'],
+            'nom_complet': st['meta']['nom_complet'],
+            'taux_reussite': taux,
+            'moyenne': moyenne,
+            'n_notes': n,
+            'n_reussis': st['n_reussis'],
+            'n_matieres': len(mats),
+            'matieres': mats,
+        })
+
+    classement_enseignants.sort(
+        key=lambda r: (-r['taux_reussite'], -r['moyenne'], -r['n_notes'], r['nom_complet']),
+    )
+    for i, row in enumerate(classement_enseignants, start=1):
+        row['rang'] = i
+
+    meilleur = classement_enseignants[0] if classement_enseignants else None
+
+    result = {
+        'success': True,
+        'seuil_admission': seuil,
+        'annee_scolaire': annee,
+        'periode': None,
+        'classe_id': int(classe_id) if str(classe_id or '').isdigit() else None,
+        'classement_matieres': classement_matieres,
+        'classement_enseignants': classement_enseignants,
+        'meilleur_enseignant': meilleur,
+        'hint': (
+            f'Réussite = note ≥ {seuil:g}/20 (seuil d’admission de l’école). '
+            'Une matière partagée crédite tous ses enseignants.'
+        ),
+    }
+    if periode:
+        result['periode'] = {
+            'id': periode.id,
+            'nom': periode.nom,
+            'type_periode': periode.type_periode,
+            'annee_scolaire': periode.annee_scolaire,
+        }
+    return result

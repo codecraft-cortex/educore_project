@@ -519,7 +519,18 @@ class PasswordResetTicketListView(APIView):
             PasswordResetTicket.STATUS_REJECTED,
         ):
             qs = qs.filter(status=status_q)
-        return Response(PasswordResetTicketSerializer(qs[:200], many=True).data)
+
+        pending_count = PasswordResetTicket.objects.filter(
+            status=PasswordResetTicket.STATUS_PENDING,
+        ).count()
+
+        if request.query_params.get('summary') in ('1', 'true', 'True'):
+            return Response({'pending_count': pending_count})
+
+        return Response({
+            'pending_count': pending_count,
+            'results': PasswordResetTicketSerializer(qs[:200], many=True).data,
+        })
 
 
 class PasswordResetTicketDetailView(APIView):

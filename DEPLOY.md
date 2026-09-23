@@ -120,8 +120,12 @@ Password reset (MVP): `POST /api/auth/password-reset/` creates a **ticket** (no 
 1. Set `NOTCHPAY_PUBLIC_KEY`, `NOTCHPAY_HASH_KEY`, and `FRONTEND_URL` in `.env`.
 2. In the NotchPay dashboard, register webhook  
    `https://<apex>/api/payments/notchpay/webhook/`  
-   for events `payment.complete`, `payment.failed`, `payment.canceled`, `payment.expired`.
-3. Collect callback URL is `{FRONTEND_URL}/payment/callback`.
+   for events `payment.complete`, `payment.failed`, `payment.canceled`, `payment.expired`.  
+   Use the **same host** that serves Django (`educore-app.com` *or* `www.educore-app.com` —
+   pick the one your reverse proxy actually routes to `/api/…`, slash final inclus).  
+   Required in production so schools are provisioned even if the browser never returns.
+3. Collect callback URL is `{FRONTEND_URL}/payment/callback` (fallback).  
+   Signup prefers **Direct Charge** on `/payment/checkout` (operator + phone → Mobile Money prompt).
 4. Signup creates the school only after a confirmed payment; superadmin manual activation remains available.
 
 ### Grille tarifaire (XAF — Cameroun)

@@ -4,11 +4,14 @@ import { useTranslation } from 'react-i18next';
 import { WifiOff, Wifi, RefreshCw, AlertTriangle, ShieldAlert } from 'lucide-react';
 import { getPendingActions } from '../services/db';
 import {
+  AUTH_SCHOOL_CHANGED_EVENT,
   OFFLINE_SYNC_DONE_EVENT,
   SUBSCRIPTION_STATUS_EVENT,
+  isLicenseBlocked,
   runReconnectSync,
 } from '../services/offlineSync';
 import { getAccessToken } from '../services/authStorage';
+import { useAuth } from '../context/AuthContext';
 
 /** Pages marketing / auth — pas de bandeau licence école */
 const PUBLIC_PATHS = new Set([
@@ -21,7 +24,9 @@ const PUBLIC_PATHS = new Set([
   '/forgot-password',
   '/register',
   '/payment/callback',
+  '/payment/checkout',
   '/unauthorized',
+  '/select-school',
 ]);
 
 function isPublicPath(pathname) {
@@ -33,7 +38,9 @@ function isPublicPath(pathname) {
 const NetworkBanner = () => {
   const { t } = useTranslation();
   const { pathname } = useLocation();
+  const { activeSchool, loading: authLoading } = useAuth();
   const publicPage = isPublicPath(pathname);
+  const schoolId = activeSchool?.id ?? null;
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
@@ -44,7 +51,11 @@ const NetworkBanner = () => {
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      if (!isPublicPath(window.location.pathname) && getAccessToken()) {
+      if (
+        !isPublicPath(window.location.pathname)
+        && getAccessToken()
+        && schoolId
+      ) {
         void checkPendingSync();
       }
     };
@@ -63,16 +74,23 @@ const NetworkBanner = () => {
         setTimeout(() => setLastResult(null), 2500);
       }
     };
+    const onSchoolChanged = () => {
+      setLicense(null);
+      if (!isPublicPath(window.location.pathname) && getAccessToken()) {
+        void checkPendingSync();
+      }
+    };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener(SUBSCRIPTION_STATUS_EVENT, onLicense);
     window.addEventListener(OFFLINE_SYNC_DONE_EVENT, onSyncDone);
+    window.addEventListener(AUTH_SCHOOL_CHANGED_EVENT, onSchoolChanged);
 
-    // Ne pas sonder l’abonnement école sur landing / auth
-    if (!publicPage && getAccessToken()) {
+    // Ne pas sonder l’abonnement sans école active (ex. select-school)
+    if (!publicPage && !authLoading && getAccessToken() && schoolId) {
       void checkPendingSync();
-    } else {
+    } else if (publicPage || !schoolId) {
       setLicense(null);
     }
 
@@ -81,8 +99,11 @@ const NetworkBanner = () => {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener(SUBSCRIPTION_STATUS_EVENT, onLicense);
       window.removeEventListener(OFFLINE_SYNC_DONE_EVENT, onSyncDone);
+      window.removeEventListener(AUTH_SCHOOL_CHANGED_EVENT, onSchoolChanged);
     };
-  }, [publicPage]);
+    // checkPendingSync is stable enough via refs; school/path drive re-probe
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publicPage, authLoading, schoolId]);
 
   const checkPendingSync = async () => {
     try {
@@ -99,6 +120,7 @@ const NetworkBanner = () => {
   const syncData = async () => {
     if (syncingRef.current || !navigator.onLine) return;
     if (isPublicPath(window.location.pathname)) return;
+    if (!getAccessToken()) return;
     syncingRef.current = true;
     setIsSyncing(true);
     setLastResult(null);
@@ -122,11 +144,7 @@ const NetworkBanner = () => {
   };
 
   const licenseBlocked = Boolean(
-    !publicPage
-    && license
-    && (license.is_expired || (!license.ok && license.error))
-    && !license.is_in_grace
-    && !license.is_active,
+    !publicPage && schoolId && isLicenseBlocked(license),
   );
 
   if (publicPage) {

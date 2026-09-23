@@ -99,10 +99,27 @@ class HonorRollTests(TestCase):
             reason="Félicitations pour votre assiduité et votre excellence.",
             issued_by=self.admin,
             top_n=3,
+            shared_reason=True,
         )
         self.assertEqual(len(awards), 3)
         self.assertTrue(all(a.reason.startswith('Félicitations') for a in awards))
         self.assertEqual(HonorRollAward.objects.for_school(self.school).count(), 3)
+
+    def test_issue_blank_reason_differs_per_student(self):
+        awards = issue_honor_roll_awards(
+            school=self.school,
+            classe=self.classe,
+            periode=self.periode,
+            criterion='top_n',
+            reason='',
+            issued_by=self.admin,
+            top_n=3,
+        )
+        self.assertEqual(len(awards), 3)
+        reasons = {a.reason for a in awards}
+        self.assertEqual(len(reasons), 3)
+        for award in awards:
+            self.assertIn(f'{float(award.moyenne):.2f}', award.reason)
 
     def test_issue_default_reason_per_student(self):
         awards = issue_honor_roll_awards(
@@ -131,7 +148,29 @@ class HonorRollTests(TestCase):
         self.assertTrue(pdf.startswith(b'%PDF'))
         self.assertGreater(len(pdf), 1000)
 
+    def test_resolve_stale_shared_reason(self):
+        """PDF/API reason regenerates when stored text has another student's average."""
+        from schools.document_i18n import resolve_honor_reason
+        awards = issue_honor_roll_awards(
+            school=self.school,
+            classe=self.classe,
+            periode=self.periode,
+            criterion='top_n',
+            reason='For outstanding academic work during Séquence 1, with an average of 16.00/20 (rank 1/5).',
+            issued_by=self.admin,
+            top_n=3,
+            shared_reason=True,
+        )
+        # Force a lower-ranked award to keep the shared stale reason
+        last = awards[-1]
+        last.reason = awards[0].reason
+        last.save(update_fields=['reason'])
+        fixed = resolve_honor_reason(last)
+        self.assertIn(f'{float(last.moyenne):.2f}', fixed)
+        self.assertNotIn('16.00', fixed)
+
     def test_english_school_labels_and_reason(self):
+
         self.school.education_system = 'en'
         self.school.save(update_fields=['education_system'])
         awards = issue_honor_roll_awards(
@@ -162,3 +201,40 @@ class HonorRollTests(TestCase):
         self.assertFalse(is_document_english(self.school, st_fr))
         self.assertEqual(honor_roll_labels(True)['title'], 'HONOR ROLL')
         self.assertEqual(honor_roll_labels(False)['title'], "TABLEAU D'HONNEUR")
+
+    def test_bilingual_uses_classe_catalog_system(self):
+        from schools.document_i18n import is_document_english
+        from students.models import CatalogLevel
+        self.school.education_system = 'bilingual'
+        self.school.save(update_fields=['education_system'])
+        cat_en, _ = CatalogLevel.objects.get_or_create(
+            code='form1-test-honor',
+            defaults={
+                'label': 'Form 1',
+                'system': 'en',
+                'cycle': 'first',
+                'ordre': 1,
+            },
+        )
+        if cat_en.system != 'en':
+            cat_en.system = 'en'
+            cat_en.save(update_fields=['system'])
+        self.classe.catalog_level = cat_en
+        self.classe.save(update_fields=['catalog_level'])
+        self.assertTrue(is_document_english(self.school, classe=self.classe))
+
+    def test_multi_page_honor_roll_pdf(self):
+        from students.honor_roll import generate_honor_rolls_pdf
+        awards = issue_honor_roll_awards(
+            school=self.school,
+            classe=self.classe,
+            periode=self.periode,
+            criterion='top_n',
+            reason='Félicitations',
+            issued_by=self.admin,
+            top_n=2,
+        )
+        self.assertGreaterEqual(len(awards), 2)
+        pdf = generate_honor_rolls_pdf(awards)
+        self.assertTrue(pdf.startswith(b'%PDF'))
+        self.assertIn(b'/Type /Page', pdf)  # at least one page object
