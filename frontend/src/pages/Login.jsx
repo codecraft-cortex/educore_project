@@ -10,6 +10,7 @@ import LanguageSelector from '../components/LanguageSelector';
 import CodeCraftCredit from '../components/CodeCraftCredit';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import { homePathForRole } from '../utils/portal';
+import posthog, { isPostHogConfigured } from '../posthog';
 import './Login.css';
 
 const Login = () => {
@@ -52,6 +53,10 @@ const Login = () => {
         setError(result.message || t('errors.invalidCredentials'));
         return;
       }
+      if (isPostHogConfigured) posthog.capture('school_login_succeeded', {
+        active_role: result.activeRole,
+        needs_school_selection: Boolean(result.needsSchoolSelection),
+      });
       if (result.needsSchoolSelection) {
         navigate('/select-school');
       } else {

@@ -15,6 +15,7 @@ import {
   getClassRosterOffline,
 } from '../../services/db';
 import { downloadBlob, formatDate, readApiError, toLocalDateString } from '../../utils/format';
+import posthog, { isPostHogConfigured } from '../../posthog';
 
 const AttendanceTracking = () => {
   const { t } = useTranslation();
@@ -190,9 +191,18 @@ const AttendanceTracking = () => {
     try {
       if (!navigator.onLine) {
         await addOfflineAction('BULK_ATTENDANCE', payload);
+        if (isPostHogConfigured) posthog.capture('attendance_saved', {
+          save_mode: 'queued_offline',
+          student_count: rows.length,
+        });
         setMessage(t('academics.attendanceQueued'));
       } else {
         const result = await saveBulkAttendance(payload);
+        if (isPostHogConfigured) posthog.capture('attendance_saved', {
+          save_mode: 'online',
+          student_count: rows.length,
+          saved_count: result.saved,
+        });
         setMessage(result.message || t('academics.attendanceSaved', { count: result.saved }));
         await loadGrid();
         await loadSessions();
@@ -201,6 +211,10 @@ const AttendanceTracking = () => {
       if (!navigator.onLine) {
         try {
           await addOfflineAction('BULK_ATTENDANCE', payload);
+          if (isPostHogConfigured) posthog.capture('attendance_saved', {
+            save_mode: 'queued_after_network_failure',
+            student_count: rows.length,
+          });
           setMessage(t('academics.attendanceQueued'));
         } catch {
           setError(err.response?.data?.error || t('academics.saveAttendanceFailed'));

@@ -10,6 +10,7 @@ import {
   processNotchPayPayment,
   verifyNotchPayPayment,
 } from '../services/authService';
+import posthog, { isPostHogConfigured } from '../posthog';
 import './Register.css';
 import './PaymentCheckout.css';
 
@@ -162,6 +163,11 @@ export default function PaymentCheckout() {
       if (data?.reference && data.reference !== reference) {
         setReference(data.reference);
       }
+      if (isPostHogConfigured) posthog.capture('subscription_payment_prompt_requested', {
+        payment_channel: channel,
+        currency,
+        amount,
+      });
       setPhase('waiting');
     } catch (err) {
       const d = err?.response?.data;

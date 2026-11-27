@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { clearStaleServiceWorkers } from './utils/clearStaleServiceWorkers'
 import './i18n'
 import './index.css'
+import './posthog'
 import App from './App.jsx'
 
 // Annule d’éventuelles overrides de charte école (personnalisation retirée)

@@ -12,6 +12,7 @@ import {
   signBulletin,
 } from '../../services/academicService';
 import { downloadBlob, formatDate, dateLocaleFromI18n } from '../../utils/format';
+import posthog, { isPostHogConfigured } from '../../posthog';
 
 const ReportCards = () => {
   const { t, i18n } = useTranslation();
@@ -70,6 +71,9 @@ const ReportCards = () => {
         classe_id: Number(classeId),
         periode_id: Number(periodeId),
       });
+      if (isPostHogConfigured) posthog.capture('report_cards_generated', {
+        generated_count: result.generated,
+      });
       setMessage(result.message || t('academics.bulletinsGenerated', { count: result.generated }));
       await loadBulletins();
     } catch (err) {
@@ -83,6 +87,7 @@ const ReportCards = () => {
     setBusy(true);
     try {
       await signBulletin(id);
+      if (isPostHogConfigured) posthog.capture('report_card_signed');
       await loadBulletins();
     } catch (err) {
       setError(err.response?.data?.error || t('academics.signFailed'));

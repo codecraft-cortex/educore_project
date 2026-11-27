@@ -6,6 +6,7 @@ import LanguageSelector from '../components/LanguageSelector';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import { Eye, EyeOff, Shield, Lock } from 'lucide-react';
 import logo from '../assets/EduCore_Logo_Transparent.png';
+import posthog, { isPostHogConfigured } from '../posthog';
 import './PlatformLogin.css';
 
 const PlatformLogin = () => {
@@ -35,6 +36,7 @@ const PlatformLogin = () => {
         setError(result.message || t('errors.invalidCredentials'));
         return;
       }
+      if (isPostHogConfigured) posthog.capture('platform_login_succeeded');
       const dest = location.state?.from?.pathname?.startsWith('/superadmin')
         ? location.state.from.pathname
         : '/superadmin';
