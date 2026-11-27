@@ -9,6 +9,7 @@ import {
 } from '../../services/studentService';
 import { fetchClassesList } from '../../services/classesService';
 import { useAuth } from '../../context/AuthContext';
+import posthog, { isPostHogConfigured } from '../../posthog';
 
 const emptyForm = {
   prenom: '',
@@ -199,6 +200,13 @@ const StudentForm = () => {
         }
         await createStudent(payload);
       }
+      if (isPostHogConfigured) posthog.capture(isEditMode ? 'student_updated' : 'student_created', {
+        education_system: formData.education_system,
+        track: formData.track,
+        status: formData.status,
+        assigned_to_class: Boolean(formData.classe),
+        has_photo: Boolean(photoFile),
+      });
       navigate('/students');
     } catch (err) {
       const d = err?.response?.data;

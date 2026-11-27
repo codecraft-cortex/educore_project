@@ -17,6 +17,7 @@ import { useAuth } from '../../context/AuthContext';
 import { downloadBlob, formatMoney } from '../../utils/format';
 import { printOfflineReceipt } from '../../utils/offlineReceipt';
 import { displayUserName } from '../../utils/userDisplay';
+import posthog, { isPostHogConfigured } from '../../posthog';
 
 const PaymentForm = () => {
   const { t } = useTranslation();
@@ -231,9 +232,19 @@ const PaymentForm = () => {
           payment_method_display: methodLabel,
           offline_uuid: uuid,
         });
+        if (isPostHogConfigured) posthog.capture('student_payment_recorded', {
+          recording_mode: 'queued_offline',
+          payment_method: formData.paymentMethod,
+          amount: Number(formData.amount),
+        });
       } else {
         const tx = await createTransaction(payload);
         setCreatedTx(tx);
+        if (isPostHogConfigured) posthog.capture('student_payment_recorded', {
+          recording_mode: 'online',
+          payment_method: formData.paymentMethod,
+          amount: Number(formData.amount),
+        });
         setQueuedOffline(false);
         setOfflineUuid(null);
       }

@@ -10,6 +10,7 @@ import {
   fetchPeriodes,
 } from '../../services/academicService';
 import { localizedMatiereName } from '../../utils/localizedLabel';
+import posthog, { isPostHogConfigured } from '../../posthog';
 
 const GradesEntry = () => {
   const { t, i18n } = useTranslation();
@@ -116,6 +117,11 @@ const GradesEntry = () => {
         return;
       }
       const result = await bulkSaveNotes(payload);
+      if (isPostHogConfigured) posthog.capture('grades_saved', {
+        submitted_count: payload.notes.length,
+        saved_count: result.saved,
+        error_count: result.errors?.length || 0,
+      });
       setIsSaved(true);
       if (result.errors?.length) {
         setError(t('students.notesSavedPartial', { saved: result.saved, errors: result.errors.length }));

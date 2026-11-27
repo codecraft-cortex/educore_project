@@ -14,6 +14,7 @@ import { MarketingNavLinks } from '../components/MarketingShell';
 import { getClassicRow, SANDBOX_PRICE, SIGNUP_DURATIONS } from '../data/currencies';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import { registerSchool } from '../services/authService';
+import posthog, { isPostHogConfigured } from '../posthog';
 import './Register.css';
 import './marketing/MarketingPages.css';
 
@@ -168,6 +169,12 @@ function Register() {
             : undefined,
       });
       if (data?.reference) {
+        if (isPostHogConfigured) posthog.capture('school_registration_submitted', {
+          plan: isSandbox ? 'sandbox' : 'classic',
+          duration_months: isSandbox ? 1 : durationMonths,
+          has_referral: Boolean(referralCode.trim()),
+          early_promotion: !isSandbox && earlyPromo && durationMonths === 12,
+        });
         navigate('/payment/checkout', {
           state: {
             reference: data.reference,

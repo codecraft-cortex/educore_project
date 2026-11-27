@@ -9,6 +9,8 @@ import {
   updateAuthTokens,
 } from '../services/authStorage';
 import { AUTH_SCHOOL_CHANGED_EVENT } from '../services/offlineSync';
+import posthog, { isPostHogConfigured } from '../posthog';
+import posthogLogger from '../posthogLogger';
 
 const AuthContext = createContext(null);
 
@@ -33,6 +35,24 @@ export const AuthProvider = ({ children }) => {
 
   const setters = { setUser, setAffiliations, setActiveSchool, setActiveRole };
 
+  const identifyUser = (authenticatedUser) => {
+    if (!isPostHogConfigured || authenticatedUser?.id == null) return;
+
+    if (user?.id != null && String(user.id) !== String(authenticatedUser.id)) {
+      posthog.reset();
+    }
+
+    const personProperties = {};
+    const name = [authenticatedUser.first_name, authenticatedUser.last_name]
+      .filter(Boolean)
+      .join(' ');
+    if (authenticatedUser.email) personProperties.email = authenticatedUser.email;
+    if (name) personProperties.name = name;
+    if (authenticatedUser.role) personProperties.role = authenticatedUser.role;
+
+    posthog.identify(String(authenticatedUser.id), personProperties);
+  };
+
   useEffect(() => {
     const token = getAccessToken();
     if (token) {
@@ -45,12 +65,18 @@ export const AuthProvider = ({ children }) => {
   const fetchUserProfile = async () => {
     try {
       const response = await api.get('/auth/me/');
+      const authenticatedUser = response.data.user ?? response.data;
       applyAuthPayload(response.data, setters);
       if (!response.data.user && response.data) {
-        setUser(response.data.user ?? response.data);
+        setUser(authenticatedUser);
       }
+      identifyUser(authenticatedUser);
+      posthogLogger.info('authenticated session restored', {
+        authentication_source: 'stored_session',
+      });
     } catch (error) {
       console.error('Erreur lors de la récupération du profil', error);
+      if (isPostHogConfigured) posthog.reset();
       clearAuthTokens();
       setUser(null);
       setAffiliations([]);
@@ -76,8 +102,13 @@ export const AuthProvider = ({ children }) => {
 
       setAuthTokens(tokens.access, tokens.refresh, Boolean(rememberMe));
       applyAuthPayload(data, setters);
+      identifyUser(data.user);
 
       const needsSchoolSelection = !data.active_school || !data.active_role;
+      posthogLogger.info('authentication completed', {
+        authentication_method: 'password',
+        requires_school_selection: needsSchoolSelection,
+      });
 
       return {
         success: true,
@@ -115,6 +146,10 @@ export const AuthProvider = ({ children }) => {
       }
       setAuthTokens(data.tokens.access, data.tokens.refresh, Boolean(rememberMe));
       applyAuthPayload(data, setters);
+      identifyUser(data.user);
+      posthogLogger.info('authentication completed', {
+        authentication_method: 'platform_password',
+      });
       return { success: true, user: data.user };
     } catch (error) {
       const message =
@@ -173,6 +208,7 @@ export const AuthProvider = ({ children }) => {
     } catch {
       // ignore
     } finally {
+      if (isPostHogConfigured) posthog.reset();
       clearAuthTokens();
       setUser(null);
       setAffiliations([]);
