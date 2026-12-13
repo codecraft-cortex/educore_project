@@ -461,7 +461,15 @@ class Command(BaseCommand):
             if personnel is None:
                 personnel = Personnel.objects.create(school=school, **defaults_pers)
             else:
+                matricule_taken = (
+                    Personnel.objects.for_school(school)
+                    .filter(matricule=matricule)
+                    .exclude(pk=personnel.pk)
+                    .exists()
+                )
                 for k, v in defaults_pers.items():
+                    if k == 'matricule' and matricule_taken:
+                        continue
                     setattr(personnel, k, v)
                 personnel.save()
 
