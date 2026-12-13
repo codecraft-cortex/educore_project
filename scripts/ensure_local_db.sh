@@ -16,7 +16,7 @@ DB_HOST="${DB_HOST:-localhost}"
 DB_PORT="${DB_PORT:-5433}"
 DB_NAME="${DB_NAME:-edupro_db}"
 DB_USER="${DB_USER:-edupro_user}"
-DB_PASSWORD="${DB_PASSWORD:?Définissez DB_PASSWORD dans .env ou dans l'environnement}"
+DB_PASSWORD="${DB_PASSWORD:?Definissez DB_PASSWORD dans .env ou votre environnement}"
 
 PGDATA="${PGDATA:-$ROOT/.pgdata}"
 
