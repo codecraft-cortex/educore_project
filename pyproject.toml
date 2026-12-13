@@ -1,0 +1,62 @@
+[project]
+name = "educore-saas"
+version = "1.0.0"
+description = "Plateforme SaaS multi-tenant bilingue (FR/EN) de gestion scolaire pour le Cameroun."
+readme = "README.md"
+requires-python = ">=3.12"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = [
+    ".git",
+    "venv",
+    ".venv",
+    "**/migrations/**",
+    "frontend",
+    "Videos_Promo_EduCore",
+    "marketing",
+    "backups",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S"]
+ignore = [
+    "E501",  # line length handled progressively
+    "S101",  # assert allowed in tests
+    "S105",  # false positives on token/label field names
+    "S106",  # false positives on test passwords
+    "S311",  # non-crypto random used for demo seeding
+    "B904",  # raise without from in legacy views
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S105", "S106", "S107", "S311", "E402"]
+"core/management/commands/**" = ["S311", "S603", "S607"]
+
+[tool.coverage.run]
+source = [
+    "accounts",
+    "accounting",
+    "attendance",
+    "core",
+    "dashboard",
+    "exams",
+    "finances",
+    "hr",
+    "portal",
+    "schools",
+    "stock",
+    "students",
+    "superadmin",
+]
+omit = [
+    "*/migrations/*",
+    "*/tests/*",
+    "*/management/commands/*",
+]
+
+[tool.coverage.report]
+skip_empty = true
+show_missing = true
+precision = 1

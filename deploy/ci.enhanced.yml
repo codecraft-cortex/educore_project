@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master, verizon]
+
+jobs:
+  backend:
+    name: Django lint, audit & tests
+    runs-on: ubuntu-latest
+    env:
+      SECRET_KEY: ci-only-secret-key-not-for-production
+      DEBUG: "True"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies & quality tools
+        run: |
+          pip install -r requirements.txt
+          pip install ruff coverage pip-audit
+      - name: Lint Python (Ruff)
+        run: ruff check --select E9,F821,F822,F823 .
+      - name: Audit Python dependencies (pip-audit)
+        run: pip-audit -r requirements.txt --progress-spinner off
+        continue-on-error: true
+      - name: Run Django tests with coverage
+        run: |
+          coverage run manage.py test --verbosity=1
+          coverage report --skip-empty
+
+  frontend:
+    name: Frontend lint, tests & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests (Vitest)
+        run: npm run test
+      - name: Build
+        run: npm run build
+        env:
+          VITE_API_URL: http://127.0.0.1:8000/api
