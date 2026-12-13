@@ -6,12 +6,15 @@ Run against the VPS staging URL (same-origin SPA + API). Tick each item before g
 
 - [ ] `docker compose up -d --build` (or manual gunicorn + nginx) succeeds
 - [ ] `https://YOUR_DOMAIN/` loads the SPA (not plain “EduCore API”)
+- [ ] `https://YOUR_DOMAIN/api/health/` → 200 with `"checks":{"database":"ok"}`
 - [ ] `https://YOUR_DOMAIN/api/` responds (auth endpoints)
 - [ ] `https://YOUR_DOMAIN/admin/` serves CSS (collectstatic / WhiteNoise / nginx `/static/`)
 - [ ] Upload a school logo → file visible under `/media/…`
 - [ ] TLS certificate valid (Certbot or equivalent)
 - [ ] `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `FRONTEND_URL` match the apex
 - [ ] CORS: browser console has no CORS errors on login
+- [ ] Sentry: `SENTRY_DSN` set in prod; optional `VITE_SENTRY_DSN` at SPA build
+- [ ] Uptime monitor points at `/api/health/`
 
 ## Secrets & payments
 

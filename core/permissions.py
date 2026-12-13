@@ -27,15 +27,23 @@ def user_belongs_to_request_school(user, request):
     """
     True si l'utilisateur peut opérer sur le tenant attaché à la requête.
     Superadmin plateforme : uniquement si JWT porte déjà un school_id (entrée support).
+    Vérifie en temps réel que l'utilisateur est actif (non suspendu/supprimé) et que
+    son rôle JWT (active_role) est toujours actif dans UserSchool (anti-escalade après rétrogradation).
     """
     school = getattr(request, 'school', None)
-    if school is None:
+    if school is None or user is None or not getattr(user, 'is_authenticated', False):
         return False
-    if _is_platform_admin(user) and active_role(request) is not None:
+    if not getattr(user, 'is_active', True) or getattr(user, 'deleted_at', None) is not None:
+        return False
+    role = active_role(request)
+    if _is_platform_admin(user) and role is not None:
         return True
-    return UserSchool.objects.filter(
+    qs = UserSchool.objects.filter(
         user=user, school=school, is_active=True,
-    ).exists()
+    )
+    if role is not None:
+        qs = qs.filter(role=role)
+    return qs.exists()
 
 
 def _role_allowed(request, user, allowed_roles):

@@ -11,10 +11,14 @@
 # Expire HR contracts past date_fin
 0 1 * * *   cd /opt/educore && /opt/educore/venv/bin/python manage.py expire_contracts >> /var/log/educore-cron.log 2>&1
 
+# Generate monthly recurring fee obligations (idempotent; no confirmed payments)
+0 2 1 * *   cd /opt/educore && /opt/educore/venv/bin/python manage.py generate_recurring_fees >> /var/log/educore-cron.log 2>&1
+
+# Encrypted offsite backup sync (S3 via SCHOOL_BACKUP_S3_BUCKET / HTTP PUT SCHOOL_BACKUP_SYNC_URL)
+0 3 * * *   cd /opt/educore && /opt/educore/venv/bin/python manage.py sync_school_backups >> /var/log/educore-cron.log 2>&1
+
 # Docker Compose equivalents:
 # 0 8 * * *   cd /opt/educore && docker compose exec -T api python manage.py send_renewal_reminders
 # 0 * * * *   cd /opt/educore && docker compose exec -T api python manage.py expire_pending_payments
 # 0 1 * * *   cd /opt/educore && docker compose exec -T api python manage.py expire_contracts
-
-# NOTE: generate_recurring_fees is intentionally NOT scheduled —
-# it only reports FeeType.is_recurring and does not create charges yet.
+# 0 2 1 * *   cd /opt/educore && docker compose exec -T api python manage.py generate_recurring_fees

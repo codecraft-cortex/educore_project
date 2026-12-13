@@ -25,6 +25,7 @@ cp .env.example .env
 #   ALLOWED_HOSTS=myeducoreapp.com,www.myeducoreapp.com
 #   CSRF_TRUSTED_ORIGINS=https://myeducoreapp.com,https://www.myeducoreapp.com
 #   FRONTEND_URL=https://myeducoreapp.com
+#   REDIS_URL / CACHES_URL  (Compose sets these; required when DEBUG=False)
 #   DB_PASSWORD=…  NOTCHPAY_*
 #   EMAIL_HOST=smtp-relay.brevo.com EMAIL_PORT=587
 #   EMAIL_HOST_USER=… EMAIL_HOST_PASSWORD=… (Brevo SMTP key)
@@ -33,6 +34,8 @@ cp .env.example .env
 docker compose up -d --build
 docker compose exec api python manage.py createsuperuser
 ```
+
+> **Network:** Compose binds Postgres (`5432`) and Redis (`6379`) to `127.0.0.1` only. Still enable a host firewall (`ufw allow 80,443`) so nothing else is public. Put TLS (Certbot / LB) in front of the `web` container.
 
 Services:
 
@@ -87,8 +90,15 @@ docker compose --profile dev up frontend-dev
 | `SANDBOX_PLAN_ENABLED` | Leave unset/`False` in prod |
 | `VITE_API_URL` | Build-time; prefer `/api` behind same-origin Nginx |
 | `SECURE_SSL_REDIRECT` / `SECURE_HSTS_SECONDS` | HTTPS hardening when `DEBUG=False` |
+| `REDIS_URL` / `CACHES_URL` | **Required** when `DEBUG=False` (shared throttles + login lockout) |
+| `LOGIN_LOCKOUT_MAX_ATTEMPTS` / `LOGIN_LOCKOUT_WINDOW_SECONDS` | Failed-login lockout (default 5 / 900s) |
 | `THROTTLE_*` | Optional overrides for auth / public verify rates |
 | `SEARCH_MAX_LENGTH` | Cap on API `search` params (default 100) |
+| `SENTRY_DSN` | Django error reporting (empty = disabled) |
+| `SENTRY_ENVIRONMENT` | e.g. `production` / `staging` (default from `DEBUG`) |
+| `SENTRY_RELEASE` | Optional version / git SHA |
+| `SENTRY_TRACES_SAMPLE_RATE` | Perf traces 0–1 (default `0.1` in prod, `0` in DEBUG) |
+| `VITE_SENTRY_DSN` | SPA browser errors (build-time; empty = disabled) |
 
 ## Production checklist
 
@@ -97,13 +107,57 @@ docker compose --profile dev up frontend-dev
 | `DEBUG=False` | Required |
 | Strong `SECRET_KEY` | Fail-fast if default |
 | `ALLOWED_HOSTS` + `CSRF_TRUSTED_ORIGINS` | Apex HTTPS |
-| TLS | Terminate at reverse proxy |
+| `REDIS_URL` / `CACHES_URL` | Fail-fast if missing when `DEBUG=False` |
+| TLS | Terminate at reverse proxy / host Certbot |
 | HSTS / CSP / nosniff | Django `SECURE_*` when `DEBUG=False` + Nginx headers in [`deploy/nginx/`](deploy/nginx/) |
-| Rate limits | DRF scoped throttles on auth / register / verify (see `THROTTLE_*` in `.env.example`) |
+| Rate limits | DRF scoped throttles + login lockout + Nginx `limit_req` on `/api/auth/` |
+| Django `/admin/` | Denied by default in Nginx (add your IP or use SSH tunnel) |
+| DB / Redis ports | Compose → `127.0.0.1` only; firewall the VPS |
+| Sentry | Set `SENTRY_DSN` (+ optional `VITE_SENTRY_DSN` at SPA build) |
+| Uptime | Monitor `GET /api/health/` (200 = OK, 503 = DB down) |
 | Static / media | WhiteNoise `/static/`; Nginx `/media/logos/` only — student photos via `/api/students/<id>/photo/` |
 | `pg_dump` on PATH | Backups fail loudly if missing |
 | RSA keys | Outside web root; mode `400`/`600` |
 | Smoke | [`deploy/SMOKE_STAGING.md`](deploy/SMOKE_STAGING.md) |
+
+## Observability
+
+Minimal stack: **Sentry** (exceptions) + **stdout logs** (Docker / journald) + **uptime** on `/api/health/`.
+
+### Sentry
+
+1. Create two projects on [sentry.io](https://sentry.io) (or one org with Django + React):
+   - Backend → copy DSN into `.env` as `SENTRY_DSN`
+   - Frontend → pass `VITE_SENTRY_DSN` at SPA build (`docker compose` build args or `frontend/.env`)
+2. Rebuild API / SPA after setting DSNs. Leave empty locally to disable.
+3. `send_default_pii` is off — no automatic user IP/email in events.
+4. Health checks are excluded from performance sampling.
+
+### Logs
+
+Gunicorn + Django log to **stdout** (`[timestamp] LEVEL logger: message`). In Compose:
+
+```bash
+docker compose logs -f api
+```
+
+`django.request` logs HTTP 5xx; `educore.*` for app messages.
+
+### Uptime
+
+Point any free monitor (UptimeRobot, Better Stack, HetrixTools, …) at:
+
+```text
+https://YOUR_DOMAIN/api/health/
+```
+
+| HTTP | Meaning |
+|------|---------|
+| 200 | API + Postgres OK |
+| 503 | API up but DB check failed |
+| timeout / 5xx | Instance or proxy down |
+
+Alert on non-200. Interval 1–5 minutes is enough.
 
 ## Backups
 
@@ -113,7 +167,9 @@ docker compose --profile dev up frontend-dev
 
 Users with several schools pick a workspace after login; switching schools re-issues JWT claims without a new password.
 
-Password reset (MVP): `POST /api/auth/password-reset/` creates a **ticket** (no password change). Superadmin reviews `/superadmin/password-resets`, resets the user in Django `/admin/`, then marks the ticket resolved. Ack / ops e-mails go through Brevo SMTP.
+Password reset: `POST /api/auth/password-reset/` creates an ops **ticket** and, when the account has an email, sends a self-service link (`/reset-password?uid=&token=`). Confirm with `POST /api/auth/password-reset/confirm/`. Superadmin can still resolve tickets at `/superadmin/password-resets`.
+
+Recurring fees: schedule `python manage.py generate_recurring_fees` monthly (see `deploy/cron.example`) to create idempotent `FeeObligation` rows — it does not invent confirmed payments.
 
 ## NotchPay (SaaS subscriptions)
 
