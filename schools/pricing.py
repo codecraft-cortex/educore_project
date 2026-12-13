@@ -1,12 +1,15 @@
 """
-EduCore – Grille tarifaire Cameroun (XAF) — déploiement janvier 2027.
+EduCore – Grille tarifaire Cameroun (XAF) — élèves illimités.
 
 Offre Classique (paiement groupé) :
-  1 mois  →  20 000 FCFA
-  3 mois  →  54 000 FCFA  (−10 %)
-  6 mois  →  96 000 FCFA  (−20 %)
-  9 mois  → 135 000 FCFA  (−25 %)
- 12 mois  → 120 000 FCFA  (−50 %)
+  1 mois  → 10 000 FCFA
+  3 mois  → 27 000 FCFA  (−10 %)
+  6 mois  → 48 000 FCFA  (−20 %)
+ 12 mois  → 84 000 FCFA  (−30 %)
+
+Offres spéciales annuelles :
+  Early Adopter (20 premières écoles) : 70 000 FCFA / an (5 833 FCFA/mois)
+  Parrainage (3 écoles parrainées)    : 70 000 FCFA / an (5 833 FCFA/mois)
 """
 from dateutil.relativedelta import relativedelta
 
@@ -21,26 +24,24 @@ CURRENCY_LABELS = [
     {'code': 'XAF', 'label': 'FCFA (Cameroun)'},
 ]
 
-CLASSIC_MONTHLY_REF = 20_000
+CLASSIC_MONTHLY_REF = 10_000
 
 CLASSIC_PRICES = {
-    1: 20_000,
-    3: 54_000,
-    6: 96_000,
-    9: 135_000,
-    12: 120_000,
+    1: 10_000,
+    3: 27_000,
+    6: 48_000,
+    12: 84_000,
 }
 
 CLASSIC_SAVINGS = {
     1: 0,
-    3: 6_000,
-    6: 24_000,
-    9: 45_000,
-    12: 120_000,
+    3: 3_000,
+    6: 12_000,
+    12: 36_000,
 }
 
 # Annuel promo (early adopter / bonus parrainage activé)
-REFERRAL_ANNUAL_PRICE = 100_000
+REFERRAL_ANNUAL_PRICE = 70_000
 
 # Plan de test paiement NotchPay (DEBUG / SANDBOX_PLAN uniquement)
 SANDBOX_PRICE = 100
@@ -139,7 +140,7 @@ def add_months(dt, months):
 def classic_grid():
     """Liste des durées classiques pour l'API / le frontend."""
     rows = []
-    for months in (1, 3, 6, 9, 12):
+    for months in (1, 3, 6, 12):
         price = CLASSIC_PRICES[months]
         saving = CLASSIC_SAVINGS[months]
         ref_total = CLASSIC_MONTHLY_REF * months
@@ -278,7 +279,7 @@ def public_pricing_payload():
             'title': '2 mois offerts à la première souscription',
             'description': (
                 'Vous payez la durée choisie et recevez 2 mois supplémentaires gratuits. '
-                'Exemple : 3 mois payés (54 000 FCFA) → 5 mois d\'accès.'
+                'Exemple : 3 mois payés (27 000 FCFA) → 5 mois d\'accès.'
             ),
             'bonus_months': BONUS_FREE_MONTHS,
             'applies_to': 'Première souscription uniquement',
@@ -292,15 +293,15 @@ def public_pricing_payload():
         'referral': {
             'title': 'Bonus parrainage',
             'description': (
-                'Parrainez 3 écoles et débloquez l\'annuel à 100 000 FCFA à vie '
-                '(au lieu de 120 000 FCFA).'
+                'Parrainez 3 écoles et débloquez l\'annuel à 70 000 FCFA à vie '
+                '(au lieu de 84 000 FCFA).'
             ),
             'target': 3,
-            'annual_price': 100_000,
+            'annual_price': 70_000,
         },
         'features': [
-            'Élèves, notes, bulletins & présences',
-            'Finances & RH',
+            'Élèves illimités, notes, bulletins & présences',
+            'Finances, comptabilité & RH',
             'Mode hors-ligne (PWA)',
             'Support WhatsApp & e-mail',
             'Accès complet à tous les modules',

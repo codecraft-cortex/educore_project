@@ -450,7 +450,7 @@ def bulletin_labels(en: bool) -> dict:
         'avg_subject': 'Moy',
         'seq_averages_reminder': 'Moyennes des séquences : {a_label} = {a} — {b_label} = {b}',
         'council_decision': 'Décision du conseil de classe',
-        'decision_admitted': 'Admis en classe supérieure',
+        'decision_admitted': 'Promu(e) en classe supérieure',
         'decision_repeating': 'Redouble',
         'decision_pending': '—',
         'annual_avg': 'Moy. annuelle',

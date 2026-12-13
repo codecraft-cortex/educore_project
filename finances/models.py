@@ -141,13 +141,22 @@ class FeeType(TenantModel):
         return Decimal(str(total or 0))
 
     def validate_installments_sum(self):
-        """Lève ValidationError si la somme des tranches actives ≠ montant pension."""
+        """Lève ValidationError si la somme des tranches actives ≠ montant pension.
+
+        La comparaison ne s'applique que si la pension garde un montant de
+        référence (> 0). Sans montant de référence (0), les tranches servent
+        de répartition proportionnelle appliquée au prorata du montant réel
+        de chaque classe (niveau / série / stream).
+        """
         if self.category != self.CATEGORY_PENSION or self.parent_id:
             return
         if not self.has_active_installments():
             return
-        total = self.installments_total()
         expected = Decimal(str(self.amount or 0))
+        if expected <= 0:
+            # Pension sans montant de référence : répartition proportionnelle
+            return
+        total = self.installments_total()
         if total != expected:
             raise ValidationError(
                 f"La somme des tranches ({total} FCFA) doit être égale "
@@ -196,10 +205,8 @@ class FeeTypeNiveauAmount(TenantModel):
 
     def clean(self):
         super().clean()
-        if self.fee_type_id and self.fee_type.parent_id:
-            raise ValidationError({
-                'fee_type': "Les montants par niveau s'appliquent à la pension (racine), pas aux tranches.",
-            })
+        # Les tranches (parent_id) peuvent aussi porter leur propre grille :
+        # override direct du montant de la tranche, sinon prorata historique.
         if self.fee_type_id and self.school_id and self.fee_type.school_id != self.school_id:
             raise ValidationError({'fee_type': "Type de frais d'une autre école."})
         if self.niveau_id and self.school_id and self.niveau.school_id != self.school_id:
@@ -249,16 +256,113 @@ class FeeTypeClassAmount(TenantModel):
 
     def clean(self):
         super().clean()
-        if self.fee_type_id and self.fee_type.parent_id:
-            raise ValidationError({
-                'fee_type': "Les montants par classe s'appliquent à la pension (racine), pas aux tranches.",
-            })
+        # Les tranches (parent_id) peuvent aussi porter leur propre grille.
         if self.fee_type_id and self.school_id and self.fee_type.school_id != self.school_id:
             raise ValidationError({'fee_type': "Type de frais d'une autre école."})
         if self.classe_id and self.school_id and self.classe.school_id != self.school_id:
             raise ValidationError({'classe': "Classe d'une autre école."})
         if self.amount is not None and self.amount < 0:
             raise ValidationError({'amount': "Le montant ne peut pas être négatif."})
+
+
+class FeeTypeSerieAmount(TenantModel):
+    """
+    Montant d'un type de frais (typiquement une pension) pour une série donnée.
+    La série porte la variante catalogue (4ème ALL / ESP, 2nde C / A / D, F4
+    Science / Arts, F4 A / B / C, Lower/Upper Sixth Science / Arts…).
+    Résolution : voir finances.services.pension.resolve_root_fee_amount.
+    """
+
+    fee_type = models.ForeignKey(
+        FeeType,
+        on_delete=models.CASCADE,
+        related_name='serie_amounts',
+        verbose_name="Type de frais",
+    )
+    serie = models.ForeignKey(
+        'students.Serie',
+        on_delete=models.CASCADE,
+        related_name='fee_amounts',
+        verbose_name="Série",
+    )
+    amount = models.DecimalField(
+        max_digits=10, decimal_places=2, verbose_name="Montant FCFA",
+    )
+
+    objects = TenantManager()
+
+    class Meta:
+        verbose_name = "Montant de frais par série"
+        verbose_name_plural = "Montants de frais par série"
+        ordering = ['serie__niveau__ordre', 'serie__nom']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['school', 'fee_type', 'serie'],
+                name='uniq_feetype_serie_amount',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.fee_type_id} / {self.serie_id} — {self.amount}"
+
+    def clean(self):
+        super().clean()
+        # Les tranches (parent_id) peuvent aussi porter leur propre grille.
+        if self.fee_type_id and self.school_id and self.fee_type.school_id != self.school_id:
+            raise ValidationError({'fee_type': "Type de frais d'une autre école."})
+        if self.serie_id and self.school_id and self.serie.school_id != self.school_id:
+            raise ValidationError({'serie': "Série d'une autre école."})
+        if self.amount is not None and self.amount < 0:
+            raise ValidationError({'amount': "Le montant ne peut pas être négatif."})
+
+
+class FeeAuditLog(TenantModel):
+    """
+    Journal d'audit de la grille de frais : QUI a changé QUOI, quand,
+    valeur avant / après.
+
+    Rend le module défendable en cas de conflit interne à l'école
+    (« le montant de F4 Science a été modifié ») : chaque création,
+    modification ou suppression de montant (pension, niveau, série,
+    classe, tranches) est tracée.
+    """
+    ACTIONS = [
+        ('fee_created', 'Frais créé'),
+        ('fee_updated', 'Frais modifié'),
+        ('niveau_amount_set', 'Montant niveau défini'),
+        ('niveau_amount_removed', 'Montant niveau supprimé'),
+        ('serie_amount_set', 'Montant série défini'),
+        ('serie_amount_removed', 'Montant série supprimé'),
+        ('class_amount_set', 'Montant classe défini'),
+        ('class_amount_removed', 'Montant classe supprimé'),
+        ('installment_set', 'Tranche définie'),
+        ('installment_removed', 'Tranche supprimée'),
+    ]
+
+    fee_type = models.ForeignKey(
+        FeeType, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='audit_logs', verbose_name="Type de frais",
+    )
+    fee_name = models.CharField(max_length=120, verbose_name="Libellé frais (au moment du fait)")
+    action   = models.CharField(max_length=30, choices=ACTIONS, verbose_name="Action")
+    target   = models.CharField(max_length=120, blank=True, default='', verbose_name="Cible (niveau / série / classe / tranche)")
+    target_id = models.PositiveIntegerField(null=True, blank=True)
+    old_value = models.CharField(max_length=50, blank=True, default='', verbose_name="Valeur avant")
+    new_value = models.CharField(max_length=50, blank=True, default='', verbose_name="Valeur après")
+    changed_by = models.ForeignKey(
+        'accounts.CustomUser', null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='fee_audit_changes', verbose_name="Modifié par",
+    )
+
+    objects = TenantManager()
+
+    class Meta:
+        verbose_name = "Audit grille de frais"
+        verbose_name_plural = "Audit grille de frais"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.get_action_display()} — {self.fee_name} — {self.target or '—'}"
 
 
 class AppendOnlyTransactionQuerySet(TenantQuerySet):
@@ -411,9 +515,25 @@ class Transaction(TenantModel):
         verbose_name = "Transaction"
         verbose_name_plural = "Transactions"
         ordering = ['created_at']
+        constraints = [
+            # Idempotence encaissements : une clé hors-ligne = UNE transaction
+            # par école (anti double-débit). Déclarée ici pour que makemigrations
+            # ne la « corrige » plus par erreur (cf. migration 0014).
+            models.UniqueConstraint(
+                condition=Q(offline_uuid__isnull=False),
+                fields=['school', 'offline_uuid'],
+                name='tx_school_offline_uuid_uniq',
+            ),
+        ]
         indexes = [
             models.Index(fields=['school', 'created_at']),
             models.Index(fields=['school', 'student']),
+            # Soldes / encaissements : paiements confirmés par élève × frais
+            models.Index(
+                fields=['student', 'fee_type', 'status', 'tx_type'],
+                condition=Q(status='confirmed', tx_type='payment'),
+                name='tx_confirmed_pay_student_fee',
+            ),
             models.Index(fields=['receipt_number']),
             models.Index(fields=['uuid']),
             models.Index(fields=['offline_uuid']),
@@ -444,3 +564,55 @@ class Transaction(TenantModel):
                         "Créez une transaction REVERSAL via TransactionService.cancel()."
                     )
         super().save(*args, **kwargs)
+
+
+class FeeObligation(TenantModel):
+    """
+    Obligation mensuelle pour un frais récurrent (pas un paiement).
+    Idempotente sur (school, student, fee_type, year, month).
+    """
+
+    STATUS_PENDING = 'pending'
+    STATUS_PAID = 'paid'
+    STATUS_CANCELLED = 'cancelled'
+    STATUS_CHOICES = [
+        (STATUS_PENDING, 'En attente'),
+        (STATUS_PAID, 'Payée'),
+        (STATUS_CANCELLED, 'Annulée'),
+    ]
+
+    student = models.ForeignKey(
+        'students.Student',
+        on_delete=models.CASCADE,
+        related_name='fee_obligations',
+    )
+    fee_type = models.ForeignKey(
+        FeeType,
+        on_delete=models.CASCADE,
+        related_name='obligations',
+    )
+    year = models.PositiveSmallIntegerField()
+    month = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(12)],
+    )
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True,
+    )
+
+    class Meta:
+        verbose_name = "Obligation de frais"
+        verbose_name_plural = "Obligations de frais"
+        ordering = ['-year', '-month', 'student_id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['school', 'student', 'fee_type', 'year', 'month'],
+                name='uniq_fee_obligation_period',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['school', 'year', 'month']),
+        ]
+
+    def __str__(self):
+        return f"{self.student_id}/{self.fee_type_id} {self.year}-{self.month:02d}"

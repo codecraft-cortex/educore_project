@@ -247,7 +247,7 @@ class PasswordResetTests(TestCase):
             format='json',
         )
         self.assertEqual(response.status_code, 200)
-        self.assertIn('enregistrée', response.data['message'].lower())
+        self.assertIn('e-mail', response.data['message'].lower())
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password('test1234'))
         ticket = self.PasswordResetTicket.objects.get(
@@ -280,7 +280,28 @@ class PasswordResetTests(TestCase):
         )
         self.assertIsNone(ticket.user_id)
 
-    def test_confirm_endpoint_removed(self):
+    def test_confirm_endpoint_resets_password(self):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        token = default_token_generator.make_token(self.user)
+        response = self.client.post(
+            '/api/auth/password-reset/confirm/',
+            {
+                'uid': uid,
+                'token': token,
+                'new_password': 'NewSecurePass9!',
+                'new_password2': 'NewSecurePass9!',
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('NewSecurePass9!'))
+
+    def test_confirm_rejects_bad_token(self):
         response = self.client.post(
             '/api/auth/password-reset/confirm/',
             {
@@ -291,4 +312,4 @@ class PasswordResetTests(TestCase):
             },
             format='json',
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 400)

@@ -6,8 +6,10 @@ from decimal import Decimal
 from finances.models import FeeType
 
 # (name, amount, recurring, description, category)
+# Pension : AUCUN montant par défaut — la pension est définie par niveau,
+# par série ou par classe (streams Arts/Science) dans la grille de l'école.
 DEFAULT_FEE_TYPES = (
-    ('Pension', Decimal('300000'), False, 'Pension / scolarité annuelle', FeeType.CATEGORY_PENSION),
+    ('Pension', Decimal('0'), False, 'Pension / scolarité — montants définis par niveau, série ou classe', FeeType.CATEGORY_PENSION),
     ('Inscription', Decimal('15000'), False, "Frais d'inscription", FeeType.CATEGORY_INSCRIPTION),
     ('Tenue scolaire', Decimal('10000'), False, 'Uniforme / tenue', FeeType.CATEGORY_STANDARD),
     ('Matériel', Decimal('5000'), False, 'Fournitures et matériel', FeeType.CATEGORY_STANDARD),

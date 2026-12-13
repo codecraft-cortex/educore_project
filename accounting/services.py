@@ -38,6 +38,8 @@ def school_accounting_summary(school, date_from: date | None = None, date_to: da
         manual = manual.filter(entry_date__gte=date_from)
     if date_to:
         manual = manual.filter(entry_date__lte=date_to)
+    # Exclure les écritures auto liées aux TX (évite double-counting avec income_fees)
+    manual = manual.exclude(source_type='transaction')
     manual_income = _dec(
         manual.filter(kind=LedgerEntry.KIND_INCOME).aggregate(t=Sum('amount'))['t']
     )

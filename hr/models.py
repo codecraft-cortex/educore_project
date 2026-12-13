@@ -2,6 +2,7 @@
 EduCore – Modèles RH (Ressources Humaines)
 Personnel, Contrats, Absences, Fiches de paie
 """
+from decimal import Decimal
 from django.db import models
 from django.core.validators import MinValueValidator
 from core.models import TenantModel
@@ -129,7 +130,7 @@ class Contrat(TenantModel):
     date_fin        = models.DateField(null=True, blank=True, verbose_name="Date de fin")
     salaire_base    = models.DecimalField(
         max_digits=12, decimal_places=2,
-        validators=[MinValueValidator(0)],
+        validators=[MinValueValidator(Decimal('0'))],
         verbose_name="Salaire de base (FCFA)"
     )
     primes          = models.DecimalField(
@@ -335,7 +336,7 @@ class HeureEnseignee(TenantModel):
     heure_fin = models.TimeField(verbose_name="Heure de fin")
     duree_heures = models.DecimalField(
         max_digits=6, decimal_places=2,
-        validators=[MinValueValidator(0)],
+        validators=[MinValueValidator(Decimal('0'))],
         verbose_name="Durée (heures)",
     )
     statut = models.CharField(
@@ -400,17 +401,17 @@ class LignePaieHoraire(TenantModel):
     )
     heures = models.DecimalField(
         max_digits=8, decimal_places=2,
-        validators=[MinValueValidator(0)],
+        validators=[MinValueValidator(Decimal('0'))],
         verbose_name="Heures",
     )
     taux_horaire = models.DecimalField(
         max_digits=12, decimal_places=2,
-        validators=[MinValueValidator(0)],
+        validators=[MinValueValidator(Decimal('0'))],
         verbose_name="Taux horaire (FCFA)",
     )
     montant = models.DecimalField(
         max_digits=12, decimal_places=2,
-        validators=[MinValueValidator(0)],
+        validators=[MinValueValidator(Decimal('0'))],
         verbose_name="Montant (FCFA)",
     )
 

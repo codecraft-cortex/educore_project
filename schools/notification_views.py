@@ -91,9 +91,13 @@ class SchoolNotificationDetailView(APIView):
         obj = self._get(pk, request.school)
         if not obj:
             return Response({"error": "Notification introuvable."}, status=404)
-        if request.data.get('is_read', True):
+        # « is_read » absent ⇒ on considère « marquer comme lu » (rétrocompat.),
+        # mais la valeur false est honorée pour le « marquer comme non lu ».
+        if 'is_read' in request.data:
+            obj.is_read = bool(request.data.get('is_read'))
+        else:
             obj.is_read = True
-            obj.save(update_fields=['is_read'])
+        obj.save(update_fields=['is_read'])
         return Response(_serialize(obj))
 
 

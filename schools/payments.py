@@ -225,7 +225,7 @@ def _signup_amount(plan, duration_months, currency, validated_data):
     return amount
 
 
-def _checkout_payload(payment, pending):
+def _checkout_payload(payment, pending, resumed=False):
     return {
         'authorization_url': payment.authorization_url,
         'reference': payment.reference,
@@ -234,6 +234,9 @@ def _checkout_payload(payment, pending):
         'plan': payment.plan,
         'duration_months': payment.duration_months,
         'pending_id': pending.id,
+        # True si un checkout existant a été repris (retry réseau / même
+        # e-mail) → l'UI affiche « paiement déjà en cours, repris ».
+        'resumed': resumed,
     }
 
 
@@ -425,7 +428,7 @@ def _try_resume_signup_checkout(email, plan, duration_months, currency, amount, 
             '[NotchPay] Reprise checkout inscription | email=%s | ref=%s',
             email, payment.reference,
         )
-        return _checkout_payload(payment, existing)
+        return _checkout_payload(payment, existing, resumed=True)
 
     logger.info(
         '[NotchPay] Remplacement inscription pending | email=%s | pending_id=%s',
@@ -581,6 +584,28 @@ def process_pending_payment(*, reference, channel, phone):
             f'Ce paiement n\'est plus en attente (statut : {payment.status}).'
         )
 
+    # Idempotence Direct Charge : si un prompt a déjà été envoyé il y a moins
+    # de 90 s pour cette référence, on NE relance PAS le prompt Mobile Money
+    # (un second prompt = risque de double confirmation = double débit) —
+    # on réaffiche l'état courant.
+    from django.utils.dateparse import parse_datetime
+
+    dc = (payment.raw_payload or {}).get('direct_charge') or {}
+    sent_at = parse_datetime(dc.get('sent_at') or '')
+    if sent_at and dc.get('channel') and timezone.now() - sent_at < timedelta(seconds=90):
+        logger.info(
+            '[NotchPay] Direct Charge rejoué <90s — pas de re-prompt | ref=%s',
+            payment.reference,
+        )
+        return {
+            'ok': True,
+            'reference': payment.reference,
+            'status': payment.status,
+            'channel': dc.get('channel'),
+            'message': 'Demande déjà envoyée. Confirmez le paiement sur votre téléphone.',
+            'resent': False,
+        }
+
     if not _remote_payment_still_processable(payment):
         logger.info(
             '[NotchPay] Paiement distant mort — ré-init avant Direct Charge | ref=%s',
@@ -614,6 +639,7 @@ def process_pending_payment(*, reference, channel, phone):
     merged['direct_charge'] = {
         'channel': ch,
         'phone': number,
+        'sent_at': timezone.now().isoformat(),
         'response': payload,
     }
     payment.raw_payload = merged
@@ -643,7 +669,64 @@ def process_pending_payment(*, reference, channel, phone):
     }
 
 
-def create_renewal_checkout(*, school, plan, duration_months=1, currency='XAF'):
+def _renewal_checkout_payload(payment, resumed=False):
+    """Payload normalisé d'un checkout de renouvellement (créé ou repris)."""
+    return {
+        'authorization_url': payment.authorization_url,
+        'reference': payment.reference,
+        'amount': payment.amount,
+        'currency': payment.currency,
+        'plan': payment.plan,
+        'duration_months': payment.duration_months,
+        # True si une intention existante a été reprise (retry réseau avec
+        # la même clé d'idempotence) → l'UI affiche « paiement repris ».
+        'resumed': resumed,
+    }
+
+
+def _resume_renewal_payment(payment, *, plan, duration_months, currency, amount):
+    """
+    Reprend une intention de paiement existante (même clé d'idempotence)
+    au lieu d'en créer une nouvelle — un retry réseau ne duplique pas le
+    débit : c'est la MÊME référence qui est rejouée.
+    """
+    if payment.status == 'complete':
+        return {
+            'already_complete': True,
+            'reference': payment.reference,
+            'status': 'complete',
+        }
+
+    # L'école peut avoir changé d'offre entre deux essais : on met à jour
+    # l'intention (nouveau plan / prix) sur la MÊME ligne.
+    payment.plan = plan
+    payment.duration_months = duration_months
+    payment.currency = currency
+    payment.amount = amount
+
+    if payment.status != 'pending' or not _remote_payment_still_processable(payment):
+        logger.info(
+            '[NotchPay] Reprise checkout renewal — ré-init distant | ref=%s | status=%s',
+            payment.reference, payment.status,
+        )
+        payment = _reinitialize_notch_payment(payment)
+
+    payment.save(update_fields=[
+        'plan', 'duration_months', 'currency', 'amount', 'updated_at',
+    ])
+    return _renewal_checkout_payload(payment, resumed=True)
+
+
+def create_renewal_checkout(
+    *, school, plan, duration_months=1, currency='XAF', idempotency_key=None,
+):
+    """
+    Crée — ou REPEND via la clé d'idempotence — une intention de paiement
+    de renouvellement. Un client qui relance après une perte de réseau avec
+    la même clé retombe sur la même référence : pas de double débit.
+    """
+    from django.db import IntegrityError
+
     if not is_configured():
         raise NotchPayError('Paiement indisponible : configurez NOTCHPAY_PUBLIC_KEY.')
 
@@ -665,18 +748,46 @@ def create_renewal_checkout(*, school, plan, duration_months=1, currency='XAF'):
     currency = normalize_currency(currency)
     # Utiliser le prix du plan disponible (inclut promo parrainage 100k annuel)
     amount = available[key]['price']
+    idem_key = (idempotency_key or '').strip()[:100]
+
+    if idem_key:
+        existing = (
+            SubscriptionPayment.objects
+            .filter(idempotency_key=idem_key, purpose='renewal', school=school)
+            .order_by('-created_at')
+            .first()
+        )
+        if existing is not None:
+            return _resume_renewal_payment(
+                existing, plan=plan, duration_months=duration_months,
+                currency=currency, amount=amount,
+            )
+
     reference = _make_reference('renew')
 
-    payment = SubscriptionPayment.objects.create(
-        purpose='renewal',
-        school=school,
-        plan=plan,
-        duration_months=duration_months,
-        currency=currency,
-        amount=amount,
-        reference=reference,
-        status='pending',
-    )
+    try:
+        payment = SubscriptionPayment.objects.create(
+            purpose='renewal',
+            school=school,
+            plan=plan,
+            duration_months=duration_months,
+            currency=currency,
+            amount=amount,
+            reference=reference,
+            status='pending',
+            idempotency_key=idem_key,
+        )
+    except IntegrityError:
+        # Course concurrente : une autre requête a déjà créé cette clé.
+        existing = SubscriptionPayment.objects.get(idempotency_key=idem_key)
+        logger.warning(
+            '[NotchPay] Course sur clé d\'idempotence — reprise | ref=%s',
+            existing.reference,
+        )
+        return _resume_renewal_payment(
+            existing, plan=plan, duration_months=duration_months,
+            currency=currency, amount=amount,
+        )
 
     admin_membership = school.memberships.filter(
         role='admin', is_active=True,
@@ -1009,18 +1120,7 @@ def verify_local_payment(reference):
     if school is None and payment.pending_registration_id:
         school = payment.pending_registration.created_school
 
-    admin_username = ''
-    if school is not None and payment.status == 'complete':
-        membership = (
-            school.memberships
-            .filter(role='admin', is_active=True)
-            .select_related('user')
-            .order_by('id')
-            .first()
-        )
-        if membership and membership.user_id:
-            admin_username = membership.user.username or ''
-
+    # Public verify: minimal payload (no admin_username / excess PII)
     return {
         'reference': payment.reference,
         'status': payment.status,
@@ -1029,9 +1129,8 @@ def verify_local_payment(reference):
         'amount': payment.amount,
         'currency': payment.currency,
         'school': (
-            {'id': school.id, 'name': school.name, 'subdomain': school.subdomain}
+            {'id': school.id, 'name': school.name}
             if school else None
         ),
-        'admin_username': admin_username or None,
         'processed_at': payment.processed_at.isoformat() if payment.processed_at else None,
     }

@@ -242,9 +242,12 @@ class PayrollHourlyTests(TestCase):
 
     def test_admin_generate_heures_api(self):
         client = auth_client(self.admin, school=self.school, role='admin')
+        today = timezone.localdate()
+        mois = today.month
+        annee = today.year
         response = client.post(
             '/api/hr/heures/generer-edt/',
-            {'mois': 8, 'annee': 2026},
+            {'mois': mois, 'annee': annee},
             format='json',
         )
         self.assertEqual(response.status_code, 201)
@@ -252,8 +255,21 @@ class PayrollHourlyTests(TestCase):
 
         response = client.post(
             '/api/hr/paie/generer/',
-            {'mois': 8, 'annee': 2026},
+            {'mois': mois, 'annee': annee},
             format='json',
         )
         # Sans confirmation, salaire_base = 0 mais fiche créée
         self.assertEqual(response.status_code, 201)
+
+    def test_past_month_edt_generation_blocked(self):
+        """Mois passé : génération EDT refusée (archivé), message explicite."""
+        client = auth_client(self.admin, school=self.school, role='admin')
+        past = timezone.localdate()
+        past = (past.year - 1, past.month)
+        response = client.post(
+            '/api/hr/heures/generer-edt/',
+            {'mois': past[1], 'annee': past[0]},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('archivé', response.data['error'])

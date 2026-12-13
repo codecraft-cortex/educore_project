@@ -1,6 +1,7 @@
 """
 EduCore – Serializers Schools/Subscription/Parrainage
 """
+import logging
 import re
 
 from django.contrib.auth.password_validation import validate_password
@@ -8,6 +9,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import School, Subscription, Referral
+
+logger = logging.getLogger('educore')
 from .pricing import (
     PLAN_CLASSIC,
     PLAN_SANDBOX,
@@ -54,13 +57,26 @@ class SchoolSerializer(serializers.ModelSerializer):
     has_active_subscription   = serializers.BooleanField(read_only=True)
     logo_url = serializers.SerializerMethodField()
     clear_logo = serializers.BooleanField(write_only=True, required=False, default=False)
+    # FileField (pas ImageField) : le filtrage/format est géré par
+    # process_school_logo (extension + décodage + ré-encodage PNG sécurisé).
+    # ImageField rejetterait les HEIC/AVIF avant même notre processeur.
+    logo = serializers.FileField(
+        required=False, allow_null=True, write_only=False,
+        error_messages={
+            'invalid': (
+                "Fichier logo invalide. Formats acceptés : JPG, PNG, WebP, "
+                "HEIC, GIF, BMP, TIFF (≤ 10 Mo)."
+            ),
+        },
+    )
 
     class Meta:
         model  = School
         fields = [
             'id', 'name', 'subdomain', 'city', 'country', 'phone', 'email',
             'logo', 'logo_url', 'clear_logo', 'theme_color', 'theme_color_secondary',
-            'current_year', 'education_system', 'form4_mode', 'mode_paie',
+            'motto', 'honor_roll_template', 'honor_roll_seal',
+            'current_year', 'education_system', 'form4_mode', 'class_group_naming', 'mode_paie',
             'mode_bulletin', 'seuil_admission', 'is_active',
             'referral_code', 'referral_count', 'has_referral_bonus',
             'is_early_adopter', 'registration_order', 'has_used_trial',
@@ -71,7 +87,6 @@ class SchoolSerializer(serializers.ModelSerializer):
             'id', 'subdomain', 'referral_code', 'referral_count',
             'has_referral_bonus', 'is_early_adopter', 'registration_order',
             'has_used_trial', 'created_at', 'logo_url',
-            'theme_color', 'theme_color_secondary',
         ]
         extra_kwargs = {
             'logo': {'required': False, 'allow_null': True},
@@ -117,10 +132,28 @@ class SchoolSerializer(serializers.ModelSerializer):
                 )
             except LogoProcessingError as exc:
                 raise serializers.ValidationError({'logo': [str(exc)]}) from exc
-            # Remplacer l'ancien fichier
-            if instance.logo:
-                instance.logo.delete(save=False)
-            instance.logo.save(processed.name, processed, save=False)
+            except Exception as exc:
+                # Ne jamais laisser fuiter un 500 : message clair + log complet
+                logger.exception(
+                    "Traitement logo imprévu (école #%s) : %s", instance.pk, exc,
+                )
+                raise serializers.ValidationError({'logo': [
+                    "Le traitement du logo a échoué de façon inattendue. "
+                    "Essayez une image JPG ou PNG (≤ 10 Mo).",
+                ]}) from exc
+            try:
+                # Remplacer l'ancien fichier
+                if instance.logo:
+                    instance.logo.delete(save=False)
+                instance.logo.save(processed.name, processed, save=False)
+            except Exception as exc:
+                logger.exception(
+                    "Stockage logo imprévu (école #%s) : %s", instance.pk, exc,
+                )
+                raise serializers.ValidationError({'logo': [
+                    "L'enregistrement du logo a échoué (stockage). "
+                    "Vérifiez l'espace disque et réessayez.",
+                ]}) from exc
 
         instance.save()
         return instance
@@ -164,6 +197,12 @@ class SubscriptionCheckoutSerializer(serializers.Serializer):
         choices=[(c, c) for c in SUPPORTED_CURRENCIES],
         required=False,
         default='XAF',
+    )
+    # Idempotence : clé générée par le client et conservée entre les retries
+    # réseau. La même clé → la même intention de paiement (jamais un débit
+    # en double).
+    idempotency_key = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default='',
     )
 
     def validate_currency(self, value):
@@ -230,8 +269,11 @@ class SchoolRegisterSerializer(serializers.Serializer):
     password2 = serializers.CharField(write_only=True, min_length=8)
     early_promo = serializers.BooleanField(required=False, default=False)
     plan_id = serializers.CharField(required=False, allow_blank=True, max_length=40)
+    security_trap_hp = serializers.CharField(required=False, allow_blank=True, default='')
 
     def validate(self, data):
+        if data.get('security_trap_hp'):
+            raise serializers.ValidationError("Tentative d'inscription automatisée détectée.")
         if data['password'] != data['password2']:
             raise serializers.ValidationError(
                 {"password2": "Les mots de passe ne correspondent pas."}

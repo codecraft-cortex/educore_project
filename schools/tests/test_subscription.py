@@ -36,20 +36,20 @@ class PlanPrixTests(TestCase):
     def test_classic_grid_prices(self):
         sub = make_sub(self.school, first=False)
         plans = sub.get_available_plans()
-        self.assertEqual(plans['classic_1']['price'], 20_000)
-        self.assertEqual(plans['classic_3']['price'], 54_000)
-        self.assertEqual(plans['classic_6']['price'], 96_000)
-        self.assertEqual(plans['classic_9']['price'], 135_000)
-        self.assertEqual(plans['classic_12']['price'], 120_000)
-        self.assertEqual(plans['classic_12']['saving'], 120_000)
+        self.assertEqual(plans['classic_1']['price'], 10_000)
+        self.assertEqual(plans['classic_3']['price'], 27_000)
+        self.assertEqual(plans['classic_6']['price'], 48_000)
+        self.assertNotIn('classic_9', plans)
+        self.assertEqual(plans['classic_12']['price'], 84_000)
+        self.assertEqual(plans['classic_12']['saving'], 36_000)
         self.assertNotIn('loyalty', plans)
 
     def test_get_plan_amount(self):
-        self.assertEqual(get_plan_amount('classic', 6), 96_000)
+        self.assertEqual(get_plan_amount('classic', 6), 48_000)
         # Ancien alias Fidélité → classique 1 mois
         self.assertEqual(get_plan_amount('loyalty'), CLASSIC_PRICES[1])
         self.assertEqual(get_plan_amount('monthly_loyalty'), CLASSIC_PRICES[1])
-        self.assertEqual(get_plan_amount('classic', 12, 'ZZZ'), 120_000)
+        self.assertEqual(get_plan_amount('classic', 12, 'ZZZ'), 84_000)
 
 
 class RenouvellementTests(TestCase):
@@ -59,7 +59,7 @@ class RenouvellementTests(TestCase):
 
     def test_premier_abonnement_2_mois_offerts(self):
         sub = make_sub(self.school, first=True)
-        result = sub.renew(plan='classic', duration_months=1, payment_amount=20_000)
+        result = sub.renew(plan='classic', duration_months=1, payment_amount=10_000)
         self.assertEqual(result['bonus_months'], 2)
         self.assertEqual(result['total_months'], 3)
         self.assertFalse(sub.is_first_payment)
@@ -68,13 +68,13 @@ class RenouvellementTests(TestCase):
 
     def test_premier_abonnement_3_mois_plus_bonus(self):
         sub = make_sub(self.school, first=True)
-        result = sub.renew(plan='classic', duration_months=3, payment_amount=54_000)
+        result = sub.renew(plan='classic', duration_months=3, payment_amount=27_000)
         self.assertEqual(result['bonus_months'], 2)
         self.assertEqual(result['total_months'], 5)
 
     def test_premier_annuel_plus_bonus(self):
         sub = make_sub(self.school, first=True)
-        result = sub.renew(plan='classic', duration_months=12, payment_amount=120_000)
+        result = sub.renew(plan='classic', duration_months=12, payment_amount=84_000)
         self.assertEqual(result['bonus_months'], 2)
         self.assertEqual(result['total_months'], 14)
 
@@ -82,16 +82,16 @@ class RenouvellementTests(TestCase):
         self.school.has_used_trial = True
         self.school.save()
         sub = make_sub(self.school, first=False)
-        result = sub.renew(plan='classic', duration_months=1, payment_amount=20_000)
+        result = sub.renew(plan='classic', duration_months=1, payment_amount=10_000)
         self.assertEqual(result['bonus_months'], 0)
         self.assertEqual(result['total_months'], 1)
 
     def test_loyalty_alias_renews_as_classic(self):
-        """Alias loyalty / monthly_loyalty → classic 1 mois à 20 000."""
+        """Alias loyalty / monthly_loyalty → classic 1 mois à 15 000."""
         self.school.has_used_trial = True
         self.school.save()
         sub = make_sub(self.school, first=False)
-        result = sub.renew(plan='loyalty', payment_amount=20_000)
+        result = sub.renew(plan='loyalty', payment_amount=10_000)
         self.assertEqual(result['plan'], 'classic')
         self.assertEqual(result['duration_months'], 1)
         self.assertEqual(sub.plan, 'classic')
@@ -102,13 +102,13 @@ class RenouvellementTests(TestCase):
         self.school.save()
         sub = make_sub(self.school, first=False)
         with self.assertRaises(ValueError):
-            sub.renew(plan='classic', duration_months=1, payment_amount=15_000)
+            sub.renew(plan='classic', duration_months=1, payment_amount=12_000)
 
     def test_legacy_plan_alias(self):
         self.school.has_used_trial = True
         self.school.save()
         sub = make_sub(self.school, first=False)
-        result = sub.renew(plan='monthly_classic', payment_amount=20_000)
+        result = sub.renew(plan='monthly_classic', payment_amount=10_000)
         self.assertEqual(result['plan'], 'classic')
         self.assertEqual(result['duration_months'], 1)
 
@@ -130,6 +130,56 @@ class ParrainageTests(TestCase):
         self.parrain.refresh_from_db()
         self.assertEqual(self.parrain.referral_count, 1)
 
+    def test_creation_manuelle_admin_synchronise_le_filleul(self):
+        """Parrainage créé via le panel admin : referred_by + compteur à jour."""
+        Referral.objects.create(referrer=self.parrain, referred=self.ecole1)
+        self.ecole1.refresh_from_db()
+        self.parrain.refresh_from_db()
+        self.assertEqual(self.ecole1.referred_by, self.parrain)
+        self.assertEqual(self.parrain.referral_count, 1)
+
+    def test_une_ecole_ne_peut_etre_parrainee_une_seule_fois(self):
+        """Panel admin : 2e parrainage valide d'une même école → refusé."""
+        from django.db import IntegrityError, transaction
+
+        Referral.objects.create(referrer=self.parrain, referred=self.ecole1)
+        # Contrainte partielle DB : un seul is_valid=True par filleul
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                Referral.objects.create(referrer=self.ecole2, referred=self.ecole1)
+
+    def test_clean_refuse_re_parrainage_avec_message_clair(self):
+        """Referral.clean() : message lisible dans le panel Django."""
+        from django.core.exceptions import ValidationError
+
+        Referral.objects.create(referrer=self.parrain, referred=self.ecole1)
+        double = Referral(referrer=self.ecole2, referred=self.ecole1)
+        with self.assertRaises(ValidationError) as ctx:
+            double.clean()
+        self.assertIn('déjà parrainée', str(ctx.exception))
+
+        # Le premier parrain n'est pas écrasé par une tentative ultérieure
+        self.ecole1.refresh_from_db()
+        self.assertEqual(self.ecole1.referred_by, self.parrain)
+
+    def test_clean_refuse_auto_parrainage(self):
+        from django.core.exceptions import ValidationError
+
+        auto = Referral(referrer=self.parrain, referred=self.parrain)
+        with self.assertRaises(ValidationError):
+            auto.clean()
+
+    def test_invalidation_libere_le_compteur_pas_le_lien(self):
+        """is_valid=False → le compteur du parrain retombe, referred_by conservé."""
+        Referral.objects.create(referrer=self.parrain, referred=self.ecole1)
+        row = Referral.objects.get(referrer=self.parrain, referred=self.ecole1)
+        row.is_valid = False
+        row.save()
+        self.parrain.refresh_from_db()
+        self.assertEqual(self.parrain.referral_count, 0)
+        self.ecole1.refresh_from_db()
+        self.assertEqual(self.ecole1.referred_by, self.parrain)
+
     def test_auto_parrainage_interdit(self):
         success, msg = Referral.apply_referral(self.parrain.referral_code, self.parrain)
         self.assertFalse(success)
@@ -150,7 +200,7 @@ class ParrainageTests(TestCase):
         sub = make_sub(self.parrain, first=False)
         plans = sub.get_available_plans()
         self.assertTrue(plans['classic_12']['is_promo'])
-        self.assertEqual(plans['classic_12']['price'], 100_000)
+        self.assertEqual(plans['classic_12']['price'], 70_000)
 
     def test_early_adopter_sans_bonus_parrainage_pas_de_promo(self):
         """Early adopter seul → annuel standard 120k, pas le bonus parrainage."""
@@ -161,7 +211,7 @@ class ParrainageTests(TestCase):
         sub = make_sub(school, first=False)
         plans = sub.get_available_plans()
         self.assertFalse(plans['classic_12']['is_promo'])
-        self.assertEqual(plans['classic_12']['price'], 120_000)
+        self.assertEqual(plans['classic_12']['price'], 84_000)
 
     def test_barre_progression(self):
         Referral.apply_referral(self.parrain.referral_code, self.ecole1)

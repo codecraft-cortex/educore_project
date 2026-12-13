@@ -6,6 +6,7 @@ import logging
 from datetime import date
 
 from django.http import HttpResponse
+from django.db import IntegrityError
 from django.db.models import Sum, Count, Q
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -14,6 +15,7 @@ from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 from rest_framework import status
 
 from core.permissions import IsAccountant, IsSchoolAdmin
+from core.security import capped_search, safe_int
 from core.serializers import ImportExcelFileSerializer
 from schools.academic_year import resolve_current_year
 from students.models import Student
@@ -84,6 +86,53 @@ class FeeTypeListCreateView(APIView):
             return Response(serializer.errors, status=400)
         serializer.save(school=request.school)
         return Response(serializer.data, status=201)
+
+
+class FeeGridAuditView(APIView):
+    """Journal d'audit de la grille de frais (lecture : admin uniquement)."""
+
+    def get_permissions(self):
+        return [IsAuthenticated(), IsSchoolAdmin()]
+
+    def get(self, request):
+        from .models import FeeAuditLog
+
+        qs = (
+            FeeAuditLog.objects.for_school(request.school)
+            .select_related('fee_type', 'changed_by')
+        )
+        fee_type_id = request.query_params.get('fee_type')
+        if fee_type_id:
+            qs = qs.filter(fee_type_id=fee_type_id)
+        action = request.query_params.get('action')
+        if action:
+            qs = qs.filter(action=action)
+
+        try:
+            limit = min(int(request.query_params.get('limit', 100)), 500)
+        except (TypeError, ValueError):
+            limit = 100
+
+        rows = [
+            {
+                'id': log.id,
+                'created_at': log.created_at.isoformat(),
+                'fee_type_id': log.fee_type_id,
+                'fee_name': log.fee_name,
+                'action': log.action,
+                'target': log.target,
+                'target_id': log.target_id,
+                'old_value': log.old_value,
+                'new_value': log.new_value,
+                'changed_by': (
+                    (log.changed_by.get_full_name() or log.changed_by.username)
+                    if log.changed_by_id
+                    else ''
+                ),
+            }
+            for log in qs[:limit]
+        ]
+        return Response({'count': len(rows), 'results': rows})
 
 
 class FeeTypeDetailView(APIView):
@@ -229,16 +278,21 @@ class RecurringFeesChecklistView(APIView):
 # Transactions
 # ─────────────────────────────────────────────
 class TransactionListCreateView(APIView):
-    """GET : comptable+ (consultation) ; POST : admin FULL ACCESS uniquement."""
+    """GET : comptable+ ; POST : admin ou comptable."""
 
     def get_permissions(self):
         if self.request.method == 'POST':
-            return [IsAuthenticated(), IsSchoolAdmin()]
+            return [IsAuthenticated(), IsAccountant()]
         return [IsAuthenticated(), IsAccountant()]
 
     def get(self, request):
-        qs = Transaction.objects.for_school(request.school).select_related(
-            'student', 'fee_type', 'recorded_by'
+        qs = (
+            Transaction.objects.for_school(request.school)
+            .select_related('student', 'fee_type', 'recorded_by')
+            # Les « transactions récentes » : les plus d'abord. Sans cet
+            # ordre explicite, Meta.ordering = ['created_at'] (croissant)
+            # faisait remonter la page 1 = les plus anciennes.
+            .order_by('-created_at', '-id')
         )
 
         # Filtres
@@ -256,6 +310,18 @@ class TransactionListCreateView(APIView):
         status_filter = request.query_params.get('status')
         if status_filter:
             qs = qs.filter(status=status_filter)
+
+        # Recherche (référence reçu / élève) côté serveur : le front ne
+        # filtre que la page chargée, une transaction plus ancienne serait
+        # introuvable.
+        search = capped_search(request.query_params.get('search'))
+        if search:
+            qs = qs.filter(
+                Q(receipt_number__icontains=search)
+                | Q(student__nom__icontains=search)
+                | Q(student__prenom__icontains=search)
+                | Q(student__matricule__icontains=search)
+            )
 
         year = request.query_params.get('year') or resolve_current_year(request.school)
         qs = qs.filter(academic_year=year)
@@ -275,8 +341,8 @@ class TransactionListCreateView(APIView):
         )
 
         # Pagination
-        page      = int(request.query_params.get('page', 1))
-        page_size = int(request.query_params.get('page_size', 25))
+        page      = safe_int(request.query_params.get('page', 1), default=1, min_val=1, max_val=10000)
+        page_size = safe_int(request.query_params.get('page_size', 25), default=25, min_val=1, max_val=200)
         total     = qs.count()
         start     = (page - 1) * page_size
 
@@ -296,7 +362,10 @@ class TransactionListCreateView(APIView):
 
         data = serializer.validated_data
 
-        # Vérifier la déduplication hors-ligne
+        # Idempotence : offline_uuid = clé de déduplication. Une transaction
+        # existe déjà pour cette clé (retry réseau, double flush offline,
+        # double requête concurrente) → on renvoie l'existante, JAMAIS un
+        # second débit.
         offline_uuid = data.get('offline_uuid')
         if offline_uuid:
             existing = Transaction.objects.for_school(request.school).filter(
@@ -315,16 +384,37 @@ class TransactionListCreateView(APIView):
         student  = Student.objects.for_school(request.school).get(pk=data['student_id'])
         fee_type = FeeType.objects.for_school(request.school).get(pk=data['fee_type_id'])
 
-        tx = TransactionService.create(
-            school          = request.school,
-            student         = student,
-            fee_type        = fee_type,
-            amount          = data['amount'],
-            payment_method  = data['payment_method'],
-            recorded_by     = request.user,
-            notes           = data.get('notes', ''),
-            offline_uuid    = offline_uuid,
-        )
+        try:
+            tx = TransactionService.create(
+                school          = request.school,
+                student         = student,
+                fee_type        = fee_type,
+                amount          = data['amount'],
+                payment_method  = data['payment_method'],
+                recorded_by     = request.user,
+                notes           = data.get('notes', ''),
+                offline_uuid    = offline_uuid,
+            )
+        except IntegrityError:
+            # Course concurrente : la contrainte unique
+            # (school, offline_uuid) a bloqué le doublon → recharger et
+            # renvoyer la transaction déjà créée.
+            if not offline_uuid:
+                raise
+            existing = Transaction.objects.for_school(request.school).filter(
+                offline_uuid=offline_uuid
+            ).first()
+            if existing is None:
+                raise
+            logger.warning(
+                "[Finance] Transaction dupliquée bloquée par la contrainte "
+                "d'idempotence : %s | offline_uuid=%s",
+                request.school.name, offline_uuid,
+            )
+            return Response(
+                TransactionDetailSerializer(existing).data,
+                status=409,
+            )
 
         logger.info(f"[Finance] Transaction créée : {tx.receipt_number} | {request.school.name}")
         return Response(TransactionDetailSerializer(tx).data, status=201)
@@ -361,6 +451,31 @@ class CancelTransactionView(APIView):
         if tx.status == 'cancelled':
             return Response({"error": "Cette transaction est déjà annulée."}, status=400)
 
+        # Vérification stricte du mot de passe admin avant annulation de reçu
+        admin_password = (
+            request.data.get('admin_password') or request.data.get('password') or ''
+        ).strip()
+        if not admin_password or not request.user.check_password(admin_password):
+            from core.audit import log_audit
+            log_audit(
+                action='sensitive_action_failed_password',
+                actor=request.user,
+                school=request.school,
+                entity_type='transaction',
+                entity_id=tx.id,
+                summary=f"Échec annulation reçu #{tx.receipt_number} : mot de passe admin incorrect",
+                request=request,
+            )
+            return Response(
+                {
+                    "error": (
+                        "Mot de passe administrateur incorrect. "
+                        "L'annulation d'un reçu exige votre mot de passe pour des raisons de sécurité anti-fraude."
+                    )
+                },
+                status=403,
+            )
+
         serializer = CancelTransactionSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=400)
@@ -377,6 +492,18 @@ class CancelTransactionView(APIView):
 
         tx.refresh_from_db()
         logger.info(f"[Finance] Transaction annulée : {tx.receipt_number} | {request.school.name}")
+
+        from core.audit import log_audit
+        log_audit(
+            action='cancel_transaction_receipt',
+            actor=request.user,
+            school=request.school,
+            entity_type='transaction',
+            entity_id=tx.id,
+            summary=f"Annulation reçu #{tx.receipt_number} ({tx.amount} FCFA) : {serializer.validated_data.get('reason', '')}",
+            diff={'receipt_number': tx.receipt_number, 'amount': tx.amount, 'reason': serializer.validated_data.get('reason', '')},
+            request=request,
+        )
         return Response({
             "message":        f"Transaction #{tx.receipt_number} annulée — REVERSAL créé (aucune suppression).",
             "original_tx":    TransactionDetailSerializer(tx).data,

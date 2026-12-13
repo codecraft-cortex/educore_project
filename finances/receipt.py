@@ -16,6 +16,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import (
     HRFlowable,
+    KeepInFrame,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -24,10 +25,10 @@ from reportlab.platypus import (
 )
 
 from core.pdf_formats import (
-    RECEIPT_CONTENT_WIDTH,
-    RECEIPT_MARGINS,
-    RECEIPT_PAGE,
-    draw_receipt_cut_guide,
+    PAYMENT_RECEIPT_CONTENT_WIDTH,
+    PAYMENT_RECEIPT_MARGINS,
+    PAYMENT_RECEIPT_PAGE,
+    draw_payment_receipt_cut_guide,
 )
 from core.qr_branding import branded_qr_reportlab_image
 from schools.document_branding import school_logo_image
@@ -177,14 +178,14 @@ def _contact_block(school, style) -> list:
 
 def generate_receipt_pdf(transaction) -> bytes:
     """
-    Génère un reçu PDF A4 paysage (contenu moitié gauche + trait de découpe).
-    Deux reçus tiennent sur une feuille A4 paysage.
+    Génère un reçu PDF A4 portrait (contenu dans la moitié haute + trait horizontal).
+    Deux reçus tiennent sur une feuille A4 portrait.
     """
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
-        pagesize=RECEIPT_PAGE,
-        **RECEIPT_MARGINS,
+        pagesize=PAYMENT_RECEIPT_PAGE,
+        **PAYMENT_RECEIPT_MARGINS,
     )
 
     styles = getSampleStyleSheet()
@@ -314,7 +315,7 @@ def generate_receipt_pdf(transaction) -> bytes:
     if logo_img is not None:
         header = Table(
             [[logo_img, identity_flowables]],
-            colWidths=[24 * mm, RECEIPT_CONTENT_WIDTH - 24 * mm],
+            colWidths=[24 * mm, PAYMENT_RECEIPT_CONTENT_WIDTH - 24 * mm],
         )
         header.setStyle(TableStyle([
             ('VALIGN', (0, 0), (0, 0), 'MIDDLE'),
@@ -381,7 +382,7 @@ def generate_receipt_pdf(transaction) -> bytes:
 
     meta = Table(
         [[left_lines, right_lines]],
-        colWidths=[RECEIPT_CONTENT_WIDTH * 0.55, RECEIPT_CONTENT_WIDTH * 0.45],
+        colWidths=[PAYMENT_RECEIPT_CONTENT_WIDTH * 0.55, PAYMENT_RECEIPT_CONTENT_WIDTH * 0.45],
     )
     meta.setStyle(TableStyle([
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
@@ -418,7 +419,7 @@ def generate_receipt_pdf(transaction) -> bytes:
         Paragraph(_fmt_money(transaction.amount), td_style),
         Paragraph(_fmt_money(remaining), td_style),
     ]
-    w = RECEIPT_CONTENT_WIDTH
+    w = PAYMENT_RECEIPT_CONTENT_WIDTH
     op_table = Table(
         [op_header, op_row],
         colWidths=[w * 0.32, w * 0.20, w * 0.24, w * 0.24],
@@ -453,7 +454,7 @@ def generate_receipt_pdf(transaction) -> bytes:
     ]
     footer = Table(
         [[nb_block, sig_block]],
-        colWidths=[RECEIPT_CONTENT_WIDTH * 0.65, RECEIPT_CONTENT_WIDTH * 0.35],
+        colWidths=[PAYMENT_RECEIPT_CONTENT_WIDTH * 0.65, PAYMENT_RECEIPT_CONTENT_WIDTH * 0.35],
     )
     footer.setStyle(TableStyle([
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
@@ -478,7 +479,7 @@ def generate_receipt_pdf(transaction) -> bytes:
     qr_w = 34 * mm
     qr_section = Table(
         [[qr_img, crypto]],
-        colWidths=[qr_w, RECEIPT_CONTENT_WIDTH - qr_w],
+        colWidths=[qr_w, PAYMENT_RECEIPT_CONTENT_WIDTH - qr_w],
     )
     qr_section.setStyle(TableStyle([
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -491,5 +492,23 @@ def generate_receipt_pdf(transaction) -> bytes:
     ]))
     content.append(qr_section)
 
-    doc.build(content, onFirstPage=draw_receipt_cut_guide, onLaterPages=draw_receipt_cut_guide)
+    frame_h = (
+        PAYMENT_RECEIPT_PAGE[1]
+        - PAYMENT_RECEIPT_MARGINS['topMargin']
+        - PAYMENT_RECEIPT_MARGINS['bottomMargin']
+    )
+    fitted = KeepInFrame(
+        PAYMENT_RECEIPT_CONTENT_WIDTH,
+        frame_h,
+        content,
+        mode='shrink',
+        hAlign='CENTER',
+        vAlign='TOP',
+        fakeWidth=False,
+    )
+    doc.build(
+        [fitted],
+        onFirstPage=draw_payment_receipt_cut_guide,
+        onLaterPages=draw_payment_receipt_cut_guide,
+    )
     return buffer.getvalue()

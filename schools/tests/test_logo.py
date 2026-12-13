@@ -108,6 +108,42 @@ class SchoolLogoUploadApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_endpoint_never_leaks_500_on_unreadable_logo(self):
+        """Fichier illisible via l'API : 400 avec message clair, jamais un 500."""
+        client = auth_client(self.admin, school=self.school, role='admin')
+        upload = SimpleUploadedFile(
+            'corrupt.png',
+            b'%%%not-an-image-at-all%%%',
+            content_type='image/png',
+        )
+        response = client.patch(
+            '/api/schools/profile/',
+            {'logo': upload},
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('logo', response.data)
+        self.assertTrue(str(response.data['logo'][0]))
+
+        # L'école n'a pas de logo enregistré
+        self.school.refresh_from_db()
+        self.assertFalse(bool(self.school.logo))
+
+    def test_endpoint_rejects_svg_with_clear_message(self):
+        client = auth_client(self.admin, school=self.school, role='admin')
+        upload = SimpleUploadedFile(
+            'logo.svg',
+            b'<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+            content_type='image/svg+xml',
+        )
+        response = client.patch(
+            '/api/schools/profile/',
+            {'logo': upload},
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('svg', str(response.data['logo'][0]).lower())
+
     def test_admin_can_clear_logo(self):
         client = auth_client(self.admin, school=self.school, role='admin')
         upload = SimpleUploadedFile(

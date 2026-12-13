@@ -207,6 +207,47 @@ class TransactionService:
         )
         tx.refresh_from_db()
 
+        # Écriture ledger auto (hors reversals négatifs gérés à l'annulation)
+        if tx_type == Transaction.TX_TYPE_PAYMENT:
+            try:
+                from accounting.models import LedgerEntry
+                from django.utils import timezone as dj_tz
+                LedgerEntry.objects.create(
+                    school=school,
+                    scope=LedgerEntry.SCOPE_SCHOOL,
+                    kind=LedgerEntry.KIND_INCOME,
+                    label=f"Paiement {tx.receipt_number}",
+                    category='fees',
+                    amount=abs(Decimal(str(amount))),
+                    entry_date=dj_tz.localdate(),
+                    notes=notes or '',
+                    created_by=recorded_by,
+                    source_type='transaction',
+                    source_id=str(tx.id),
+                )
+            except Exception:
+                logger.exception('[Accounting] ledger auto create failed tx=%s', tx.id)
+
+        try:
+            from core.audit import log_audit
+            log_audit(
+                action='payment_create',
+                actor=recorded_by,
+                school=school,
+                entity_type='transaction',
+                entity_id=tx.id,
+                summary=f'Payment {tx.receipt_number}',
+                diff={'amount': str(amount), 'fee_type_id': getattr(fee_type, 'id', None)},
+            )
+        except Exception:
+            pass
+
+        try:
+            from dashboard.cache_keys import bump_school_dashboards
+            bump_school_dashboards(school.id)
+        except Exception:
+            pass
+
         logger.info(
             f"[Tracabilite] TX créée : {tx.receipt_number} | "
             f"type={tx_type} | id={tx.id} | hash={tx_hash[:16]}... | école={school.name}"
@@ -245,6 +286,45 @@ class TransactionService:
         original_tx.status = 'cancelled'
         original_tx.cancelled_by_tx = corrective
         original_tx.save(update_fields=['status', 'cancelled_by_tx'])
+
+        try:
+            from dashboard.cache_keys import bump_school_dashboards
+            bump_school_dashboards(original_tx.school_id)
+        except Exception:
+            pass
+
+        try:
+            from accounting.models import LedgerEntry
+            from django.utils import timezone as dj_tz
+            LedgerEntry.objects.create(
+                school=original_tx.school,
+                scope=LedgerEntry.SCOPE_SCHOOL,
+                kind=LedgerEntry.KIND_EXPENSE,
+                label=f"Annulation {original_tx.receipt_number}",
+                category='fees_reversal',
+                amount=abs(Decimal(str(original_tx.amount))),
+                entry_date=dj_tz.localdate(),
+                notes=reason or '',
+                created_by=cancelled_by,
+                source_type='transaction',
+                source_id=str(corrective.id),
+            )
+        except Exception:
+            logger.exception('[Accounting] ledger auto cancel failed tx=%s', original_tx.id)
+
+        try:
+            from core.audit import log_audit
+            log_audit(
+                action='payment_cancel',
+                actor=cancelled_by,
+                school=original_tx.school,
+                entity_type='transaction',
+                entity_id=original_tx.id,
+                summary=f'Cancel {original_tx.receipt_number}',
+                diff={'reason': reason, 'reversal_id': corrective.id},
+            )
+        except Exception:
+            pass
 
         logger.info(
             f"[Tracabilite] TX annulée : {original_tx.receipt_number} "

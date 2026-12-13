@@ -43,6 +43,9 @@ class LedgerEntry(models.Model):
         blank=True,
         related_name='ledger_entries_created',
     )
+    # Lien vers une source métier (ex. transaction) — exclus des agrégats « manuels »
+    source_type = models.CharField(max_length=40, blank=True, default='', db_index=True)
+    source_id = models.CharField(max_length=64, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

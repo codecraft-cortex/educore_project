@@ -35,12 +35,13 @@ class SchoolsListView(APIView):
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def get(self, request):
+        from core.security import safe_int
         data = get_schools_list(
             search    = request.query_params.get('search'),
             status    = request.query_params.get('status'),
             plan      = request.query_params.get('plan'),
-            page      = int(request.query_params.get('page', 1)),
-            page_size = int(request.query_params.get('page_size', 20)),
+            page      = safe_int(request.query_params.get('page', 1), default=1, min_val=1, max_val=10000),
+            page_size = safe_int(request.query_params.get('page_size', 20), default=20, min_val=1, max_val=200),
         )
         return Response(data)
 
@@ -139,6 +140,7 @@ class ManualActivationView(APIView):
         except School.DoesNotExist:
             return Response({"error": "École introuvable."}, status=404)
 
+        from schools.pricing import CLASSIC_PRICES
         sub = getattr(school, 'subscription', None)
         return Response({
             "school":       school.name,
@@ -147,11 +149,13 @@ class ManualActivationView(APIView):
             "end_date":     sub.end_date.isoformat() if sub else None,
             "is_active":    sub.is_currently_active if sub else False,
             "plans_disponibles": [
-                {"plan": "classic", "duration_months": 1, "label": "Classique 1 mois — 20 000 FCFA", "duration": 30},
-                {"plan": "classic", "duration_months": 3, "label": "Classique 3 mois — 54 000 FCFA", "duration": 90},
-                {"plan": "classic", "duration_months": 6, "label": "Classique 6 mois — 96 000 FCFA", "duration": 180},
-                {"plan": "classic", "duration_months": 9, "label": "Classique 9 mois — 135 000 FCFA", "duration": 270},
-                {"plan": "classic", "duration_months": 12, "label": "Classique 12 mois — 120 000 FCFA", "duration": 365},
+                {
+                    "plan": "classic",
+                    "duration_months": months,
+                    "label": f"Classique {months} mois — {price:,} FCFA".replace(',', ' '),
+                    "duration": 365 if months == 12 else months * 30,
+                }
+                for months, price in sorted(CLASSIC_PRICES.items())
             ],
         })
 
@@ -228,12 +232,13 @@ class PlatformPaymentsView(APIView):
             except (TypeError, ValueError):
                 return Response({"error": "school_id invalide."}, status=400)
 
+        from core.security import safe_int
         data = get_platform_payments(
             search=request.query_params.get('search'),
             school_id=school_id,
             status=request.query_params.get('status'),
-            page=int(request.query_params.get('page', 1)),
-            page_size=int(request.query_params.get('page_size', 50)),
+            page=safe_int(request.query_params.get('page', 1), default=1, min_val=1, max_val=10000),
+            page_size=safe_int(request.query_params.get('page_size', 50), default=50, min_val=1, max_val=200),
         )
         return Response(data)
 

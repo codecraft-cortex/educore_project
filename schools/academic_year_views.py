@@ -212,3 +212,33 @@ class SchoolAcademicYearDetailView(APIView):
 
         year.save()
         return Response(_year_payload(year))
+
+
+class SchoolAcademicYearArchiveView(APIView):
+    """
+    Archiver une année terminée (réversible) : marque is_archived,
+    fige le snapshot (classes + élèves + totaux) pour la rubrique Archives.
+    """
+    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+
+    def post(self, request, pk):
+        from students.archives import archive_year, year_summary
+
+        try:
+            year = SchoolAcademicYear.objects.get(pk=pk, school=request.school)
+        except SchoolAcademicYear.DoesNotExist:
+            return Response({"error": "Année introuvable."}, status=404)
+
+        current = resolve_current_year(request.school)
+        if year.is_current and year.label == current:
+            return Response(
+                {"error": "Impossible d'archiver l'année en cours."},
+                status=400,
+            )
+
+        result = archive_year(request.school, year)
+        return Response({
+            **_year_payload(year),
+            **result,
+            'summary': year_summary(request.school, year.label),
+        })

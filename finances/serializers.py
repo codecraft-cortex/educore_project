@@ -8,19 +8,20 @@ from django.db import transaction as db_transaction
 from rest_framework import serializers
 
 from .models import FeeType, Transaction
+from .services.fee_audit import record_fee_audit as _fee_audit_record
 from .services.pension import (
-    _tr, sync_fee_class_amounts, sync_fee_niveau_amounts, sync_pension_installments,
+    _tr, sync_fee_class_amounts, sync_fee_niveau_amounts, sync_fee_serie_amounts,
+    sync_pension_installments,
 )
 
 
-class FeeInstallmentSerializer(serializers.Serializer):
-    id = serializers.IntegerField(required=False, allow_null=True)
-    name = serializers.CharField(max_length=100)
-    amount = serializers.DecimalField(max_digits=10, decimal_places=2)
-    sort_order = serializers.IntegerField(required=False, min_value=0)
-    is_active = serializers.BooleanField(required=False, default=True)
-    due_month = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=12)
-    due_year = serializers.IntegerField(required=False, allow_null=True, min_value=2000, max_value=2100)
+def bump_fee_dashboards(school_id=None) -> None:
+    """Invalide les agrégats dashboard quand la grille de frais change."""
+    try:
+        from dashboard.cache_keys import bump_school_dashboards
+        bump_school_dashboards(school_id)
+    except Exception:
+        pass
 
 
 class FeeClassAmountSerializer(serializers.Serializer):
@@ -33,6 +34,29 @@ class FeeNiveauAmountSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
 
 
+class FeeSerieAmountSerializer(serializers.Serializer):
+    serie_id = serializers.IntegerField()
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, allow_null=True)
+
+
+class FeeInstallmentSerializer(serializers.Serializer):
+    id = serializers.IntegerField(required=False, allow_null=True)
+    name = serializers.CharField(max_length=100)
+    # Montant de référence optionnel (poids du prorata) : les montants réels
+    # par classe sont saisis directement dans la grille de répartition.
+    amount = serializers.DecimalField(
+        max_digits=10, decimal_places=2, required=False, allow_null=True,
+    )
+    sort_order = serializers.IntegerField(required=False, min_value=0)
+    is_active = serializers.BooleanField(required=False, default=True)
+    due_month = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=12)
+    due_year = serializers.IntegerField(required=False, allow_null=True, min_value=2000, max_value=2100)
+    # Grille propre à la tranche (override direct) — optionnelle
+    niveau_amounts = FeeNiveauAmountSerializer(many=True, required=False)
+    serie_amounts = FeeSerieAmountSerializer(many=True, required=False)
+    class_amounts = FeeClassAmountSerializer(many=True, required=False)
+
+
 class FeeTypeSerializer(serializers.ModelSerializer):
     display_name = serializers.CharField(read_only=True)
     is_payable = serializers.SerializerMethodField()
@@ -41,6 +65,7 @@ class FeeTypeSerializer(serializers.ModelSerializer):
     installments = serializers.SerializerMethodField()
     class_amounts = serializers.SerializerMethodField()
     niveau_amounts = serializers.SerializerMethodField()
+    serie_amounts = serializers.SerializerMethodField()
     # Write-only nested (création / maj pension)
     installments_data = FeeInstallmentSerializer(
         many=True, required=False, write_only=True,
@@ -49,6 +74,9 @@ class FeeTypeSerializer(serializers.ModelSerializer):
         many=True, required=False, write_only=True,
     )
     niveau_amounts_data = FeeNiveauAmountSerializer(
+        many=True, required=False, write_only=True,
+    )
+    serie_amounts_data = FeeSerieAmountSerializer(
         many=True, required=False, write_only=True,
     )
 
@@ -61,11 +89,13 @@ class FeeTypeSerializer(serializers.ModelSerializer):
             'is_payable', 'installments', 'installments_data',
             'class_amounts', 'class_amounts_data',
             'niveau_amounts', 'niveau_amounts_data',
+            'serie_amounts', 'serie_amounts_data',
             'created_at',
         ]
         read_only_fields = [
             'id', 'created_at', 'display_name', 'is_payable',
             'parent_id', 'parent_name', 'class_amounts', 'niveau_amounts',
+            'serie_amounts',
         ]
 
     def get_is_payable(self, obj):
@@ -87,6 +117,18 @@ class FeeTypeSerializer(serializers.ModelSerializer):
                 'display_name': c.display_name,
                 'due_month': c.due_month,
                 'due_year': c.due_year,
+                'niveau_amounts': [
+                    {'niveau_id': r.niveau_id, 'niveau_nom': r.niveau.nom if r.niveau_id else '', 'amount': str(r.amount)}
+                    for r in c.niveau_amounts.all()
+                ],
+                'serie_amounts': [
+                    {'serie_id': r.serie_id, 'serie_nom': r.serie.nom if r.serie_id else '', 'amount': str(r.amount)}
+                    for r in c.serie_amounts.all().select_related('serie')
+                ],
+                'class_amounts': [
+                    {'classe_id': r.classe_id, 'classe_nom': r.classe.nom if r.classe_id else '', 'amount': str(r.amount)}
+                    for r in c.class_amounts.all().select_related('classe')
+                ],
             }
             for c in children
         ]
@@ -117,6 +159,25 @@ class FeeTypeSerializer(serializers.ModelSerializer):
             for r in rows
         ]
 
+    def get_serie_amounts(self, obj):
+        if obj.parent_id:
+            return []
+        rows = (
+            obj.serie_amounts.all()
+            .select_related('serie', 'serie__niveau')
+            .order_by('serie__niveau__ordre', 'serie__nom')
+        )
+        return [
+            {
+                'serie_id': r.serie_id,
+                'serie_nom': r.serie.nom if r.serie_id else '',
+                'niveau_id': r.serie.niveau_id if r.serie_id else None,
+                'niveau_nom': r.serie.niveau.nom if r.serie_id else '',
+                'amount': str(r.amount),
+            }
+            for r in rows
+        ]
+
     def validate_amount(self, value):
         if value is not None and value < 0:
             raise serializers.ValidationError(_tr(
@@ -133,6 +194,8 @@ class FeeTypeSerializer(serializers.ModelSerializer):
             mutable['class_amounts_data'] = mutable.pop('class_amounts')
         if 'niveau_amounts' in mutable and 'niveau_amounts_data' not in mutable:
             mutable['niveau_amounts_data'] = mutable.pop('niveau_amounts')
+        if 'serie_amounts' in mutable and 'serie_amounts_data' not in mutable:
+            mutable['serie_amounts_data'] = mutable.pop('serie_amounts')
         return super().to_internal_value(mutable)
 
     def validate(self, attrs):
@@ -150,8 +213,14 @@ class FeeTypeSerializer(serializers.ModelSerializer):
                 })
             active = [i for i in installments if i.get('is_active', True)]
             if active:
-                total = sum(Decimal(str(i['amount'])) for i in active)
-                if amount is not None and total != Decimal(str(amount)):
+                total = sum(
+                    Decimal(str(i.get('amount') or 0)) for i in active
+                )
+                if (
+                    amount is not None
+                    and Decimal(str(amount)) > 0
+                    and total != Decimal(str(amount))
+                ):
                     raise serializers.ValidationError({
                         'installments': _tr(
                             f"La somme des tranches ({total} FCFA) doit être égale "
@@ -162,7 +231,7 @@ class FeeTypeSerializer(serializers.ModelSerializer):
                     })
         return attrs
 
-    def _sync_nested(self, obj, installments, class_amounts, niveau_amounts):
+    def _sync_nested(self, obj, installments, class_amounts, niveau_amounts, serie_amounts=None, user=None):
         if installments is not None:
             if obj.category != FeeType.CATEGORY_PENSION or obj.parent_id:
                 raise serializers.ValidationError({
@@ -172,11 +241,30 @@ class FeeTypeSerializer(serializers.ModelSerializer):
                     ),
                 })
             try:
-                sync_pension_installments(obj, installments)
+                sync_pension_installments(obj, installments, user=user)
             except DjangoValidationError as exc:
                 raise serializers.ValidationError(
                     {'installments': exc.messages if hasattr(exc, 'messages') else str(exc)}
                 ) from exc
+            # Grille propre à chaque tranche (override direct du montant)
+            for raw in installments:
+                inst_grid = self._installment_grid_payload(raw)
+                if not inst_grid:
+                    continue
+                inst = self._resolve_installment(obj, raw)
+                if inst is None:
+                    continue
+                try:
+                    if inst_grid.get('class_amounts') is not None:
+                        sync_fee_class_amounts(inst, inst_grid['class_amounts'], user=user)
+                    if inst_grid.get('niveau_amounts') is not None:
+                        sync_fee_niveau_amounts(inst, inst_grid['niveau_amounts'], user=user)
+                    if inst_grid.get('serie_amounts') is not None:
+                        sync_fee_serie_amounts(inst, inst_grid['serie_amounts'], user=user)
+                except DjangoValidationError as exc:
+                    raise serializers.ValidationError(
+                        {'installments': exc.messages if hasattr(exc, 'messages') else str(exc)}
+                    ) from exc
         if class_amounts is not None:
             if obj.parent_id or obj.category != FeeType.CATEGORY_PENSION:
                 raise serializers.ValidationError({
@@ -186,7 +274,7 @@ class FeeTypeSerializer(serializers.ModelSerializer):
                     ),
                 })
             try:
-                sync_fee_class_amounts(obj, class_amounts)
+                sync_fee_class_amounts(obj, class_amounts, user=user)
             except DjangoValidationError as exc:
                 raise serializers.ValidationError(
                     {'class_amounts': exc.messages if hasattr(exc, 'messages') else str(exc)}
@@ -200,25 +288,84 @@ class FeeTypeSerializer(serializers.ModelSerializer):
                     ),
                 })
             try:
-                sync_fee_niveau_amounts(obj, niveau_amounts)
+                sync_fee_niveau_amounts(obj, niveau_amounts, user=user)
             except DjangoValidationError as exc:
                 raise serializers.ValidationError(
                     {'niveau_amounts': exc.messages if hasattr(exc, 'messages') else str(exc)}
                 ) from exc
+        if serie_amounts is not None:
+            if obj.parent_id or obj.category != FeeType.CATEGORY_PENSION:
+                raise serializers.ValidationError({
+                    'serie_amounts': _tr(
+                        "Les montants par série s'appliquent à une pension.",
+                        "Per-series amounts apply to tuition only.",
+                    ),
+                })
+            try:
+                sync_fee_serie_amounts(obj, serie_amounts, user=user)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    {'serie_amounts': exc.messages if hasattr(exc, 'messages') else str(exc)}
+                ) from exc
+
+    @staticmethod
+    def _installment_grid_payload(raw):
+        """Clés de grille envoyées pour une tranche (None = non envoyé → inchangé)."""
+        payload = {}
+        for key in ('class_amounts', 'niveau_amounts', 'serie_amounts'):
+            if key in raw:
+                payload[key] = raw.get(key)
+        return payload
+
+    @staticmethod
+    def _resolve_installment(pension, raw):
+        inst_id = raw.get('id')
+        name = (raw.get('name') or '').strip()
+        qs = pension.installments.all()
+        if inst_id:
+            return qs.filter(pk=inst_id).first()
+        if name:
+            return qs.filter(name__iexact=name).order_by('pk').first()
+        return None
+
+    def _request_user(self):
+        request = self.context.get('request')
+        if request is not None:
+            return getattr(request, 'user', None)
+        return None
 
     def create(self, validated_data):
         installments = validated_data.pop('installments_data', None)
         class_amounts = validated_data.pop('class_amounts_data', None)
         niveau_amounts = validated_data.pop('niveau_amounts_data', None)
+        serie_amounts = validated_data.pop('serie_amounts_data', None)
+        user = self._request_user()
         with db_transaction.atomic():
             obj = FeeType.objects.create(**validated_data)
-            self._sync_nested(obj, installments, class_amounts, niveau_amounts)
+            self._sync_nested(
+                obj, installments, class_amounts, niveau_amounts, serie_amounts,
+                user=user,
+            )
+        bump_fee_dashboards(obj.school_id)
+        _fee_audit_record(
+            obj.school, user=user, fee_type=obj, action='fee_created',
+            target=f"Montant {obj.amount} · actif={obj.is_active}",
+            new_value=obj.amount,
+        )
         return obj
 
     def update(self, instance, validated_data):
         installments = validated_data.pop('installments_data', None)
         class_amounts = validated_data.pop('class_amounts_data', None)
         niveau_amounts = validated_data.pop('niveau_amounts_data', None)
+        serie_amounts = validated_data.pop('serie_amounts_data', None)
+        user = self._request_user()
+        old = {
+            'name': instance.name,
+            'amount': instance.amount,
+            'is_active': instance.is_active,
+            'category': instance.category,
+        }
         # Les tranches ne deviennent pas des pensions via PATCH
         if instance.parent_id and 'category' in validated_data:
             validated_data.pop('category', None)
@@ -227,8 +374,20 @@ class FeeTypeSerializer(serializers.ModelSerializer):
             for attr, value in validated_data.items():
                 setattr(instance, attr, value)
             instance.save()
-            self._sync_nested(instance, installments, class_amounts, niveau_amounts)
+            self._sync_nested(
+                instance, installments, class_amounts, niveau_amounts, serie_amounts,
+                user=user,
+            )
             instance.refresh_from_db()
+        bump_fee_dashboards(instance.school_id)
+        for attr in ('name', 'amount', 'is_active', 'category'):
+            if attr in validated_data and validated_data[attr] != old[attr]:
+                _fee_audit_record(
+                    instance.school, user=user, fee_type=instance,
+                    action='fee_updated',
+                    target=attr, target_id=instance.id,
+                    old_value=old[attr], new_value=validated_data[attr],
+                )
         return instance
 
 class TransactionListSerializer(serializers.ModelSerializer):
