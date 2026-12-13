@@ -1,0 +1,136 @@
+.onb-banner {
+  margin: 0.75rem 1.5rem 1rem 1.5rem;
+  background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+  border: 1px solid #bfdbfe;
+  border-radius: 0.875rem;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.05);
+  animation: onbBannerSlide 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes onbBannerSlide {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.onb-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.625rem 1rem;
+}
+
+.onb-banner-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.onb-banner-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.84375rem;
+  color: #1e293b;
+}
+
+.onb-banner-badge {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: #dbeafe;
+  color: #1d4ed8;
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.25rem;
+}
+
+.onb-banner-title {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.onb-banner-sep {
+  color: #94a3b8;
+}
+
+.onb-banner-desc {
+  color: #475569;
+}
+
+.onb-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.onb-banner-btn {
+  border: none;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 0.4rem 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.onb-banner-btn-done {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.onb-banner-btn-done:hover {
+  background: #15803d;
+}
+
+.onb-banner-btn-guide {
+  background: #ffffff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.onb-banner-btn-guide:hover {
+  background: #dbeafe;
+}
+
+.onb-banner-dismiss {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  padding: 0.35rem;
+  border-radius: 0.375rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.onb-banner-dismiss:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: #334155;
+}
+
+@media (max-width: 768px) {
+  .onb-banner-inner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .onb-banner-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

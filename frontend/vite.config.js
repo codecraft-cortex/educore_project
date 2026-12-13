@@ -97,13 +97,30 @@ export default defineConfig({
       },
     }),
   ],
+  server: {
+    proxy: {
+      '/api': {
+        target: process.env.VITE_DEV_API_PROXY || 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      '/media': {
+        target: process.env.VITE_DEV_API_PROXY || 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+    },
+  },
   build: {
+    sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          recharts: ['recharts'],
-          motion: ['framer-motion'],
-          icons: ['lucide-react'],
+        // Vite 8 (rolldown) : la forme objet de manualChunks n'est plus
+        // supportée — la forme fonction est équivalente.
+        manualChunks(id) {
+          if (/node_modules\/recharts(\/|\b)/.test(id)) return 'recharts';
+          if (/node_modules\/framer-motion(\/|\b)/.test(id)) return 'motion';
+          if (/node_modules\/lucide-react(\/|\b)/.test(id)) return 'icons';
+          // Vendor core séparé : reste en cache navigateur entre les déploiements
+          if (/node_modules\//.test(id)) return 'vendor';
         },
       },
     },

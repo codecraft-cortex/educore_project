@@ -1,0 +1,389 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   public-theme.css — Fondation partagée de la surface publique
+   Landing · Login · Register · ForgotPassword · SelectSchool · Marketing
+
+   Une seule implémentation pour : orbes ambiants, grain, carte, champs,
+   boutons, typographie display, focus et états d'erreur.
+
+   Les couleurs dérivent UNIQUEMENT des tokens `--c-*` de index.css :
+   changer la charte graphique = éditer index.css, pas ces pages.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* ── Encre (fonds forts) ── */
+  --pub-ink:        #0A0F1C;
+  --pub-ink-soft:   #131C31;
+  --pub-ink-line:   rgba(255, 255, 255, 0.14);
+  --pub-ink-text:   #F8FAFC;
+  --pub-ink-muted:  #A8B3C9;
+
+  /* ── Papier (formulaires, lectures) ── */
+  --pub-paper:      #FFFFFF;
+  --pub-canvas:     #F5F7FB;
+  --pub-text:       #0A0F1C;
+  --pub-muted:      #56607A;
+  --pub-faint:      #8A94AC;
+  --pub-line:       rgba(10, 15, 28, 0.14);
+  --pub-line-soft:  rgba(10, 15, 28, 0.08);
+
+  /* ── Charte (index.css) ── */
+  --pub-accent:      var(--c-primary);         /* #2563EB */
+  --pub-accent-deep: var(--c-primary-dark);    /* #1D4ED8 */
+  --pub-accent-lite: var(--c-primary-light);   /* #60A5FA */
+  --pub-pop:         var(--c-secondary);       /* #10B981 */
+
+  /* ── Surfaces saturées (blocs de couleur — signature visuelle) ── */
+  --pub-slab:        linear-gradient(135deg, var(--c-primary) 0%, var(--c-primary-dark) 100%);
+  --pub-slab-pop:    linear-gradient(135deg, var(--c-secondary) 0%, var(--c-secondary-dark) 100%);
+
+  /* ── Typographie ── */
+  --pub-display: 'Manrope', 'Segoe UI', sans-serif;
+  --pub-sans:    'Inter', 'Segoe UI', sans-serif;
+  --pub-serif:   'Instrument Serif', Georgia, serif;
+  --pub-script:  'Parisienne', 'Segoe Script', cursive;
+
+  /* ── Forme & mouvement ── */
+  --pub-radius:     18px;
+  --pub-radius-lg:  26px;
+  --pub-radius-pill: 999px;
+  --pub-ease:       cubic-bezier(0.16, 1, 0.3, 1);
+  --pub-shadow:     0 20px 50px rgba(10, 15, 28, 0.14);
+  --pub-shadow-sm:  0 8px 24px rgba(10, 15, 28, 0.10);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Ambiance — orbes saturés + grain (une seule implémentation)
+   Le mouvement global est déjà neutralisé par le
+   `prefers-reduced-motion` global de index.css.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pub-orb {
+  position: fixed;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+  filter: blur(90px);
+}
+
+/* Opacité volontairement élevée : c'est ce qui donne le contraste « audacieux » */
+.pub-orb-1 {
+  width: 560px;
+  height: 560px;
+  top: -170px;
+  left: -150px;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.46) 0%, transparent 68%);
+  animation: orbFloat 16s var(--pub-ease) infinite;
+}
+
+.pub-orb-2 {
+  width: 460px;
+  height: 460px;
+  bottom: -140px;
+  right: 8%;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.34) 0%, transparent 68%);
+  animation: orbFloat 20s var(--pub-ease) infinite reverse;
+}
+
+.pub-orb-3 {
+  width: 380px;
+  height: 380px;
+  top: 42%;
+  right: -110px;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.30) 0%, transparent 68%);
+  animation: orbFloat 24s var(--pub-ease) infinite;
+}
+
+.pub-grain {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.5;
+  background-image:
+    radial-gradient(ellipse 70% 45% at 8% -5%, rgba(37, 99, 235, 0.10), transparent 55%),
+    radial-gradient(ellipse 55% 40% at 100% 100%, rgba(16, 185, 129, 0.08), transparent 50%);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Typographie display — hiérarchie affirmée
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pub-kicker {
+  margin: 0 0 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+  font-family: var(--pub-sans);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--pub-accent);
+}
+
+.pub-display {
+  margin: 0;
+  font-family: var(--pub-display);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.02;
+  text-wrap: balance;
+}
+
+.pub-lede {
+  margin: 0;
+  font-family: var(--pub-sans);
+  color: var(--pub-muted);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+/* Marqueur saturé — le mot mis en avant devient un bloc de couleur */
+.pub-slab-word {
+  display: inline;
+  padding: 0.02em 0.22em 0.08em;
+  background: var(--pub-slab);
+  color: #fff;
+  border-radius: 6px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Carte
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pub-card {
+  position: relative;
+  background: var(--pub-paper);
+  border: 1px solid var(--pub-line-soft);
+  border-radius: var(--pub-radius-lg);
+  box-shadow: var(--pub-shadow);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Champs de formulaire
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.pub-label {
+  font-family: var(--pub-sans);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--pub-text);
+}
+
+.pub-input {
+  width: 100%;
+  min-height: 50px;
+  padding: 0.8rem 1rem;
+  font-family: var(--pub-sans);
+  font-size: 15.5px;
+  font-weight: 500;
+  color: var(--pub-text);
+  background: var(--pub-paper);
+  border: 1.5px solid var(--pub-line);
+  border-radius: 14px;
+  outline: none;
+  transition:
+    border-color 0.16s var(--pub-ease),
+    box-shadow 0.16s var(--pub-ease),
+    background 0.16s var(--pub-ease);
+}
+
+.pub-input::placeholder {
+  color: var(--pub-faint);
+}
+
+.pub-input:hover:not(:disabled) {
+  border-color: rgba(10, 15, 28, 0.26);
+}
+
+.pub-input:focus {
+  border-color: var(--pub-accent);
+  background: #fff;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16);
+}
+
+.pub-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.pub-input[aria-invalid='true'] {
+  border-color: var(--c-danger);
+}
+
+.pub-input-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.pub-input-wrap .pub-input {
+  padding-right: 3rem;
+}
+
+/* Œil afficher/masquer le mot de passe */
+.pub-eye {
+  position: absolute;
+  right: 0.55rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.4rem;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--pub-muted);
+  cursor: pointer;
+  transition: color 0.16s var(--pub-ease), background 0.16s var(--pub-ease);
+}
+
+.pub-eye:hover {
+  color: var(--pub-text);
+  background: rgba(10, 15, 28, 0.06);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Boutons
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pub-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-height: 50px;
+  padding: 0 1.4rem;
+  font-family: var(--pub-sans);
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  border: 1.5px solid transparent;
+  border-radius: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    transform 0.14s var(--pub-ease),
+    box-shadow 0.18s var(--pub-ease),
+    background 0.18s var(--pub-ease),
+    border-color 0.18s var(--pub-ease),
+    color 0.18s var(--pub-ease);
+}
+
+.pub-btn:focus-visible {
+  outline: 3px solid var(--pub-accent-lite);
+  outline-offset: 2px;
+}
+
+.pub-btn--primary {
+  background: var(--pub-slab);
+  color: #fff;
+  box-shadow: 0 12px 30px rgba(37, 99, 235, 0.36);
+}
+
+.pub-btn--block {
+  width: 100%;
+  min-height: 54px;
+  font-size: 16px;
+}
+
+.pub-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pub-btn--primary:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 18px 38px rgba(37, 99, 235, 0.44);
+  }
+
+  .pub-btn:active:not(:disabled) {
+    transform: translateY(0) scale(0.985);
+  }
+}
+
+/* Lien texte accentué */
+.pub-link {
+  color: var(--pub-accent);
+  font-weight: 700;
+  text-decoration: none;
+  transition: color 0.16s var(--pub-ease);
+}
+
+.pub-link:hover {
+  color: var(--pub-accent-deep);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Messages (erreur / information / succès)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pub-alert {
+  font-family: var(--pub-sans);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  border: 1.5px solid transparent;
+  overflow: hidden;
+}
+
+.pub-alert--bad {
+  background: rgba(239, 68, 68, 0.10);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #B42318;
+}
+
+.pub-alert--ok {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.38);
+  color: #047857;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Accessibilité — focus clavier visible sur TOUS les contrôles publics
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.pub-root :focus-visible,
+.pub-root a:focus-visible,
+.pub-root button:focus-visible,
+.pub-root input:focus-visible,
+.pub-root textarea:focus-visible,
+.pub-root select:focus-visible,
+.pub-root [role='button']:focus-visible,
+.pub-root [role='option']:focus-visible,
+.pub-root [role='tab']:focus-visible {
+  outline: 3px solid var(--pub-accent-lite);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Mouvement réduit — on neutralise l'ambiance, pas le contenu
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@media (prefers-reduced-motion: reduce) {
+  .pub-orb,
+  .pub-grain {
+    animation: none !important;
+    transform: none !important;
+  }
+}

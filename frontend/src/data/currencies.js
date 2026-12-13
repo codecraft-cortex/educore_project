@@ -6,20 +6,21 @@ export const CURRENCY_STORAGE_KEY = 'educore:currency:v1';
 
 /** @typedef {'XAF'} CurrencyCode */
 
-/** Grille Classique (1 mois inclus pour renouvellement). */
+/** Grille Classique (élèves illimités — 1, 3, 6, 12 mois). */
 export const CLASSIC_PRICING = [
-  { months: 1, price: 20_000, saving: 0, savingPct: 0 },
-  { months: 3, price: 54_000, saving: 6_000, savingPct: 10 },
-  { months: 6, price: 96_000, saving: 24_000, savingPct: 20 },
-  { months: 9, price: 135_000, saving: 45_000, savingPct: 25 },
-  { months: 12, price: 120_000, saving: 120_000, savingPct: 50 },
+  { months: 1, price: 10_000, saving: 0, savingPct: 0 },
+  { months: 3, price: 27_000, saving: 3_000, savingPct: 10 },
+  { months: 6, price: 48_000, saving: 12_000, savingPct: 20 },
+  { months: 12, price: 84_000, saving: 36_000, savingPct: 30 },
 ];
 
 /** Durées proposées à l'inscription / landing. */
 export const SIGNUP_CLASSIC_PRICING = CLASSIC_PRICING;
 export const SIGNUP_DURATIONS = SIGNUP_CLASSIC_PRICING.map((p) => p.months);
 
-export const CLASSIC_MONTHLY_REF = 20_000;
+export const CLASSIC_MONTHLY_REF = 10_000;
+/** Tarif annuel spécial (Early Adopter 20 premières écoles / Parrainage 3 écoles) */
+export const ANNUAL_PROMO_PRICE = 70_000;
 /** Plan test NotchPay (DEBUG) — 100 FCFA */
 export const SANDBOX_PRICE = 100;
 export const PLAN_SANDBOX = 'sandbox';
@@ -40,16 +41,15 @@ export const CURRENCIES = [
     unit: 'FCFA',
     locale: 'fr-FR',
     prices: {
-      classic_1: 20_000,
-      classic_3: 54_000,
-      classic_6: 96_000,
-      classic_9: 135_000,
-      classic_12: 120_000,
+      classic_1: 10_000,
+      classic_3: 27_000,
+      classic_6: 48_000,
+      classic_12: 84_000,
       sandbox: SANDBOX_PRICE,
       // legacy aliases (loyalty → classic 1 mois)
-      monthly_classic: 20_000,
-      monthly_loyalty: 20_000,
-      annual_standard: 120_000,
+      monthly_classic: 10_000,
+      monthly_loyalty: 10_000,
+      annual_standard: 84_000,
     },
   },
 ];
@@ -86,7 +86,7 @@ export function getPlanPrice(planId, currencyCode = 'XAF') {
   if (planId === 'loyalty' || planId === 'monthly_loyalty') return CLASSIC_MONTHLY_REF;
   if (planId === 'sandbox') return SANDBOX_PRICE;
   if (planId === 'classic' || planId === 'monthly_classic') return CLASSIC_MONTHLY_REF;
-  if (planId === 'annual_standard') return 120_000;
+  if (planId === 'annual_standard') return 84_000;
   return cur?.prices?.[planId] ?? null;
 }
 

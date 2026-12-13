@@ -1,0 +1,28 @@
+# EduCore Robots.txt
+User-agent: *
+Allow: /
+Allow: /demo
+Allow: /references
+Allow: /terms
+Allow: /privacy
+Allow: /login
+Allow: /register
+
+# Disallow private school areas, multi-tenant app routes and API
+Disallow: /api/
+Disallow: /admin/
+Disallow: /superadmin/
+Disallow: /dashboard/
+Disallow: /settings/
+Disallow: /students/
+Disallow: /academics/
+Disallow: /finances/
+Disallow: /accounting/
+Disallow: /hr/
+Disallow: /stock/
+Disallow: /exams/
+Disallow: /timetable/
+Disallow: /archives/
+Disallow: /payment/
+
+Sitemap: https://myeducoreapp.com/sitemap.xml

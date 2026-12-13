@@ -1,0 +1,228 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+
+export const ONBOARDING_STEPS = [
+  {
+    id: 'school_identity',
+    rubrique: 'settings',
+    path: '/settings?tab=school',
+    titleFr: 'Identité & Logo de l’école',
+    titleEn: 'School Identity & Official Logo',
+    descFr: 'Définissez le nom officiel, la devise, les couleurs et importez le logo de votre établissement (qui figurera sur les bulletins et reçus).',
+    descEn: 'Set official name, motto, theme colors and upload your school logo (displayed on report cards and receipts).',
+    roles: ['admin'],
+    priority: 1,
+  },
+  {
+    id: 'academic_periods',
+    rubrique: 'settings',
+    path: '/settings?tab=school',
+    titleFr: 'Année scolaire & Périodes',
+    titleEn: 'Academic Year & Periods',
+    descFr: 'Vérifiez l’année scolaire en cours (ex: 2026-2027) et le découpage d’évaluation (trimestres, séquences).',
+    descEn: 'Configure the active academic year and evaluation terms/sequences.',
+    roles: ['admin'],
+    priority: 2,
+  },
+  {
+    id: 'classes_setup',
+    rubrique: 'classes',
+    path: '/classes',
+    titleFr: 'Classes & Niveaux',
+    titleEn: 'Classes & Grades',
+    descFr: 'Configurez les niveaux (ex: 6ème à Terminale ou Form 1 to Upper Sixth) et créez vos classes avec leurs professeurs principaux.',
+    descEn: 'Organize grade levels and create classes with assigned head teachers.',
+    roles: ['admin', 'teacher'],
+    priority: 3,
+  },
+  {
+    id: 'subjects_setup',
+    rubrique: 'subjects',
+    path: '/subjects',
+    titleFr: 'Matières & Coefficients',
+    titleEn: 'Subjects & Coefficients',
+    descFr: 'Attribuez les matières enseignées par classe avec leurs coefficients officiels pour les calculs de bulletins.',
+    descEn: 'Assign subjects and credit weights/coefficients per class for accurate report card calculations.',
+    roles: ['admin', 'teacher'],
+    priority: 4,
+  },
+  {
+    id: 'students_enrollment',
+    rubrique: 'students',
+    path: '/students',
+    titleFr: 'Inscription des élèves (ou Import Excel)',
+    titleEn: 'Student Enrollment (or Excel Import)',
+    descFr: 'Ajoutez vos élèves un à un ou importez directement votre fichier Excel de rentrée en quelques secondes.',
+    descEn: 'Register students individually or import bulk student rosters directly via Excel.',
+    roles: ['admin', 'teacher', 'surveillant'],
+    priority: 5,
+  },
+  {
+    id: 'school_staff',
+    rubrique: 'hr',
+    path: '/hr',
+    titleFr: 'Personnel & Enseignants (RH)',
+    titleEn: 'Staff & Teachers (HR)',
+    descFr: 'Générez les comptes enseignants, renseignez leurs contrats et préparez les fiches de paie.',
+    descEn: 'Create teacher accounts, manage employment contracts and run payroll calculations.',
+    roles: ['admin', 'accountant'],
+    priority: 6,
+  },
+  {
+    id: 'timetable_setup',
+    rubrique: 'timetable',
+    path: '/timetable',
+    titleFr: 'Emploi du temps & Horaires',
+    titleEn: 'Timetable & Schedules',
+    descFr: 'Organisez les créneaux horaires hebdomadaires de chaque classe et des enseignants.',
+    descEn: 'Set weekly timetables and room allocations for classes and instructors.',
+    roles: ['admin', 'teacher'],
+    priority: 7,
+  },
+  {
+    id: 'attendance_tracking',
+    rubrique: 'attendance',
+    path: '/academics/attendance',
+    titleFr: 'Appel & Présences journalières',
+    titleEn: 'Daily Attendance & Absences',
+    descFr: 'Effectuez l’appel quotidien, suivez les absences justifiées ou non et l’assiduité générale.',
+    descEn: 'Take attendance per period, monitor justified absences and school discipline.',
+    roles: ['admin', 'teacher', 'surveillant'],
+    priority: 8,
+  },
+  {
+    id: 'grades_entry',
+    rubrique: 'academics',
+    path: '/academics/grades',
+    titleFr: 'Saisie des notes & Évaluations',
+    titleEn: 'Grades Entry & Assessments',
+    descFr: 'Les enseignants saisissent les notes par matière ou importent leur grille de notes Excel.',
+    descEn: 'Teachers record grades per sequence or upload their class grade spreadsheets.',
+    roles: ['admin', 'teacher'],
+    priority: 9,
+  },
+  {
+    id: 'report_cards',
+    rubrique: 'academics',
+    path: '/academics/reports',
+    titleFr: 'Bulletins bilingues & Tableaux d’honneur',
+    titleEn: 'Bilingual Report Cards & Honor Rolls',
+    descFr: 'Calculez automatiquement les rangs et moyennes, puis téléchargez les bulletins PDF en français ou anglais avec votre logo.',
+    descEn: 'Compute ranks and averages, then download PDF report cards in French or English with your logo.',
+    roles: ['admin', 'teacher'],
+    priority: 10,
+  },
+  {
+    id: 'finances_fees',
+    rubrique: 'finances',
+    path: '/finances',
+    titleFr: 'Scolarités & Reçus sécurisés',
+    titleEn: 'Tuition Fees & Secure Receipts',
+    descFr: 'Enregistrez les versements des parents, éditez des reçus officiels infalsifiables avec signature numérique et suivez les impayés.',
+    descEn: 'Record student fee installments, print tamper-proof signed receipts and track remaining balances.',
+    roles: ['admin', 'accountant'],
+    priority: 11,
+  },
+  {
+    id: 'receipt_verification',
+    rubrique: 'verification',
+    path: '/finances/verify',
+    titleFr: 'Vérification anti-fraude des reçus',
+    titleEn: 'Receipt Anti-Fraud Verification',
+    descFr: 'Scannez le QR code d’un reçu pour authentifier instantanément son intégrité et sa signature cryptographique.',
+    descEn: 'Scan any receipt QR code to instantly verify authenticity and cryptographic signature.',
+    roles: ['admin', 'accountant'],
+    priority: 12,
+  },
+  {
+    id: 'accounting_ledger',
+    rubrique: 'accounting',
+    path: '/accounting',
+    titleFr: 'Comptabilité & Trésorerie',
+    titleEn: 'Accounting & Cash Flow',
+    descFr: 'Consultez le grand livre de caisse, ventilez les recettes et dépenses de l’établissement.',
+    descEn: 'Review the general ledger, cash balances, expenses and revenue streams.',
+    roles: ['admin', 'accountant'],
+    priority: 13,
+  },
+  {
+    id: 'stock_inventory',
+    rubrique: 'stock',
+    path: '/stock',
+    titleFr: 'Gestion des Stocks & Matériel',
+    titleEn: 'Inventory & School Assets',
+    descFr: 'Gérez les fournitures scolaires, manuels, blouses et matériels pédagogiques.',
+    descEn: 'Manage textbooks, uniforms, stationery and classroom supplies inventory.',
+    roles: ['admin', 'accountant'],
+    priority: 14,
+  },
+  {
+    id: 'exams_management',
+    rubrique: 'exams',
+    path: '/exams',
+    titleFr: 'Examens blancs & Concours',
+    titleEn: 'Mock Exams & Competitions',
+    descFr: 'Planifiez les sessions d’examens, convocations et relevés de notes spécifiques.',
+    descEn: 'Schedule mock examination sessions, student roll calls and transcripts.',
+    roles: ['admin', 'teacher'],
+    priority: 15,
+  },
+  {
+    id: 'school_archives',
+    rubrique: 'archives',
+    path: '/archives',
+    titleFr: 'Archives & Historique',
+    titleEn: 'Archives & Historical Data',
+    descFr: 'Consultez les dossiers scolaires, bulletins et reçus des années précédentes.',
+    descEn: 'Access student records, report cards and financial statements from past academic years.',
+    roles: ['admin', 'teacher', 'surveillant', 'readonly'],
+    priority: 16,
+  },
+  {
+    id: 'audit_security',
+    rubrique: 'settings_audit',
+    path: '/settings/audit',
+    titleFr: 'Journal d’Audit & Traçabilité des Connexions',
+    titleEn: 'Audit Logs & Login Tracing',
+    descFr: 'Surveillez en direct les connexions des utilisateurs, les adresses IP et l’historique des modifications sensibles.',
+    descEn: 'Live monitor user logins, IP addresses and all critical financial/academic actions.',
+    roles: ['admin'],
+    priority: 17,
+  },
+];
+
+export const useOnboardingStore = create(
+  persist(
+    (set, get) => ({
+      completedSteps: [],
+      dismissed: false,
+      isOpen: false,
+      activeStepId: 'school_identity',
+
+      toggleStep: (stepId) => {
+        const { completedSteps } = get();
+        if (completedSteps.includes(stepId)) {
+          set({ completedSteps: completedSteps.filter((id) => id !== stepId) });
+        } else {
+          set({ completedSteps: [...completedSteps, stepId] });
+        }
+      },
+
+      markCompleted: (stepId) => {
+        const { completedSteps } = get();
+        if (!completedSteps.includes(stepId)) {
+          set({ completedSteps: [...completedSteps, stepId] });
+        }
+      },
+
+      setDismissed: (dismissed) => set({ dismissed }),
+      setIsOpen: (isOpen) => set({ isOpen }),
+      setActiveStepId: (activeStepId) => set({ activeStepId }),
+
+      resetTour: () => set({ completedSteps: [], dismissed: false, isOpen: true, activeStepId: 'school_identity' }),
+    }),
+    {
+      name: 'educore_onboarding_storage',
+    },
+  ),
+);

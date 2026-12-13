@@ -69,7 +69,11 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #FFFFFF;
+  /* Papier : blanc pur en haut, très légèrement teinté vers le bas + une
+     lueur de marque en haut à gauche pour ancrer la navigation. */
+  background:
+    radial-gradient(120% 55% at 0% 0%, rgba(37, 99, 235, 0.07) 0%, transparent 58%),
+    linear-gradient(180deg, #FFFFFF 0%, #FAFBFE 58%, #F4F7FC 100%);
   border-right: 1px solid #E2E8F0;
   box-shadow: 4px 0 24px rgba(0, 0, 0, 0.03);
 }
@@ -136,6 +140,9 @@
 }
 
 .ml-section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 0 12px;
   margin-bottom: 8px;
   color: #94A3B8;
@@ -143,6 +150,14 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+}
+
+/* Filet qui prolonge le libellé de section vers la droite */
+.ml-section-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, #E2E8F0, transparent);
 }
 
 /* Nav item */
@@ -157,27 +172,35 @@
   font-size: var(--text-sm);
   font-weight: 500;
   text-decoration: none;
-  transition: color var(--dur-sm) var(--ease-out), background var(--dur-sm);
+  transition:
+    color var(--dur-sm) var(--ease-out),
+    background var(--dur-sm),
+    transform var(--dur-md) var(--ease-out);
   cursor: pointer;
 }
 
 .ml-nav-item:hover:not(.active) {
   color: #0F172A;
   background: #F1F5F9;
+  transform: translateX(3px);
 }
 
 .ml-nav-item.active {
-  color: var(--c-primary);
+  color: #FFFFFF;
   font-weight: 600;
 }
 
-/* Active background pill */
+/* Active background pill — pilule pleine de marque : l'état actif doit
+   dominer la colonne, pas se fondre dedans. */
 .ml-nav-active-bg {
   position: absolute;
   inset: 0;
   border-radius: var(--r-md);
-  background: rgba(37, 99, 235, 0.08);
-  border: 1px solid rgba(37, 99, 235, 0.15);
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  border: none;
+  box-shadow:
+    0 10px 22px -10px rgba(37, 99, 235, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
   z-index: -1;
 }
 
@@ -192,8 +215,8 @@
 }
 
 .ml-nav-chevron {
-  color: var(--c-primary);
-  opacity: 0.8;
+  color: #FFFFFF;
+  opacity: 0.9;
 }
 
 /* User footer */
@@ -211,8 +234,9 @@
   gap: 10px;
   padding: 10px;
   border-radius: var(--r-md);
-  background: #F8FAFC;
-  border: 1px solid #E2E8F0;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.07), rgba(255, 255, 255, 0.85));
+  border: 1px solid rgba(37, 99, 235, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
 .ml-user-avatar {
@@ -251,9 +275,10 @@
   font-weight: 600;
   color: #0F172A;
   margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Nom complet : wrap au lieu d'ellipsis */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 
 .ml-user-role {
@@ -281,6 +306,29 @@
 .ml-logout-btn:hover {
   background: #FEF2F2;
   color: #B91C1C;
+}
+
+.ml-guide-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  color: #1d4ed8;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition: all var(--dur-sm) var(--ease-out);
+  cursor: pointer;
+  border: 1px solid #bfdbfe;
+  background: rgba(239, 246, 255, 0.7);
+}
+
+.ml-guide-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1e40af;
+  transform: translateY(-1px);
 }
 
 .ml-sidebar-actions {
@@ -339,7 +387,9 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  flex: 1;
+  /* Intrinsèque : basis 0 + shrink laissait 30px pour un bouton de 36px →
+     il débordait de 6px sous le cluster droit (bulbe de langue). */
+  flex: 0 0 auto;
 }
 
 .ml-menu-btn {
@@ -421,39 +471,55 @@
   flex-shrink: 0;
 }
 
-.ml-school-switch {
-  display: flex;
+/* Bouton « Installer comme app » (PWA) */
+.ml-install {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin: 0;
-  min-width: 0;
-  max-width: min(320px, 42vw);
-}
-
-.ml-school-switch select {
-  min-width: 140px;
-  max-width: 260px;
-  width: max-content;
-  border-radius: 999px;
+  gap: 6px;
   padding: 7px 12px;
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid rgba(37, 99, 235, 0.22);
-  color: #0F172A;
-  font-size: 14px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.1);
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  color: #2563EB;
+  font-size: 13px;
   font-weight: 650;
   line-height: 1.2;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.ml-school-switch select:disabled {
-  opacity: 0.85;
-  cursor: default;
+.ml-install:hover {
+  background: rgba(37, 99, 235, 0.16);
 }
 
 @media (max-width: 719px) {
-  .ml-school-switch {
+  .ml-install-label {
     display: none;
   }
+  .ml-install {
+    padding: 7px 9px;
+  }
+}
+
+/* Sélecteur école/rôle : voir components/SchoolRoleSwitcher.css */
+
+/* Nom + rôle header : wrap complet, jamais tronqués */
+.ml-header-user-info {
+  min-width: 0;
+  max-width: 220px;
+}
+
+.ml-header-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.ml-header-role {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 
 .ml-icon-btn {
@@ -491,9 +557,15 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px;
+  padding: 4px 10px 4px 4px;
   border-left: 1px solid #E2E8F0;
-  padding-left: 12px;
+  /* Fond givré : sans lui, « Administrateur » (gris) tombe sur la vague
+     bleue du swoosh — contraste ≈ 2.1, sous le seuil WCAG. */
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65);
 }
 
 .ml-header-avatar {
@@ -556,4 +628,43 @@
 .ml-search-wrap .gs-input.ml-search-input {
   padding-left: 34px;
   padding-right: 32px;
+}
+
+/* ── Mobile : le cluster droit ne doit JAMAIS recouvrir le bouton menu ──
+   Avant : 467px de contenu dans un swoosh de 360px → le bloc utilisateur
+   déborde par la gauche et rend le hamburger inclicable (hit-test dessus
+   retournait le bulbe de langue). Le bloc est masqué (déjà présent dans la
+   sidebar) et les écarts se resserrent. */
+@media (max-width: 767px) {
+  .ml-header-user {
+    display: none;
+  }
+
+  .ml-header-right {
+    gap: 6px;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .ml-header-left {
+    flex-shrink: 0;
+  }
+}
+
+/* ── Mouvement réduit : tout se fige, rien ne disparaît ── */
+@media (prefers-reduced-motion: reduce) {
+  .ml-bg-orb {
+    animation: none;
+  }
+
+  .ml-nav-item,
+  .ml-nav-item:hover:not(.active) {
+    transform: none;
+    transition: color var(--dur-sm), background var(--dur-sm);
+  }
+
+  .ml-header-shell,
+  .ml-menu-btn {
+    transition: none;
+  }
 }

@@ -22,6 +22,7 @@ function formatFcfa(n, locale = 'fr-FR') {
  *   isFirstSubscription?: boolean,
  *   allowMonthlyClassic?: boolean,
  *   annualPromoPrice?: number | null,
+ *   promoLabel?: string | null,
  *   className?: string,
  * }} props
  */
@@ -34,6 +35,7 @@ export default function PricingSelector({
   isFirstSubscription = true,
   allowMonthlyClassic = false,
   annualPromoPrice = null,
+  promoLabel = null,
   className = '',
 }) {
   const { t, i18n } = useTranslation();
@@ -128,7 +130,7 @@ export default function PricingSelector({
         </p>
         {showPromoBadge ? (
           <p className="px-sel-promo px-sel-promo--referral">
-            {t('pricingSelector.referralAnnualPromo', { amount: money(payAmount) })}
+            {promoLabel || t('pricingSelector.referralAnnualPromo', { amount: money(payAmount) })}
           </p>
         ) : null}
         {!isSandbox && current.saving > 0 ? (
@@ -147,7 +149,14 @@ export default function PricingSelector({
           </p>
         ) : null}
         {isFirstSubscription && !isSandbox ? (
-          <p className="px-sel-promo">{t('pricingSelector.firstSubPromo')}</p>
+          <div className="px-sel-welcome-banner">
+            <p className="px-sel-promo">
+              🎁 {t('pricingSelector.firstSubPromo')}
+            </p>
+            <p className="px-sel-welcome-detail">
+              {current.months} mois payés ➔ <strong>{current.months + 2} mois d&apos;accès</strong> (+2 mois gratuits offerts).
+            </p>
+          </div>
         ) : null}
         {!isFirstSubscription && !isSandbox ? (
           <p className="px-sel-hint">{t('pricingSelector.renewalNoWelcome')}</p>

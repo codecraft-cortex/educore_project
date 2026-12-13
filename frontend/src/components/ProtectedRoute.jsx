@@ -2,6 +2,7 @@ import React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isPortalRole } from '../utils/portal';
+import { AppBootLoader } from './Loading';
 
 function roleAllowed(effectiveRole, allowedRoles) {
   if (!effectiveRole || !allowedRoles) return false;
@@ -13,11 +14,7 @@ const ProtectedRoute = ({ allowedRoles, requireSchool = true }) => {
   const location = useLocation();
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
-      </div>
-    );
+    return <AppBootLoader label="Vérification de la session..." sublabel="Validation des accès et de la sécurité" />;
   }
 
   if (!user) {

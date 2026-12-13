@@ -65,11 +65,14 @@ export const registerSchool = async (payload) => {
   return data;
 };
 
-export const checkoutSubscription = async ({ plan, currency, duration_months }) => {
+export const checkoutSubscription = async ({ plan, currency, duration_months, idempotency_key }) => {
   const { data } = await api.post('/schools/subscription/checkout/', {
     plan,
     currency,
     ...(duration_months != null ? { duration_months } : {}),
+    // Idempotence : la même clé sur un retry réseau reprend la MÊME
+    // intention de paiement au lieu d'en créer une nouvelle.
+    ...(idempotency_key ? { idempotency_key } : {}),
   });
   return data;
 };

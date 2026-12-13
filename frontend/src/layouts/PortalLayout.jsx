@@ -6,6 +6,20 @@ import LanguageSelector from '../components/LanguageSelector';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import './PortalLayout.css';
 
+const PORTAL_PREFETCH = {
+  '/portal': () => import('../pages/portal/PortalDashboard'),
+  '/portal/grades': () => import('../pages/portal/PortalGrades'),
+  '/portal/attendance': () => import('../pages/portal/PortalAttendance'),
+  '/portal/payments': () => import('../pages/portal/PortalPayments'),
+  '/portal/bulletins': () => import('../pages/portal/PortalBulletins'),
+  '/portal/archives': () => import('../pages/portal/PortalArchives'),
+};
+
+function prefetchPortalRoute(path) {
+  const loader = PORTAL_PREFETCH[path];
+  if (loader) void loader();
+}
+
 const PortalLayout = () => {
   const { t } = useTranslation();
   const { languageCode, setLanguage } = useLanguagePreference();
@@ -29,11 +43,12 @@ const PortalLayout = () => {
           ) : null}
         </div>
         <nav className="portal-nav" aria-label={t('portal.navLabel')}>
-          <NavLink to="/portal" end className={navClass}>{t('portal.navHome')}</NavLink>
-          <NavLink to="/portal/grades" className={navClass}>{t('portal.navGrades')}</NavLink>
-          <NavLink to="/portal/attendance" className={navClass}>{t('portal.navAttendance')}</NavLink>
-          <NavLink to="/portal/payments" className={navClass}>{t('portal.navPayments')}</NavLink>
-          <NavLink to="/portal/bulletins" className={navClass}>{t('portal.navBulletins')}</NavLink>
+          <NavLink to="/portal" end className={navClass} onMouseEnter={() => prefetchPortalRoute('/portal')} onTouchStart={() => prefetchPortalRoute('/portal')}>{t('portal.navHome')}</NavLink>
+          <NavLink to="/portal/grades" className={navClass} onMouseEnter={() => prefetchPortalRoute('/portal/grades')} onTouchStart={() => prefetchPortalRoute('/portal/grades')}>{t('portal.navGrades')}</NavLink>
+          <NavLink to="/portal/attendance" className={navClass} onMouseEnter={() => prefetchPortalRoute('/portal/attendance')} onTouchStart={() => prefetchPortalRoute('/portal/attendance')}>{t('portal.navAttendance')}</NavLink>
+          <NavLink to="/portal/payments" className={navClass} onMouseEnter={() => prefetchPortalRoute('/portal/payments')} onTouchStart={() => prefetchPortalRoute('/portal/payments')}>{t('portal.navPayments')}</NavLink>
+          <NavLink to="/portal/bulletins" className={navClass} onMouseEnter={() => prefetchPortalRoute('/portal/bulletins')} onTouchStart={() => prefetchPortalRoute('/portal/bulletins')}>{t('portal.navBulletins')}</NavLink>
+          <NavLink to="/portal/archives" className={navClass} onMouseEnter={() => prefetchPortalRoute('/portal/archives')} onTouchStart={() => prefetchPortalRoute('/portal/archives')}>{t('portal.navArchives')}</NavLink>
         </nav>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <LanguageSelector compact value={languageCode} onChange={setLanguage} label={t('common.language')} />

@@ -1,0 +1,209 @@
+.wa-support-root {
+  position: fixed;
+  bottom: 1.25rem;
+  right: 1.25rem;
+  z-index: 9990;
+  font-family: inherit;
+}
+
+.wa-btn-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.wa-floating-btn {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #25D366 0%, #128C7E 100%);
+  color: #ffffff;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 20px -4px rgba(18, 140, 126, 0.45), 0 0 0 2px rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wa-floating-btn:hover {
+  transform: translateY(-2px) scale(1.06);
+  box-shadow: 0 12px 24px -4px rgba(18, 140, 126, 0.55), 0 0 0 3px rgba(37, 211, 102, 0.35);
+}
+
+.wa-floating-btn:active {
+  transform: translateY(0) scale(0.96);
+}
+
+.wa-dismiss-btn {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #64748b;
+  color: #ffffff;
+  border: 1px solid #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s;
+}
+
+.wa-btn-group:hover .wa-dismiss-btn {
+  opacity: 1;
+}
+
+.wa-dismiss-btn:hover {
+  background: #dc2626;
+}
+
+.wa-ping {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 10px;
+  height: 10px;
+  background: #ef4444;
+  border: 2px solid #ffffff;
+  border-radius: 9999px;
+  animation: waPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes waPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.2); }
+}
+
+.wa-support-card {
+  width: 310px;
+  background: #ffffff;
+  border-radius: 1rem;
+  box-shadow: 0 20px 40px -10px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(226, 232, 240, 0.85);
+  overflow: hidden;
+  animation: waPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes waPopIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.wa-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(135deg, #128C7E 0%, #075E54 100%);
+  color: #ffffff;
+  padding: 0.875rem 1rem;
+}
+
+.wa-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.wa-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wa-brand-name {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.wa-status-badge {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.71875rem;
+  color: #a7f3d0;
+  margin-top: 0.1rem;
+}
+
+.wa-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+}
+
+.wa-close-btn {
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.8);
+  padding: 0.3rem;
+  border-radius: 0.375rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.wa-close-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+.wa-card-body {
+  padding: 1rem;
+  background: #f8fafc;
+}
+
+.wa-message-bubble {
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  border-top-left-radius: 0.15rem;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  margin: 0;
+}
+
+.wa-card-footer {
+  padding: 0.75rem 1rem;
+  background: #ffffff;
+  border-top: 1px solid #f1f5f9;
+}
+
+.wa-chat-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: #25D366;
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 0.84375rem;
+  font-weight: 700;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 12px rgba(37, 211, 102, 0.25);
+  transition: all 0.15s ease;
+}
+
+.wa-chat-btn:hover {
+  background: #20ba59;
+  transform: translateY(-1px);
+}
+
+.wa-ext-icon {
+  opacity: 0.8;
+}

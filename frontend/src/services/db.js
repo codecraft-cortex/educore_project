@@ -93,8 +93,30 @@ export const getLocalReceipt = async (offlineUuid) => {
   return db.localReceipts.get(offlineUuid);
 };
 
+/**
+ * Un paiement local a été créé côté serveur → on retire le reçu de la
+ * file d'attente visuelle (la vraie transaction apparaît dans l'historique).
+ */
+export const markLocalReceiptSynced = async (offlineUuid) => {
+  if (!offlineUuid) return;
+  await db.localReceipts.delete(offlineUuid);
+  const row = await db.payments.get(offlineUuid);
+  if (row) {
+    await db.payments.update(offlineUuid, { status: 'synced' });
+  }
+};
+
 export const listLocalReceipts = async ({ limit = 20 } = {}) => {
-  return db.localReceipts.orderBy('createdAt').reverse().limit(limit).toArray();
+  const rows = await db.localReceipts.orderBy('createdAt').reverse().limit(limit).toArray();
+  // N'affiche que les paiements encore en attente de synchronisation
+  const pending = await getPendingActions();
+  const pendingUuids = new Set(
+    pending
+      .filter((a) => a.action === 'CREATE_PAYMENT')
+      .map((a) => a.payload?.offline_uuid)
+      .filter(Boolean),
+  );
+  return rows.filter((r) => pendingUuids.has(r.offlineUuid));
 };
 
 function mapStudentRow(s) {
@@ -166,6 +188,32 @@ export const getClassRosterOffline = async (classeId) => {
     matricule: s.matricule,
     status: 'present',
   }));
+};
+
+/**
+ * Purge immédiate du cache IndexedDB lors d'une déconnexion ou d'un changement d'école
+ * (isolation stricte des données client-side entre comptes et établissements).
+ */
+export const clearOfflineCache = async () => {
+  try {
+    await db.transaction(
+      'rw',
+      db.students,
+      db.feeTypes,
+      db.classes,
+      db.classRosters,
+      db.meta,
+      async () => {
+        await db.students.clear();
+        await db.feeTypes.clear();
+        await db.classes.clear();
+        await db.classRosters.clear();
+        await db.meta.clear();
+      },
+    );
+  } catch {
+    /* ignore if IndexedDB is unavailable */
+  }
 };
 
 async function purgeStaleCache() {
@@ -296,6 +344,7 @@ export const flushSyncQueue = async () => {
       if (item.action === 'CREATE_PAYMENT') {
         await createTransaction(item.payload);
         await markActionSynced(item.id);
+        await markLocalReceiptSynced(item.payload?.offline_uuid);
         synced += 1;
       } else if (item.action === 'BULK_ATTENDANCE') {
         await saveBulkAttendance(item.payload);
@@ -310,6 +359,7 @@ export const flushSyncQueue = async () => {
       // Already created offline (dedup) — treat as synced
       if (status === 409) {
         await markActionSynced(item.id);
+        await markLocalReceiptSynced(item.payload?.offline_uuid);
         synced += 1;
         continue;
       }

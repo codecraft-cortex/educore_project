@@ -112,6 +112,7 @@
   margin-bottom: 1rem;
 }
 
+.portal-child-select .ed-select-btn,
 .portal-child-select select {
   width: 100%;
   max-width: 320px;

@@ -170,3 +170,78 @@
 .hi-mark-all:hover {
   background: #e2e8f0;
 }
+
+/* ── États lu / non-lu ──────────────────────────────────────── */
+
+/* Pastille « non lue » à droite de l'item */
+.hi-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--c-primary, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+/* Item lu : gris foncé, sans pastille */
+.hi-item-link.is-read .hi-item-title {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.hi-item-link.is-read .hi-item-sub {
+  color: #94a3b8;
+}
+
+.hi-item-link.is-read .hi-icon {
+  opacity: 0.55;
+}
+
+.hi-item-link.is-read {
+  background: #fafcff;
+}
+
+.hi-item-link.is-read:hover {
+  background: #f1f5f9;
+}
+
+/* Bouton « marquer non lu » (visible au survol de l'item lu) */
+.hi-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+}
+
+.hi-item > .hi-item-link {
+  flex: 1;
+  min-width: 0;
+}
+
+.hi-unread-btn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: 8px 8px 0 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  color: #64748b;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.hi-item:hover .hi-unread-btn,
+.hi-unread-btn:focus-visible {
+  opacity: 1;
+}
+
+.hi-unread-btn:hover {
+  background: #eff6ff;
+  color: #2563eb;
+  border-color: #bfdbfe;
+}
