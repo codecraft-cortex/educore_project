@@ -578,6 +578,12 @@ class RenewCheckoutTests(TestCase):
         self.assertIn('checkout', response.data)
 
 
+@override_settings(
+    ALLOWED_HOSTS=['*'],
+    NOTCHPAY_PUBLIC_KEY='test_pk',
+    NOTCHPAY_HASH_KEY='test_hash',
+    FRONTEND_URL='http://localhost:5173',
+)
 class RenewIdempotencyTests(TestCase):
     """Idempotence du checkout de renouvellement : un retry réseau avec la
     même clé d'idempotence reprend la MÊME intention de paiement — jamais
