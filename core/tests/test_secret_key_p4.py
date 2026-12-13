@@ -1,11 +1,12 @@
 """
-EduCore – Tests P4 : SECRET_KEY fail-fast en production
+EduCore – Tests P4 : SECRET_KEY fail-fast + Redis obligatoire en production.
 """
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
 
 from core.security import (
     INSECURE_SECRET_KEYS,
+    ensure_prod_cache,
     ensure_secure_secret_key,
     is_insecure_secret_key,
 )
@@ -34,3 +35,21 @@ class SecretKeyProductionGuardTests(SimpleTestCase):
 
     def test_insecure_secret_allowed_during_tests(self):
         ensure_secure_secret_key('changeme-in-production', debug=False, running_tests=True)
+
+
+class ProdCacheGuardTests(SimpleTestCase):
+    def test_missing_redis_rejected_when_debug_false(self):
+        with self.assertRaises(ImproperlyConfigured) as ctx:
+            ensure_prod_cache(debug=False, running_tests=False, cache_url='')
+        self.assertIn('REDIS', str(ctx.exception).upper())
+
+    def test_redis_url_accepted(self):
+        ensure_prod_cache(
+            debug=False, running_tests=False, cache_url='redis://127.0.0.1:6379/1',
+        )
+
+    def test_missing_redis_allowed_in_debug(self):
+        ensure_prod_cache(debug=True, running_tests=False, cache_url='')
+
+    def test_missing_redis_allowed_during_tests(self):
+        ensure_prod_cache(debug=False, running_tests=True, cache_url='')

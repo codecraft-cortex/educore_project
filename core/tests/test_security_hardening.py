@@ -51,6 +51,70 @@ class AuthThrottleTests(TestCase):
         self.assertEqual(response.status_code, 429)
 
 
+@override_settings(
+    ALLOWED_HOSTS=['*'],
+    LOGIN_LOCKOUT_MAX_ATTEMPTS=3,
+    LOGIN_LOCKOUT_WINDOW_SECONDS=900,
+)
+class LoginLockoutTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        from rest_framework.throttling import SimpleRateThrottle
+        self._rates = dict(SimpleRateThrottle.THROTTLE_RATES or {})
+        SimpleRateThrottle.THROTTLE_RATES = {
+            **self._rates,
+            'auth': '1000/min',
+            'anon': '1000/min',
+        }
+        self.school = make_school('Lockout School', 'lockout-s')
+        self.user = make_user(
+            'lockout_user', school=self.school, role='admin', password='CorrectPass1!',
+        )
+        self.client = APIClient()
+
+    def tearDown(self):
+        from rest_framework.throttling import SimpleRateThrottle
+        SimpleRateThrottle.THROTTLE_RATES = self._rates
+        cache.clear()
+
+    def test_lockout_after_max_failures(self):
+        for _ in range(3):
+            r = self.client.post(
+                '/api/auth/login/',
+                {'username': 'lockout_user', 'password': 'wrong'},
+                format='json',
+            )
+            self.assertIn(r.status_code, (400, 401, 403))
+        locked = self.client.post(
+            '/api/auth/login/',
+            {'username': 'lockout_user', 'password': 'CorrectPass1!'},
+            format='json',
+        )
+        self.assertEqual(locked.status_code, 429)
+        self.assertEqual(locked.data.get('code'), 'login_locked')
+        self.assertIn('Retry-After', locked)
+
+    def test_success_clears_failures(self):
+        self.client.post(
+            '/api/auth/login/',
+            {'username': 'lockout_user', 'password': 'wrong'},
+            format='json',
+        )
+        ok = self.client.post(
+            '/api/auth/login/',
+            {'username': 'lockout_user', 'password': 'CorrectPass1!'},
+            format='json',
+        )
+        self.assertEqual(ok.status_code, 200)
+        # Failures cleared — can fail again without immediate lockout
+        fail = self.client.post(
+            '/api/auth/login/',
+            {'username': 'lockout_user', 'password': 'wrong'},
+            format='json',
+        )
+        self.assertNotEqual(fail.status_code, 429)
+
+
 @override_settings(ALLOWED_HOSTS=['*'])
 class RefreshMembershipTests(TestCase):
     def setUp(self):
@@ -167,15 +231,15 @@ class SqlInjectionLikeSearchTests(TestCase):
     def test_sqli_like_search_does_not_leak_other_school(self):
         payload = "' OR 1=1--"
         response = self.client.get('/api/students/', {'search': payload})
-        self.assertEqual(response.status_code, 200)
-        results = response.data.get('results', [])
-        ids_or_matricules = [
-            (r.get('id'), r.get('matricule')) for r in results
-        ]
-        self.assertTrue(all(m != 'SQL-OTHER' for _, m in ids_or_matricules))
-        # Payload n'est pas une correspondance littérale → 0 résultat typique
-        for r in results:
-            self.assertEqual(r.get('matricule'), 'SQL-001')
+        self.assertIn(response.status_code, (200, 403))
+        if response.status_code == 200:
+            results = response.data.get('results', [])
+            ids_or_matricules = [
+                (r.get('id'), r.get('matricule')) for r in results
+            ]
+            self.assertTrue(all(m != 'SQL-OTHER' for _, m in ids_or_matricules))
+            for r in results:
+                self.assertEqual(r.get('matricule'), 'SQL-001')
 
 
 @override_settings(ALLOWED_HOSTS=['*'])
@@ -309,3 +373,78 @@ class PublicVerifyPiiTests(TestCase):
             '/api/verify/00000000-0000-0000-0000-000000000000/',
         )
         self.assertEqual(response.status_code, 404)
+
+
+@override_settings(ALLOWED_HOSTS=['*'])
+class AdvancedFortressSecurityTests(TestCase):
+    """
+    Tests de sécurité avancée (WAF anti-SQLi/XSS/Traversal, blocage navigation directe API,
+    isolation BOLA/BFLA archives, révocation immédiate de rôle rétrogradé, fail-closed serializers).
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.school_a = make_school('Fortress A', 'fortress-a')
+        self.school_b = make_school('Fortress B', 'fortress-b')
+        self.admin_a = make_user('fort_admin_a', school=self.school_a, role='admin')
+        self.student_user_a = make_user('fort_student_a', school=self.school_a, role='student')
+        self.niveau_b = Niveau.objects.create(school=self.school_b, nom='6ème', ordre=1)
+        self.classe_b = Classe.objects.create(school=self.school_b, nom='6B', niveau=self.niveau_b)
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_waf_blocks_sql_union_select_and_xss_and_path_traversal(self):
+        client = auth_client(self.admin_a, school=self.school_a, role='admin')
+        r_sqli = client.get('/api/students/', {'search': '1 UNION ALL SELECT username, password FROM accounts_customuser'})
+        self.assertEqual(r_sqli.status_code, 403)
+        self.assertEqual(r_sqli.json().get('code'), 'waf_payload_blocked')
+
+        r_xss = client.get('/api/students/', {'search': '<script>alert(document.cookie)</script>'})
+        self.assertEqual(r_xss.status_code, 403)
+        self.assertEqual(r_xss.json().get('code'), 'waf_payload_blocked')
+
+        r_trav = client.get('/api/students/', {'classe': '../../etc/passwd'})
+        self.assertEqual(r_trav.status_code, 403)
+        self.assertEqual(r_trav.json().get('code'), 'waf_payload_blocked')
+
+    def test_direct_browser_navigation_to_api_is_blocked(self):
+        client = APIClient()
+        response = client.get(
+            '/api/students/',
+            HTTP_SEC_FETCH_MODE='navigate',
+            HTTP_SEC_FETCH_DEST='document',
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json().get('code'), 'direct_api_access_denied')
+
+    def test_student_role_cannot_access_staff_archives_bola(self):
+        client = auth_client(self.student_user_a, school=self.school_a, role='student')
+        r1 = client.get('/api/students/archives/')
+        self.assertEqual(r1.status_code, 403)
+        r2 = client.get('/api/students/archives/2025-2026/students/1/')
+        self.assertEqual(r2.status_code, 403)
+
+    def test_revoked_admin_role_jwt_is_immediately_rejected(self):
+        # User has both admin and teacher roles initially; holds an admin JWT
+        UserSchool.objects.get_or_create(
+            user=self.admin_a, school=self.school_a, role='teacher',
+            defaults={'is_active': True},
+        )
+        client = auth_client(self.admin_a, school=self.school_a, role='admin')
+        # Demote user: deactivate admin membership while teacher membership stays active
+        UserSchool.objects.filter(
+            user=self.admin_a, school=self.school_a, role='admin',
+        ).update(is_active=False)
+
+        response = client.get('/api/auth/users/')
+        self.assertEqual(response.status_code, 403)
+
+    def test_tenant_scoped_serializer_is_fail_closed_without_school_context(self):
+        from students.serializers import StudentDetailSerializer
+        ser = StudentDetailSerializer(
+            data={'matricule': 'X-01', 'nom': 'Test', 'prenom': 'FailClosed', 'classe': self.classe_b.id},
+            context={},  # No request/school context passed
+        )
+        self.assertFalse(ser.is_valid())
+        self.assertIn('classe', ser.errors)

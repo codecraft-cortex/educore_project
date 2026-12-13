@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bell, Eye, Power, RefreshCw, X } from 'lucide-react';
@@ -221,7 +222,7 @@ const SuperAdminTransactions = () => {
                     <td className="px-4 py-3">
                       {activatingId === school.id ? (
                         <div className="flex flex-col gap-2 min-w-[200px]">
-                          <select
+                          <Select
                             value={plan}
                             onChange={(e) => setPlan(e.target.value)}
                             className="bg-white border border-slate-200 text-slate-800 text-xs rounded-lg px-2 py-1.5"
@@ -234,7 +235,7 @@ const SuperAdminTransactions = () => {
                                 {planLabel(p.plan)} — {p.duration_months}m
                               </option>
                             ))}
-                          </select>
+                          </Select>
                           <div className="flex gap-2">
                             <button
                               type="button"
@@ -317,22 +318,25 @@ const SuperAdminTransactions = () => {
 
       {detailSchool ? (
         <div
-          className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
+          className="fixed inset-0 z-[80] flex justify-end bg-slate-950/75 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="sa-tx-detail-title"
           onClick={() => setDetailSchool(null)}
         >
           <div
-            className="h-full w-full max-w-lg bg-white shadow-xl border-l border-slate-200 flex flex-col"
+            className="h-full w-full max-w-lg bg-[#0B1120] shadow-2xl border-l border-slate-800 flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200">
+            <div className="flex items-start justify-between gap-3 px-6 py-5 border-b border-slate-800 bg-[#080D18]">
               <div>
-                <h2 id="sa-tx-detail-title" className="text-lg font-bold text-slate-900">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-amber-400 mb-1">
+                  PAYMENT LEDGER
+                </p>
+                <h2 id="sa-tx-detail-title" className="text-lg font-extrabold text-slate-100">
                   {t('superadmin.paymentDetails')}
                 </h2>
-                <p className="text-sm text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-400 mt-0.5 font-mono">
                   {detailSchool.name}
                   {detailSchool.subdomain ? ` · ${detailSchool.subdomain}` : ''}
                 </p>
@@ -340,20 +344,25 @@ const SuperAdminTransactions = () => {
               <button
                 type="button"
                 onClick={() => setDetailSchool(null)}
-                className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100"
+                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800 transition-colors cursor-pointer"
                 aria-label={t('common.close')}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
               {paymentsLoading ? (
-                <p className="text-sm text-slate-500">{t('superadmin.loading')}</p>
+                <p className="text-sm text-slate-400">{t('superadmin.loading')}</p>
               ) : null}
               <SaError message={paymentsError} />
               {!paymentsLoading && payments.length === 0 && !paymentsError ? (
-                <p className="text-sm text-slate-500">{t('superadmin.noPayments')}</p>
+                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-2">
+                  <p className="text-sm font-semibold text-slate-200">{t('superadmin.noPayments')}</p>
+                  <p className="text-xs text-slate-500">
+                    Les transactions NotchPay / Mobile Money de cet établissement apparaîtront ici.
+                  </p>
+                </div>
               ) : null}
               {payments.map((p) => (
                 <article

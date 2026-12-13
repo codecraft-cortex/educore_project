@@ -46,7 +46,7 @@ function IconFacebook({ size = 18 }) {
 }
 
 const SOCIALS = [
-  { id: 'whatsapp', label: 'WhatsApp', href: 'https://wa.me/237698070143', Icon: IconWhatsApp },
+  { id: 'whatsapp', label: 'WhatsApp', href: 'https://wa.me/message/JHAVLCBOVFXGI1', Icon: IconWhatsApp },
   { id: 'instagram', label: 'Instagram', href: 'https://instagram.com/educore', Icon: IconInstagram },
   { id: 'linkedin', label: 'LinkedIn', href: 'https://linkedin.com/company/educore', Icon: IconLinkedIn },
   { id: 'facebook', label: 'Facebook', href: 'https://facebook.com/educore', Icon: IconFacebook },
@@ -122,6 +122,12 @@ export function MarketingFooter() {
             <a className="lp-foot-link" href="/#plans">
               <span>{t('landing.ctaPricing')}</span>
             </a>
+            <Link className="lp-foot-link" to="/terms">
+              <span>{t('landing.navTerms', { defaultValue: 'CGU' })}</span>
+            </Link>
+            <Link className="lp-foot-link" to="/privacy">
+              <span>{t('landing.navPrivacy', { defaultValue: 'Confidentialité & Données' })}</span>
+            </Link>
           </div>
           <a className="lp-foot-link" href="mailto:contact@educore.com">
             <Mail size={17} aria-hidden="true" />

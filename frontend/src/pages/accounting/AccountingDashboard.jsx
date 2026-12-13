@@ -1,6 +1,24 @@
+import Select from '../../components/Select';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Download, Loader2, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Calendar,
+  CheckCircle2,
+  DollarSign,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Layers,
+  Loader2,
+  Plus,
+  Tag,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
 import {
   createAccountingEntry,
   deleteAccountingEntry,
@@ -9,6 +27,7 @@ import {
   fetchAccountingSummary,
 } from '../../services/accountingService';
 import { downloadBlob, formatMoney, readApiError, toLocalDateString } from '../../utils/format';
+import { InlineLoader } from '../../components/Loading';
 
 const AccountingDashboard = () => {
   const { t } = useTranslation();
@@ -17,7 +36,7 @@ const AccountingDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exportingFmt, setExportingFmt] = useState(null);
   const [form, setForm] = useState({
     kind: 'expense',
     label: '',
@@ -50,6 +69,7 @@ const AccountingDashboard = () => {
 
   const handleCreate = async (ev) => {
     ev.preventDefault();
+    if (!form.label.trim() || !form.amount) return;
     setBusy(true);
     setError('');
     try {
@@ -77,7 +97,7 @@ const AccountingDashboard = () => {
   };
 
   const handleExport = async (format) => {
-    setExporting(true);
+    setExportingFmt(format);
     setError('');
     try {
       const blob = await downloadAccountingExport(format);
@@ -86,140 +106,390 @@ const AccountingDashboard = () => {
     } catch (err) {
       setError(err?.message || await readApiError(err, t('errors.exportFailed')));
     } finally {
-      setExporting(false);
+      setExportingFmt(null);
     }
   };
 
   if (loading) {
     return (
-      <div className="flex justify-center py-20 text-slate-500">
-        <Loader2 className="w-5 h-5 animate-spin mr-2" /> {t('common.loading')}
+      <div className="flex justify-center py-24 text-slate-500">
+        <InlineLoader label={t('common.loading')} />
       </div>
     );
   }
 
+  const isProfitPositive = (summary?.profit ?? 0) >= 0;
+
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-7 max-w-6xl mx-auto pb-12">
+      {/* ── En-tête Pro SaaS ─────────────────────────────────────────── */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-slate-200/80">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">{t('accounting.title')}</h1>
-          <p className="text-sm text-gray-500">{t('accounting.lede')}</p>
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200/60 text-xs font-semibold text-blue-700 tracking-wide mb-2 uppercase">
+            <Wallet className="w-3.5 h-3.5" />
+            {t('accounting.badge', { defaultValue: 'Comptabilité & Trésorerie' })}
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            {t('accounting.title')}
+          </h1>
+          <p className="text-sm text-slate-500 mt-1 max-w-2xl">
+            {t('accounting.lede')}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {['excel', 'pdf', 'word'].map((fmt) => (
-            <button
-              key={fmt}
-              type="button"
-              disabled={exporting}
-              onClick={() => handleExport(fmt)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-sm hover:bg-slate-50 disabled:opacity-60"
-            >
-              {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-              {fmt.toUpperCase()}
-            </button>
-          ))}
+
+        {/* Boutons d'export Pro */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={Boolean(exportingFmt)}
+            onClick={() => handleExport('excel')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-sm transition-all disabled:opacity-50"
+          >
+            {exportingFmt === 'excel' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            )}
+            Excel (.xlsx)
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(exportingFmt)}
+            onClick={() => handleExport('pdf')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-sm transition-all disabled:opacity-50"
+          >
+            {exportingFmt === 'pdf' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+            ) : (
+              <FileText className="w-3.5 h-3.5 text-rose-600" />
+            )}
+            PDF
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(exportingFmt)}
+            onClick={() => handleExport('word')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-sm transition-all disabled:opacity-50"
+          >
+            {exportingFmt === 'word' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            ) : (
+              <Download className="w-3.5 h-3.5 text-blue-600" />
+            )}
+            Word
+          </button>
         </div>
       </div>
 
-      {error ? <p className="text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2">{error}</p> : null}
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs text-slate-500">{t('accounting.income')}</p>
-          <p className="text-xl font-bold text-emerald-700">{formatMoney(summary?.income)}</p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs text-slate-500">{t('accounting.expense')}</p>
-          <p className="text-xl font-bold text-rose-700">{formatMoney(summary?.expense)}</p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <p className="text-xs text-slate-500">{t('accounting.profit')}</p>
-          <p className="text-xl font-bold text-primary">{formatMoney(summary?.profit)}</p>
-        </div>
-      </div>
-
-      {summary?.breakdown ? (
-        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm text-slate-600 grid sm:grid-cols-2 gap-2">
-          <p>{t('accounting.feesAndSales')}: {formatMoney(summary.breakdown.fees_and_sales)}</p>
-          <p>{t('accounting.payroll')}: {formatMoney(summary.breakdown.payroll)}</p>
-          <p>{t('accounting.manualIncome')}: {formatMoney(summary.breakdown.manual_income)}</p>
-          <p>{t('accounting.manualExpense')}: {formatMoney(summary.breakdown.manual_expense)}</p>
+      {error ? (
+        <div className="rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-700 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
+          {error}
         </div>
       ) : null}
 
-      <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-        <h2 className="font-semibold text-gray-900">{t('accounting.addEntry')}</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <select
-            value={form.kind}
-            onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          >
-            <option value="income">{t('accounting.income')}</option>
-            <option value="expense">{t('accounting.expense')}</option>
-          </select>
-          <input
-            required
-            type="date"
-            value={form.entry_date}
-            onChange={(e) => setForm((f) => ({ ...f, entry_date: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          />
-          <input
-            required
-            placeholder={t('accounting.label')}
-            value={form.label}
-            onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          />
-          <input
-            required
-            type="number"
-            min="0"
-            step="1"
-            placeholder={t('accounting.amount')}
-            value={form.amount}
-            onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          />
-          <input
-            placeholder={t('accounting.category')}
-            value={form.category}
-            onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm sm:col-span-2"
-          />
+      {/* ── 3 Grandes Cartes KPI SaaS ───────────────────────────────── */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+        {/* Recettes */}
+        <div className="relative overflow-hidden rounded-2xl bg-white border border-emerald-100 p-5 shadow-sm shadow-emerald-500/5 transition-all hover:shadow-md">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              {t('accounting.income')}
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <ArrowDownLeft className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-emerald-600 tracking-tight">
+            {formatMoney(summary?.income || 0)}
+          </div>
+          <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+            {t('accounting.incomeSub', { defaultValue: 'Encaissements scolaires et recettes diverses' })}
+          </p>
         </div>
-        <button
-          type="submit"
-          disabled={busy}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-sm font-medium disabled:opacity-60"
-        >
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-          {t('common.save')}
-        </button>
-      </form>
 
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-100 font-semibold">{t('accounting.manualEntries')}</div>
-        <ul className="divide-y divide-slate-100">
-          {entries.map((e) => (
-            <li key={e.id} className="px-4 py-3 flex items-center justify-between gap-3 text-sm">
-              <div>
-                <p className="font-medium text-gray-900">{e.label}</p>
-                <p className="text-slate-500">
-                  {e.entry_date} · {e.kind_display} · {formatMoney(e.amount)}
-                  {e.category ? ` · ${e.category}` : ''}
-                </p>
-              </div>
-              <button type="button" onClick={() => handleDelete(e.id)} className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg">
-                <Trash2 className="w-4 h-4" />
+        {/* Dépenses */}
+        <div className="relative overflow-hidden rounded-2xl bg-white border border-rose-100 p-5 shadow-sm shadow-rose-500/5 transition-all hover:shadow-md">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              {t('accounting.expense')}
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <ArrowUpRight className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-rose-600 tracking-tight">
+            {formatMoney(summary?.expense || 0)}
+          </div>
+          <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block" />
+            {t('accounting.expenseSub', { defaultValue: 'Paies, charges de fonctionnement et achats' })}
+          </p>
+        </div>
+
+        {/* Bénéfice / Résultat */}
+        <div className={`relative overflow-hidden rounded-2xl bg-white border ${
+          isProfitPositive ? 'border-blue-100 shadow-blue-500/5' : 'border-amber-100 shadow-amber-500/5'
+        } p-5 shadow-sm transition-all hover:shadow-md`}>
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              {t('accounting.profit')}
+            </span>
+            <div className={`w-9 h-9 rounded-xl ${
+              isProfitPositive ? 'bg-blue-50 text-blue-600' : 'bg-amber-50 text-amber-600'
+            } flex items-center justify-center`}>
+              {isProfitPositive ? <TrendingUp className="w-5 h-5" /> : <TrendingDown className="w-5 h-5" />}
+            </div>
+          </div>
+          <div className={`text-2xl sm:text-3xl font-extrabold tracking-tight ${
+            isProfitPositive ? 'text-blue-600' : 'text-amber-600'
+          }`}>
+            {formatMoney(summary?.profit || 0)}
+          </div>
+          <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
+            <span className={`w-1.5 h-1.5 rounded-full ${
+              isProfitPositive ? 'bg-blue-500' : 'bg-amber-500'
+            } inline-block`} />
+            {t('accounting.profitSub', { defaultValue: "Solde net d'exploitation actuel" })}
+          </p>
+        </div>
+      </div>
+
+      {/* ── Ventilation détaillée des flux ──────────────────────────── */}
+      {summary?.breakdown ? (
+        <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-50/80 via-white to-blue-50/30 p-5 shadow-sm">
+          <div className="flex items-center gap-2 mb-3.5">
+            <Layers className="w-4 h-4 text-blue-600" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              {t('accounting.cashflowBreakdown', { defaultValue: 'Ventilation des flux de trésorerie' })}
+            </h3>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-xs text-slate-500 font-medium">{t('accounting.feesAndSales')}</p>
+              <p className="text-base font-bold text-slate-800 mt-1">
+                {formatMoney(summary.breakdown.fees_and_sales || 0)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-xs text-slate-500 font-medium">{t('accounting.payroll')}</p>
+              <p className="text-base font-bold text-slate-800 mt-1">
+                {formatMoney(summary.breakdown.payroll || 0)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-xs text-slate-500 font-medium">{t('accounting.manualIncome')}</p>
+              <p className="text-base font-bold text-emerald-600 mt-1">
+                {formatMoney(summary.breakdown.manual_income || 0)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-xs text-slate-500 font-medium">{t('accounting.manualExpense')}</p>
+              <p className="text-base font-bold text-rose-600 mt-1">
+                {formatMoney(summary.breakdown.manual_expense || 0)}
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ── Deux colonnes : Saisie écriture + Journal des écritures ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Formulaire de saisie d'écriture */}
+        <form
+          onSubmit={handleCreate}
+          className="lg:col-span-5 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-sm space-y-4"
+        >
+          <div className="border-b border-slate-100 pb-3">
+            <h2 className="font-bold text-slate-900 text-base flex items-center gap-2">
+              <Plus className="w-4 h-4 text-primary" />
+              {t('accounting.addEntry')}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {t('accounting.addEntrySub', { defaultValue: "Enregistrez manuellement une recette ou une charge d'exploitation." })}
+            </p>
+          </div>
+
+          {/* Toggle Type d'écriture (Recette / Dépense) */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              {t('accounting.operationType', { defaultValue: "Type d'opération" })}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setForm((f) => ({ ...f, kind: 'expense' }))}
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 ${
+                  form.kind === 'expense'
+                    ? 'bg-rose-50 border-rose-300 text-rose-700 shadow-2xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                {t('accounting.expense')}
               </button>
-            </li>
-          ))}
-          {!entries.length ? (
-            <li className="px-4 py-8 text-center text-slate-400 text-sm">{t('accounting.noEntries')}</li>
-          ) : null}
-        </ul>
+              <button
+                type="button"
+                onClick={() => setForm((f) => ({ ...f, kind: 'income' }))}
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 ${
+                  form.kind === 'income'
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700 shadow-2xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5" />
+                {t('accounting.income')}
+              </button>
+            </div>
+          </div>
+
+          {/* Libellé & Montant */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {t('accounting.label')} *
+            </label>
+            <input
+              required
+              placeholder={t('accounting.labelPlaceholder', { defaultValue: 'Ex: Achat fournitures bureau, Donateur...' })}
+              value={form.label}
+              onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-slate-400"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('accounting.amount')} (FCFA) *
+              </label>
+              <input
+                required
+                type="number"
+                min="1"
+                step="1"
+                placeholder="Ex: 50000"
+                value={form.amount}
+                onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-slate-400 placeholder:font-normal"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t('accounting.operationDate', { defaultValue: "Date d'opération" })} *
+              </label>
+              <input
+                required
+                type="date"
+                value={form.entry_date}
+                onChange={(e) => setForm((f) => ({ ...f, entry_date: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-slate-700"
+              />
+            </div>
+          </div>
+
+          {/* Catégorie */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {t('accounting.category')} ({t('common.optional', { defaultValue: 'optionnel' })})
+            </label>
+            <input
+              placeholder={t('accounting.categoryPlaceholder', { defaultValue: 'Ex: Maintenance, Événement, Don...' })}
+              value={form.category}
+              onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all placeholder:text-slate-400"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={busy || !form.label.trim() || !form.amount}
+            className="w-full mt-2 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-md shadow-blue-600/25 transition-all disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+            {t('accounting.saveEntry', { defaultValue: "Enregistrer l'écriture" })}
+          </button>
+        </form>
+
+        {/* Journal des écritures */}
+        <div className="lg:col-span-7 rounded-2xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h2 className="font-bold text-slate-900 text-base">
+                {t('accounting.manualEntries')}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {entries.length} {t('accounting.operationsRecorded', { defaultValue: 'opération(s) enregistrée(s)' })}
+              </p>
+            </div>
+            <span className="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-medium">
+              {t('accounting.liveHistory', { defaultValue: 'Historique en direct' })}
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
+            {entries.map((e) => {
+              const isInc = e.kind === 'income';
+              return (
+                <div
+                  key={e.id}
+                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                        isInc ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'
+                      }`}
+                    >
+                      {isInc ? <ArrowDownLeft className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 text-sm truncate">
+                        {e.label}
+                      </p>
+                      <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3 h-3 text-slate-400" />
+                          {e.entry_date}
+                        </span>
+                        {e.category ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-medium">
+                            <Tag className="w-2.5 h-2.5 text-slate-400" />
+                            {e.category}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 flex-shrink-0">
+                    <span
+                      className={`text-sm font-bold ${
+                        isInc ? 'text-emerald-600' : 'text-rose-600'
+                      }`}
+                    >
+                      {isInc ? '+' : '-'}{formatMoney(e.amount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(e.id)}
+                      title={t('common.delete')}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {!entries.length ? (
+              <div className="px-5 py-12 text-center text-slate-400 text-sm">
+                <Wallet className="w-10 h-10 text-slate-300 mx-auto mb-2 opacity-60" />
+                {t('accounting.noEntries')}
+              </div>
+            ) : null}
+          </div>
+        </div>
       </div>
     </div>
   );

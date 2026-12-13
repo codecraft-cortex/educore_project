@@ -1,6 +1,23 @@
+import Select from '../../components/Select';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Plus, Trash2, X, Pencil } from 'lucide-react';
+import {
+  Calendar,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  GraduationCap,
+  Loader2,
+  MapPin,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
 import { fetchClassesList } from '../../services/classesService';
 import { fetchMatieres, fetchSchoolAcademicYears } from '../../services/academicService';
 import { fetchSchoolUsers } from '../../services/authService';
@@ -14,6 +31,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { downloadBlob } from '../../utils/format';
 import ExportMenu from '../../components/ExportMenu';
+import { InlineLoader } from '../../components/Loading';
 
 const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
@@ -38,6 +56,16 @@ const toTimeInput = (value) => {
   const s = String(value);
   return s.length >= 5 ? s.slice(0, 5) : s;
 };
+
+const SUBJECT_COLORS = [
+  'border-blue-200 bg-blue-50/60 text-blue-900',
+  'border-emerald-200 bg-emerald-50/60 text-emerald-900',
+  'border-purple-200 bg-purple-50/60 text-purple-900',
+  'border-amber-200 bg-amber-50/60 text-amber-900',
+  'border-indigo-200 bg-indigo-50/60 text-indigo-900',
+  'border-rose-200 bg-rose-50/60 text-rose-900',
+  'border-teal-200 bg-teal-50/60 text-teal-900',
+];
 
 const ExamCalendar = () => {
   const { t } = useTranslation();
@@ -195,12 +223,24 @@ const ExamCalendar = () => {
       }
     } catch (err) {
       const data = err?.response?.data;
-      const conflictMsg = Array.isArray(data?.conflicts)
-        ? data.conflicts[0]?.message
-        : null;
+      const conflicts = Array.isArray(data?.conflicts) ? data.conflicts : [];
+      let localizedMsg = null;
+      if (conflicts.length > 0) {
+        const c = conflicts[0];
+        if (c.code === 'CLASS_BUSY' || c.type === 'classe') {
+          const cName = c.classe || classes.find((cl) => String(cl.id) === String(form.classe))?.nom || '';
+          localizedMsg = t('exams.conflictClassBusy', { className: cName, defaultValue: c.message });
+        } else if (c.code === 'TEACHER_BUSY' || c.type === 'enseignant') {
+          localizedMsg = t('exams.conflictTeacherBusy', {
+            className: c.classe || '',
+            subject: c.matiere || '',
+            defaultValue: c.message,
+          });
+        }
+      }
       setFormError(
-        data?.non_field_errors?.[0]
-        || conflictMsg
+        localizedMsg
+        || data?.non_field_errors?.[0]
         || data?.detail
         || data?.error
         || (typeof data === 'object' ? Object.values(data).flat?.()?.[0] : null)
@@ -247,67 +287,84 @@ const ExamCalendar = () => {
   if (loading) {
     return (
       <div className="flex justify-center py-20 text-gray-500">
-        <Loader2 className="w-5 h-5 mr-2 animate-spin" /> {t('common.loading')}
+        <InlineLoader label={t('common.loading')} />
       </div>
     );
   }
 
-  const renderSlotCard = (s, compact = false) => (
-    <div
-      key={s.id}
-      className={`rounded-lg border border-primary/20 bg-primary/5 p-2 text-xs group relative ${canWrite ? 'cursor-pointer hover:border-primary/40' : ''}`}
-      onClick={() => canWrite && openForm(s.jour, s)}
-      onKeyDown={(e) => {
-        if (canWrite && (e.key === 'Enter' || e.key === ' ')) openForm(s.jour, s);
-      }}
-      role={canWrite ? 'button' : undefined}
-      tabIndex={canWrite ? 0 : undefined}
-    >
-      <p className="font-semibold text-gray-900">{s.matiere_nom}</p>
-      <p className="text-gray-500">{s.enseignant_nom || t('common.notAssigned')}</p>
-      <p className="text-gray-500">
-        {toTimeInput(s.heure_debut)}–{toTimeInput(s.heure_fin)}
-        {' · '}
-        {s.salle_nom || selectedClassName || s.classe_nom}
-      </p>
-      {canWrite && !compact ? (
-        <div className="absolute top-1 right-1 flex gap-0.5 opacity-0 group-hover:opacity-100">
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); openForm(s.jour, s); }}
-            className="p-0.5 text-primary hover:bg-primary/10 rounded"
-            aria-label={t('common.edit')}
-          >
-            <Pencil className="w-3 h-3" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); handleDelete(s.id); }}
-            className="p-0.5 text-rose-500 hover:bg-rose-50 rounded"
-            aria-label={t('common.delete')}
-          >
-            <Trash2 className="w-3 h-3" />
-          </button>
+  const renderSlotCard = (s, compact = false) => {
+    const colorIdx = (s.matiere || s.id || 0) % SUBJECT_COLORS.length;
+    const colorClass = SUBJECT_COLORS[colorIdx];
+
+    return (
+      <div
+        key={s.id}
+        className={`rounded-xl border p-2.5 text-xs group relative shadow-2xs transition-all ${colorClass} ${
+          canWrite ? 'cursor-pointer hover:shadow-md hover:scale-[1.01]' : ''
+        }`}
+        onClick={() => canWrite && openForm(s.jour, s)}
+        onKeyDown={(e) => {
+          if (canWrite && (e.key === 'Enter' || e.key === ' ')) openForm(s.jour, s);
+        }}
+        role={canWrite ? 'button' : undefined}
+        tabIndex={canWrite ? 0 : undefined}
+      >
+        <p className="font-bold text-slate-900 line-clamp-1">{s.matiere_nom}</p>
+        <div className="flex items-center gap-1.5 text-slate-600 font-medium mt-1">
+          <Clock size={11} className="shrink-0 text-slate-400" />
+          <span>{toTimeInput(s.heure_debut)} – {toTimeInput(s.heure_fin)}</span>
         </div>
-      ) : null}
-    </div>
-  );
+        <p className="text-[11px] text-slate-500 mt-1 line-clamp-1">
+          {s.enseignant_nom || t('common.notAssigned')}
+        </p>
+
+        {canWrite && !compact ? (
+          <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-white/90 rounded-lg p-0.5 shadow-sm">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); openForm(s.jour, s); }}
+              className="p-1 text-primary hover:bg-primary/10 rounded"
+              aria-label={t('common.edit')}
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); handleDelete(s.id); }}
+              className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+              aria-label={t('common.delete')}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {/* ── En-tête Pro SaaS ─────────────────────────────────────────── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">{t('exams.timetableTitle')}</h1>
-          <p className="text-sm text-gray-500">{t('exams.timetableLede')}</p>
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/60 text-[11px] font-semibold text-blue-700 tracking-wide uppercase mb-1">
+            <Calendar className="w-3 h-3" />
+            {t('exams.timetableBadge', { defaultValue: 'Planification Académique & Grille Hebdomadaire' })}
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            {t('exams.timetableTitle')}
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">{t('exams.timetableLede')}</p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           {canWrite ? (
             <button
               type="button"
               onClick={() => openForm(0)}
-              className="inline-flex items-center px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium shadow-sm hover:bg-primary-hover"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-hover shadow-sm shadow-primary/20 transition-all"
             >
-              <Plus className="w-4 h-4 mr-2" /> {t('exams.addSlot')}
+              <Plus className="w-4 h-4" /> {t('exams.addSlot')}
             </button>
           ) : null}
           <ExportMenu
@@ -323,78 +380,114 @@ const ExamCalendar = () => {
         </div>
       </div>
 
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-
-      <div className="glass-light p-4 rounded-xl flex flex-wrap gap-4 items-end">
-        <div>
-          <label className="block text-sm font-medium mb-1">{t('common.class')}</label>
-          <select
-            value={classeId}
-            onChange={(e) => setClasseId(e.target.value)}
-            className="px-3 py-2 border rounded-lg text-sm bg-white min-w-[10rem]"
-          >
-            {classes.length === 0 ? <option value="">{t('exams.noClasses')}</option> : null}
-            {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
-          </select>
+      {error && (
+        <div className="rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-700 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
+          {error}
         </div>
-        {selectedClassName ? (
-          <p className="text-sm text-gray-500 pb-2">
-            {t('exams.roomIsClass', { name: selectedClassName })}
-          </p>
-        ) : null}
+      )}
+
+      {/* ── Sélecteur de classe & Salle de rattachement ──────────────── */}
+      <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm flex flex-wrap gap-4 items-center justify-between">
+        <div className="flex flex-wrap items-center gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
+              {t('common.class')}
+            </label>
+            <Select
+              value={classeId}
+              onChange={(e) => setClasseId(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800 min-w-[12rem] focus:outline-none focus:ring-2 focus:ring-primary/20"
+            >
+              {classes.length === 0 ? <option value="">{t('exams.noClasses')}</option> : null}
+              {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
+            </Select>
+          </div>
+          {selectedClassName && (
+            <div className="pt-4 text-xs text-slate-500 flex items-center gap-1.5">
+              <MapPin size={14} className="text-primary" />
+              <span>{t('exams.roomIsClass', { name: selectedClassName })}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="text-xs text-slate-400 font-medium">
+          {slots.length} {t('exams.slotsScheduled', { defaultValue: 'créneau(x) programmé(s)' })}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-4">
-        {DAY_KEYS.map((key, idx) => (
-          <div
-            key={key}
-            className="glass-light rounded-xl p-3 min-h-[180px] cursor-pointer hover:ring-1 hover:ring-primary/30 transition"
-            onClick={() => openDayDetail(idx)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') openDayDetail(idx);
-            }}
-            role="button"
-            tabIndex={0}
-          >
-            <div className="flex items-center justify-between mb-3">
-              <p className="text-xs font-bold uppercase text-gray-500">{t(`exams.days.${key}`)}</p>
-              {canWrite && classeId ? (
+      {/* ── Grille de la semaine (Lundi - Samedi) ─────────────────────── */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+        {DAY_KEYS.map((key, idx) => {
+          const daySlots = byDay[idx] || [];
+          return (
+            <div
+              key={key}
+              className="bg-white border border-slate-200/90 rounded-2xl p-3.5 min-h-[220px] shadow-sm flex flex-col justify-between hover:border-slate-300 transition-colors"
+            >
+              <div>
+                <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                    {t(`exams.days.${key}`)}
+                  </p>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-full">
+                      {daySlots.length}
+                    </span>
+                    {canWrite && classeId ? (
+                      <button
+                        type="button"
+                        onClick={() => openForm(idx)}
+                        className="text-primary hover:bg-primary/10 rounded-lg p-1 transition-colors"
+                        title={t('exams.addSlot')}
+                        aria-label={t('exams.addSlot')}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {daySlots.map((s) => renderSlotCard(s))}
+                  {daySlots.length === 0 && (
+                    <div className="py-8 text-center text-[11px] text-slate-300">
+                      {t('exams.noSlots')}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {daySlots.length > 3 && (
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); openForm(idx); }}
-                  className="text-primary hover:bg-primary/10 rounded p-0.5"
-                  title={t('exams.addSlot')}
-                  aria-label={t('exams.addSlot')}
+                  onClick={() => openDayDetail(idx)}
+                  className="mt-2 text-[11px] font-semibold text-primary hover:underline text-center w-full"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  Voir tous ({daySlots.length})
                 </button>
-              ) : null}
-            </div>
-            <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
-              {(byDay[idx] || []).map((s) => renderSlotCard(s))}
-              {(byDay[idx] || []).length === 0 && (
-                <p className="text-xs text-gray-400">{t('exams.noSlots')}</p>
               )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
+      {/* ── Modal détail journée ─────────────────────────────────────── */}
       {dayDetail !== null ? (
-        <div className="fixed inset-0 z-[10035] flex items-center justify-center p-4 bg-slate-900/40" onClick={() => setDayDetail(null)}>
-          <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl border border-slate-200 p-5 max-h-[80vh] overflow-y-auto" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="flex items-center justify-between mb-4">
+        <div className="fixed inset-0 z-[10035] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs" onClick={() => setDayDetail(null)}>
+          <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl border border-slate-200 p-6 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
               <div>
-                <h2 className="text-lg font-bold text-gray-900">{t(`exams.days.${DAY_KEYS[dayDetail]}`)}</h2>
-                <p className="text-sm text-gray-500">{selectedClassName}</p>
+                <h2 className="text-base font-bold text-slate-900">{t(`exams.days.${DAY_KEYS[dayDetail]}`)}</h2>
+                <p className="text-xs text-slate-500">{selectedClassName}</p>
               </div>
               <button type="button" onClick={() => setDayDetail(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label={t('common.close')}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-2 mb-4">
+            <div className="space-y-2.5 mb-4">
               {(byDay[dayDetail] || []).length === 0 ? (
-                <p className="text-sm text-gray-400">{t('exams.noSlots')}</p>
+                <p className="text-sm text-slate-400 py-6 text-center">{t('exams.noSlots')}</p>
               ) : (
                 (byDay[dayDetail] || []).map((s) => renderSlotCard(s, true))
               )}
@@ -403,7 +496,7 @@ const ExamCalendar = () => {
               <button
                 type="button"
                 onClick={() => { setDayDetail(null); openForm(dayDetail); }}
-                className="w-full inline-flex justify-center items-center gap-2 rounded-xl bg-primary text-white py-2.5 text-sm font-medium"
+                className="w-full inline-flex justify-center items-center gap-2 rounded-xl bg-primary text-white py-2.5 text-sm font-semibold hover:bg-primary-hover shadow-sm transition-all"
               >
                 <Plus className="w-4 h-4" /> {t('exams.addSlot')}
               </button>
@@ -412,82 +505,94 @@ const ExamCalendar = () => {
         </div>
       ) : null}
 
+      {/* ── Modal Ajouter / Modifier un créneau ──────────────────────── */}
       {showForm ? (
-        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/40" onClick={() => setShowForm(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-gray-900">
+        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs" onClick={() => setShowForm(false)}>
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-6" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-900">
                 {form.id ? t('exams.editSlot') : t('exams.addSlot')}
               </h2>
               <button type="button" onClick={() => setShowForm(false)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label={t('common.close')}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {formError ? <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div> : null}
-            <form onSubmit={handleSave} className="space-y-3">
+            {formError ? <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">{formError}</div> : null}
+            <form onSubmit={handleSave} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.class')}</label>
-                <select required value={form.classe} onChange={(e) => setForm((f) => ({ ...f, classe: e.target.value, matiere: '' }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.class')}</label>
+                <Select required value={form.classe} onChange={(e) => setForm((f) => ({ ...f, classe: e.target.value, matiere: '' }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
                   <option value="">{t('common.select')}</option>
                   {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
-                </select>
+                </Select>
               </div>
+
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('exams.roomLabel')}</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={classes.find((c) => String(c.id) === String(form.classe))?.nom || selectedClassName || '—'}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-gray-700"
-                />
-                <p className="mt-1 text-[11px] text-slate-400">{t('exams.roomHint')}</p>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.subject')}</label>
-                <select required value={form.matiere} onChange={(e) => setForm((f) => ({ ...f, matiere: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.subject')}</label>
+                <Select required value={form.matiere} onChange={(e) => setForm((f) => ({ ...f, matiere: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
                   <option value="">{t('common.select')}</option>
-                  {matieresForClasse.map((m) => <option key={m.id} value={m.id}>{m.nom}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.teacher')}</label>
-                <select value={form.enseignant} onChange={(e) => setForm((f) => ({ ...f, enseignant: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
-                  <option value="">{t('common.notAssigned')}</option>
-                  {teachers.map((u) => <option key={u.id} value={u.id}>{teacherLabel(u)}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('exams.day')}</label>
-                <select value={form.jour} onChange={(e) => setForm((f) => ({ ...f, jour: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
-                  {DAY_KEYS.map((k, i) => (
-                    <option key={k} value={i}>{t(`exams.days.${k}`)}</option>
+                  {matieresForClasse.map((m) => (
+                    <option key={m.id} value={m.id}>{m.nom} {m.code ? `(${m.code})` : ''}</option>
                   ))}
-                </select>
+                </Select>
               </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.teacher')}</label>
+                <Select value={form.enseignant} onChange={(e) => setForm((f) => ({ ...f, enseignant: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                  <option value="">{t('common.notAssigned')}</option>
+                  {teachers.map((u) => (
+                    <option key={u.id} value={u.id}>{teacherLabel(u)}</option>
+                  ))}
+                </Select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.day', 'Day')}</label>
+                <Select value={form.jour} onChange={(e) => setForm((f) => ({ ...f, jour: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                  {DAY_KEYS.map((k, i) => (
+                    <option key={k} value={String(i)}>{t(`exams.days.${k}`)}</option>
+                  ))}
+                </Select>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.startTime')}</label>
-                  <input required type="time" step="60" value={form.heure_debut} onChange={(e) => setForm((f) => ({ ...f, heure_debut: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.startTime')}</label>
+                  <input
+                    required
+                    type="time"
+                    value={form.heure_debut}
+                    onChange={(e) => setForm((f) => ({ ...f, heure_debut: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.endTime')}</label>
-                  <input required type="time" step="60" value={form.heure_fin} onChange={(e) => setForm((f) => ({ ...f, heure_fin: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.endTime')}</label>
+                  <input
+                    required
+                    type="time"
+                    value={form.heure_fin}
+                    onChange={(e) => setForm((f) => ({ ...f, heure_fin: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                  />
                 </div>
               </div>
-              <p className="text-[11px] text-slate-400">{t('exams.adjacentSlotsHint')}</p>
-              <div className="flex gap-2">
-                {form.id && canWrite ? (
-                  <button
-                    type="button"
-                    onClick={() => { handleDelete(form.id); setShowForm(false); }}
-                    className="flex-1 inline-flex justify-center items-center gap-2 rounded-xl border border-rose-200 text-rose-600 py-2.5 text-sm font-medium hover:bg-rose-50"
-                  >
-                    <Trash2 className="w-4 h-4" /> {t('common.delete')}
-                  </button>
-                ) : null}
-                <button type="submit" disabled={busy} className="flex-1 inline-flex justify-center items-center gap-2 rounded-xl bg-primary text-white py-2.5 text-sm font-medium disabled:opacity-60">
-                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                  {t('common.save')}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-sm disabled:opacity-50"
+                >
+                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : t('common.save')}
                 </button>
               </div>
             </form>

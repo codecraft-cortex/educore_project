@@ -39,6 +39,15 @@ class DashboardView(APIView):
             'super_admin' if getattr(user, 'role', None) == 'super_admin' else None
         )
 
+        if role in ('student', 'parent'):
+            return Response(
+                {
+                    "error": "Utilisez le portail parent/élève.",
+                    "code": "portal_only",
+                },
+                status=403,
+            )
+
         if _is_platform_admin(user) or role == 'admin':
             data = get_admin_dashboard(school)
         elif role == 'accountant':
@@ -48,11 +57,15 @@ class DashboardView(APIView):
         elif role == 'surveillant':
             data = get_teacher_dashboard(school, user)
             data['role'] = 'surveillant'
-        else:
-            # Lecture seule → version légère
+        elif role == 'readonly':
             data = get_admin_dashboard(school)
             data.pop('creances', None)
             data.pop('alertes', None)
+        else:
+            return Response(
+                {"error": "Rôle non autorisé pour ce dashboard.", "code": "role_forbidden"},
+                status=403,
+            )
 
         return Response(data)
 

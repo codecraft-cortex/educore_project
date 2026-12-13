@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -322,7 +323,7 @@ const StudentForm = () => {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.gender')}</label>
-              <select
+              <Select
                 name="sexe"
                 value={formData.sexe}
                 onChange={handleChange}
@@ -332,7 +333,7 @@ const StudentForm = () => {
                 <option value="">{t('common.select')}</option>
                 <option value="M">{t('common.male')}</option>
                 <option value="F">{t('common.female')}</option>
-              </select>
+              </Select>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.birthPlace')}</label>
@@ -357,7 +358,7 @@ const StudentForm = () => {
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 {t('students.educationSystem')}
               </label>
-              <select
+              <Select
                 name="education_system"
                 value={formData.education_system}
                 onChange={handleChange}
@@ -368,14 +369,14 @@ const StudentForm = () => {
                 <option value="">{t('common.select')}</option>
                 <option value="fr">{t('settings.systemFr')}</option>
                 <option value="en">{t('settings.systemEn')}</option>
-              </select>
+              </Select>
             </div>
             {formData.education_system === 'fr' ? (
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   {t('students.track')}
                 </label>
-                <select
+                <Select
                   name="track"
                   value={formData.track}
                   onChange={handleChange}
@@ -385,12 +386,12 @@ const StudentForm = () => {
                 >
                   <option value="general">{t('students.trackGeneral')}</option>
                   <option value="technical">{t('students.trackTechnical')}</option>
-                </select>
+                </Select>
               </div>
             ) : null}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.class')}</label>
-              <select
+              <Select
                 name="classe"
                 value={formData.classe}
                 onChange={handleChange}
@@ -409,7 +410,7 @@ const StudentForm = () => {
                     </option>
                   );
                 })}
-              </select>
+              </Select>
               {filteredClasses.length === 0 ? (
                 <p className="mt-1 text-xs text-gray-500">
                   {t('students.noActiveClasses')}
@@ -426,7 +427,7 @@ const StudentForm = () => {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.status')}</label>
-              <select
+              <Select
                 name="status"
                 value={formData.status}
                 onChange={handleChange}
@@ -437,7 +438,7 @@ const StudentForm = () => {
                 <option value="inactive">{t('common.inactive')}</option>
                 <option value="transferred">{t('students.statusTransferred')}</option>
                 <option value="graduated">{t('students.statusGraduated')}</option>
-              </select>
+              </Select>
             </div>
             <div className="flex items-center gap-2 md:col-span-2">
               <input

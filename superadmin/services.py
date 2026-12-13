@@ -75,15 +75,19 @@ def get_global_stats():
     )
 
     # ── Plans par offre (durée + montant) ─────
+    def _fmt_fcfa(amount):
+        return f'{int(amount):,} FCFA'.replace(',', ' ')
+
     OFFER_LABELS = {
-        (1, CLASSIC_PRICES[1]): 'Classique 1 mois — 20 000 FCFA',
-        (3, CLASSIC_PRICES[3]): 'Classique 3 mois — 54 000 FCFA',
-        (6, CLASSIC_PRICES[6]): 'Classique 6 mois — 96 000 FCFA',
-        (9, CLASSIC_PRICES[9]): 'Classique 9 mois — 135 000 FCFA',
-        (12, CLASSIC_PRICES[12]): 'Classique annuel — 120 000 FCFA',
-        (12, REFERRAL_ANNUAL_PRICE): 'Bonus annuel — 100 000 FCFA',
-        (1, SANDBOX_PRICE): 'Sandbox — 100 FCFA',
+        (months, price): (
+            f'Classique annuel — {_fmt_fcfa(price)}'
+            if months == 12
+            else f'Classique {months} mois — {_fmt_fcfa(price)}'
+        )
+        for months, price in CLASSIC_PRICES.items()
     }
+    OFFER_LABELS[(12, REFERRAL_ANNUAL_PRICE)] = f'Bonus annuel — {_fmt_fcfa(REFERRAL_ANNUAL_PRICE)}'
+    OFFER_LABELS[(1, SANDBOX_PRICE)] = f'Sandbox — {_fmt_fcfa(SANDBOX_PRICE)}'
 
     offer_buckets = {}
     for s in active_subs:
@@ -341,6 +345,25 @@ def activate_subscription_manually(
 # ─────────────────────────────────────────────
 # Backups
 # ─────────────────────────────────────────────
+def _resolve_backup_dir():
+    """Retourne un répertoire de backup accessible en écriture (fallback sur BASE_DIR/backups)."""
+    import os
+    from django.conf import settings
+
+    configured = getattr(settings, 'BACKUP_DIR', None)
+    fallback = os.path.join(str(settings.BASE_DIR), 'backups')
+    for candidate in (configured, fallback, '/tmp/educore_backups'):
+        if not candidate:
+            continue
+        try:
+            os.makedirs(candidate, exist_ok=True)
+            if os.access(candidate, os.W_OK):
+                return candidate
+        except OSError:
+            continue
+    return fallback
+
+
 def trigger_backup(backup_type='full'):
     """
     Déclenche une sauvegarde PostgreSQL via pg_dump.
@@ -355,8 +378,7 @@ def trigger_backup(backup_type='full'):
 
     now = timezone.now()
     timestamp = now.strftime('%Y%m%d_%H%M%S')
-    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/educore_backups')
-    os.makedirs(backup_dir, exist_ok=True)
+    backup_dir = _resolve_backup_dir()
 
     filename = f"educore_backup_{backup_type}_{timestamp}.sql"
     filepath = os.path.join(backup_dir, filename)
@@ -376,7 +398,29 @@ def trigger_backup(backup_type='full'):
             "message": "Backup impossible sans PostgreSQL.",
         }
 
-    if not shutil.which('pg_dump'):
+    # Cherche pg_dump dans le PATH, puis dans embedded_postgres / postgresql système
+    extra_dirs = []
+    try:
+        import glob
+        import embedded_postgres
+        ep_bin = os.path.join(os.path.dirname(embedded_postgres.__file__), 'pginstall', 'bin')
+        if os.path.isdir(ep_bin):
+            extra_dirs.append(ep_bin)
+    except Exception:
+        pass
+    try:
+        import glob as _glob
+        for d in sorted(_glob.glob('/usr/lib/postgresql/*/bin'), reverse=True):
+            if os.path.isdir(d):
+                extra_dirs.append(d)
+    except Exception:
+        pass
+
+    base_path = os.environ.get('PATH', '')
+    search_path = os.pathsep.join([p for p in [base_path, *extra_dirs] if p])
+    pg_dump_bin = shutil.which('pg_dump', path=search_path)
+
+    if not pg_dump_bin:
         return {
             "success": False,
             "filename": filename,
@@ -391,9 +435,13 @@ def trigger_backup(backup_type='full'):
 
     env = os.environ.copy()
     env['PGPASSWORD'] = db.get('PASSWORD', '')
+    pg_lib = os.path.join(os.path.dirname(os.path.dirname(pg_dump_bin)), 'lib')
+    if os.path.isdir(pg_lib):
+        existing_ld = env.get('LD_LIBRARY_PATH', '')
+        env['LD_LIBRARY_PATH'] = f"{pg_lib}:{existing_ld}" if existing_ld else pg_lib
 
     cmd = [
-        'pg_dump',
+        pg_dump_bin,
         '-h', db.get('HOST', 'localhost'),
         '-p', str(db.get('PORT', 5432)),
         '-U', db.get('USER', 'postgres'),
@@ -462,9 +510,8 @@ def trigger_backup(backup_type='full'):
 def list_backups():
     """Liste les backups disponibles."""
     import os
-    from django.conf import settings
 
-    backup_dir = getattr(settings, 'BACKUP_DIR', '/tmp/educore_backups')
+    backup_dir = _resolve_backup_dir()
     if not os.path.exists(backup_dir):
         return []
 

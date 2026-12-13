@@ -1,6 +1,8 @@
 """
 EduCore – Tests de génération de reçus PDF
 """
+import re
+
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
@@ -72,6 +74,8 @@ class ReceiptPDFTests(TestCase):
         self.assertIsInstance(pdf_bytes, bytes)
         self.assertGreater(len(pdf_bytes), 1000)
         self.assertEqual(pdf_bytes[:4], b'%PDF')
+        self.assertRegex(pdf_bytes, rb'/MediaBox\s*\[\s*0\s+0\s+595\.\d+\s+841\.\d+')
+        self.assertEqual(len(re.findall(rb'/Type\s*/Page[^s]', pdf_bytes)), 1)
         self.assertFalse(_is_english(self.school, self.student))
         self.assertEqual(
             _labels(False)['republic'],

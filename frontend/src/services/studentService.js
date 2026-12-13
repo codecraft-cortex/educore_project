@@ -14,13 +14,15 @@ export const fetchStudents = async ({
   classeId = '',
   status = '',
   paymentFilter = '',
+  pendingOrientation = false,
   page = 1,
   pageSize = 20,
   lang = '',
 } = {}) => {
   const params = {};
   if (search) params.search = search;
-  if (classeId) params.classe = classeId;
+  if (pendingOrientation) params.pending_orientation = 'true';
+  else if (classeId) params.classe = classeId;
   if (status) params.status = status;
   if (paymentFilter) params.payment_filter = paymentFilter;
   if (page) params.page = page;
@@ -126,4 +128,33 @@ export default {
   importStudentsFile,
   downloadStudentsImportTemplate,
   exportStudentsFile,
+};
+
+/**
+ * Passage d'année scolaire (promotion).
+ * GET /api/students/promotion/preview/ et POST /api/students/promotion/apply/
+ */
+export const fetchPromotionPreview = async (fromYear = '') => {
+  const response = await api.get('/students/promotion/preview/', {
+    params: fromYear ? { from_year: fromYear } : {},
+  });
+  return response.data;
+};
+
+/**
+ * Applique la promotion : { from_year?, exclude_student_ids?[] }
+ */
+export const applyPromotion = async ({
+  fromYear = '',
+  excludeStudentIds = [],
+  classMappings = {},
+  studentMappings = {},
+} = {}) => {
+  const response = await api.post('/students/promotion/apply/', {
+    from_year: fromYear || undefined,
+    exclude_student_ids: excludeStudentIds,
+    class_mappings: classMappings,
+    student_mappings: studentMappings,
+  });
+  return response.data;
 };

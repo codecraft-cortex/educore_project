@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -336,7 +337,7 @@ const ClassesList = () => {
         <div className="flex items-center space-x-3">
           <div className="relative bg-white border border-gray-200 rounded-xl px-3 py-2 text-sm font-medium text-gray-700 flex items-center gap-2 shadow-sm hover:border-gray-300">
             <Calendar className="w-4 h-4 text-gray-400" />
-            <select
+            <Select
               value={selectedYear}
               onChange={(e) => setSelectedYear(e.target.value)}
               className="bg-transparent text-gray-700 font-medium focus:outline-none cursor-pointer pr-2 min-w-[7.5rem]"
@@ -351,7 +352,7 @@ const ClassesList = () => {
                   </option>
                 ))
               )}
-            </select>
+            </Select>
           </div>
 
           {canManageClasses ? (
@@ -617,7 +618,7 @@ const ClassesList = () => {
             <form onSubmit={handleSave} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.teacher')}</label>
-                <select
+                <Select
                   value={form.titulaire}
                   onChange={(e) => setForm((f) => ({ ...f, titulaire: e.target.value }))}
                   disabled={!canManageClasses}
@@ -627,7 +628,7 @@ const ClassesList = () => {
                   {teachers.map((u) => (
                     <option key={u.id} value={u.id}>{teacherLabel(u)}</option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div>
@@ -644,7 +645,7 @@ const ClassesList = () => {
 
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('academics.serie')}</label>
-                <select
+                <Select
                   value={form.serie}
                   onChange={(e) => setForm((f) => ({ ...f, serie: e.target.value }))}
                   disabled={!canManageClasses}
@@ -654,7 +655,7 @@ const ClassesList = () => {
                   {seriesForNiveau(editClass.raw?.niveau).map((s) => (
                     <option key={s.id} value={s.id}>{s.nom}</option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               {canManageClasses ? (
@@ -731,7 +732,7 @@ const ClassesList = () => {
                 <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="create-class-niveau">
                   {t('common.level')}
                 </label>
-                <select
+                <Select
                   id="create-class-niveau"
                   value={createForm.niveau}
                   onChange={(e) => setCreateForm((f) => ({ ...f, niveau: e.target.value }))}
@@ -741,7 +742,7 @@ const ClassesList = () => {
                     <option key={n.id} value={n.id}>{n.nom}</option>
                   ))}
                   <option value="__new__">{t('academics.createNewLevel')}</option>
-                </select>
+                </Select>
               </div>
 
               {createForm.niveau === '__new__' || !createForm.niveau ? (
@@ -763,7 +764,7 @@ const ClassesList = () => {
 
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('academics.serie')}</label>
-                <select
+                <Select
                   value={createForm.serie}
                   onChange={(e) => setCreateForm((f) => ({ ...f, serie: e.target.value, newSerie: '' }))}
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
@@ -772,7 +773,7 @@ const ClassesList = () => {
                   {seriesForNiveau(createForm.niveau).map((s) => (
                     <option key={s.id} value={s.id}>{s.nom}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('academics.newSerie')}</label>
@@ -798,7 +799,7 @@ const ClassesList = () => {
 
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.teacher')}</label>
-                <select
+                <Select
                   value={createForm.titulaire}
                   onChange={(e) => setCreateForm((f) => ({ ...f, titulaire: e.target.value }))}
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
@@ -807,7 +808,7 @@ const ClassesList = () => {
                   {teachers.map((u) => (
                     <option key={u.id} value={u.id}>{teacherLabel(u)}</option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <label className="flex items-center gap-2 text-sm text-slate-700">

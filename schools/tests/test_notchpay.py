@@ -28,11 +28,11 @@ def _sign(body: bytes, hash_key: str) -> str:
 )
 class PricingHelperTests(TestCase):
     def test_classic_6_months(self):
-        self.assertEqual(get_plan_amount('classic', 6), 96_000)
+        self.assertEqual(get_plan_amount('classic', 6), 48_000)
 
     def test_legacy_alias_and_unknown_currency(self):
-        self.assertEqual(get_plan_amount('monthly_classic', currency='ZZZ'), 20_000)
-        self.assertEqual(get_plan_amount('classic', 12), 120_000)
+        self.assertEqual(get_plan_amount('monthly_classic', currency='ZZZ'), 10_000)
+        self.assertEqual(get_plan_amount('classic', 12), 84_000)
 
 
 @override_settings(
@@ -72,14 +72,14 @@ class SignupCheckoutTests(TestCase):
             'https://pay.notchpay.co/pay_test',
         )
         self.assertEqual(response.data['currency'], 'XAF')
-        self.assertEqual(response.data['amount'], 20_000)
+        self.assertEqual(response.data['amount'], 10_000)
         self.assertFalse(School.objects.filter(name='Collège Notch').exists())
         pending = PendingRegistration.objects.get(email='paul.notch@test.local')
         self.assertEqual(pending.status, 'pending')
         self.assertTrue(check_password('SecurePass123!', pending.password_hash))
         payment = SubscriptionPayment.objects.get(reference=response.data['reference'])
         self.assertEqual(payment.purpose, 'signup')
-        self.assertEqual(payment.amount, 20_000)
+        self.assertEqual(payment.amount, 10_000)
         self.assertEqual(payment.notch_transaction, 'trx-abc')
 
     @patch('schools.payments.initialize_payment')
@@ -89,14 +89,14 @@ class SignupCheckoutTests(TestCase):
             'code': 201,
             'authorization_url': 'https://pay.notchpay.co/pay_obj',
             'transaction': {
-                'amount': 15000,
+                'amount': 10000,
                 'currency': 'XAF',
                 'status': 'pending',
                 'transaction': {
                     'id': 'tr.' + ('x' * 40),
                     'reference': 'ref_nested',
                     'customer': 'cus_long_identifier_value_here',
-                    'amount': 15000,
+                    'amount': 10000,
                     'currency': 'XAF',
                     'status': 'pending',
                     'description': 'EduCore — classic 3m — École Test',
@@ -121,7 +121,7 @@ class SignupCheckoutTests(TestCase):
         )
         self.assertEqual(response.status_code, 201, response.data)
         payment = SubscriptionPayment.objects.get(reference=response.data['reference'])
-        self.assertEqual(payment.amount, 54_000)
+        self.assertEqual(payment.amount, 27_000)
         # Nested id preferred; must fit CharField and not be a Python dict repr
         self.assertTrue(payment.notch_transaction.startswith('tr.'))
         self.assertLessEqual(len(payment.notch_transaction), 255)
@@ -336,7 +336,7 @@ class WebhookProvisionTests(TestCase):
             plan='classic',
             duration_months=1,
             currency='XAF',
-            amount=20_000,
+            amount=10_000,
             reference='signup_testref001',
             notch_transaction='trx-webhook-1',
             status='pending',
@@ -367,7 +367,7 @@ class WebhookProvisionTests(TestCase):
                 'id': payment.notch_transaction,
                 'reference': payment.reference,
                 'status': 'complete',
-                'amount': 20_000,
+                'amount': 10_000,
                 'currency': 'XAF',
             },
         }
@@ -394,7 +394,7 @@ class WebhookProvisionTests(TestCase):
         self.assertEqual(membership.role, 'admin')
         sub = Subscription.objects.get(school=school)
         self.assertTrue(sub.is_currently_active)
-        self.assertEqual(int(sub.amount_paid), 20_000)
+        self.assertEqual(int(sub.amount_paid), 10_000)
         pending.refresh_from_db()
         payment.refresh_from_db()
         self.assertEqual(pending.status, 'completed')
@@ -531,7 +531,7 @@ class RenewCheckoutTests(TestCase):
         payment = SubscriptionPayment.objects.get(reference=response.data['reference'])
         self.assertEqual(payment.purpose, 'renewal')
         self.assertEqual(payment.school_id, self.school.id)
-        self.assertEqual(payment.amount, 20_000)
+        self.assertEqual(payment.amount, 10_000)
         self.assertEqual(payment.plan, 'classic')
 
         mock_retrieve.return_value = {
@@ -569,10 +569,185 @@ class RenewCheckoutTests(TestCase):
             '/api/schools/subscription/renew/',
             {
                 'plan': 'monthly_classic',
-                'payment_amount': 20_000,
+                'payment_amount': 10_000,
                 'payment_method': 'mobile_money',
             },
             format='json',
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn('checkout', response.data)
+
+
+@override_settings(
+    ALLOWED_HOSTS=['*'],
+    NOTCHPAY_PUBLIC_KEY='test_pk',
+    NOTCHPAY_HASH_KEY='test_hash',
+    FRONTEND_URL='http://localhost:5173',
+)
+class RenewIdempotencyTests(TestCase):
+    """Idempotence du checkout de renouvellement : un retry réseau avec la
+    même clé d'idempotence reprend la MÊME intention de paiement — jamais
+    un second débit."""
+
+    def setUp(self):
+        self.school = School.objects.create(
+            name='École Idem Renew', subdomain='idem-renew',
+            email='idem-renew@test.local', is_active=True,
+        )
+        now = timezone.now()
+        Subscription.objects.create(
+            school=self.school, plan='classic', duration_months=1,
+            start_date=now - timedelta(days=20),
+            end_date=now + timedelta(days=10),
+            is_active=True, is_first_payment=False, renewal_count=1,
+        )
+        self.user = CustomUser.objects.create_user(
+            username='idem.admin', email='idem.admin@test.local',
+            password='SecurePass123!', role='readonly',
+        )
+        UserSchool.objects.create(
+            user=self.user, school=self.school, role='admin', is_active=True,
+        )
+        from accounts.tokens import get_tokens_for_user
+        tokens = get_tokens_for_user(self.user, school=self.school, role='admin')
+        self.client = APIClient()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+
+    def _checkout(self, idem_key, duration_months=1):
+        return self.client.post(
+            '/api/schools/subscription/checkout/',
+            {
+                'plan': 'classic',
+                'duration_months': duration_months,
+                'currency': 'XAF',
+                'idempotency_key': idem_key,
+            },
+            format='json',
+        )
+
+    @patch('schools.payments.retrieve_payment')
+    @patch('schools.payments.initialize_payment')
+    def test_retry_same_key_reuses_same_payment(self, mock_init, mock_retrieve):
+        mock_init.return_value = {
+            'authorization_url': 'https://pay.notchpay.co/pay_x',
+            'transaction': 'trx-x',
+        }
+        mock_retrieve.return_value = {'status': 'pending', 'transaction': {'id': 'trx-x'}}
+        r1 = self._checkout('idem-key-1')
+        self.assertEqual(r1.status_code, 201, r1.data)
+        ref1 = r1.data['reference']
+        self.assertFalse(r1.data.get('resumed'))
+
+        # Perte réseau → l'école relance avec la MÊME clé
+        r2 = self._checkout('idem-key-1')
+        self.assertEqual(r2.status_code, 201, r2.data)
+        self.assertEqual(r2.data['reference'], ref1)
+        # Flag « repris » pour la notification UI
+        self.assertTrue(r2.data.get('resumed'))
+        # initialize_payment n'a été appelé QU'UNE fois : pas de nouvelle
+        # intention NotchPay, pas de nouvelle ligne locale.
+        self.assertEqual(mock_init.call_count, 1)
+        self.assertEqual(
+            SubscriptionPayment.objects.filter(school=self.school).count(), 1,
+        )
+
+    @patch('schools.payments.retrieve_payment')
+    @patch('schools.payments.initialize_payment')
+    def test_retry_after_remote_expires_reinitializes_same_row(self, mock_init, mock_retrieve):
+        mock_init.return_value = {
+            'authorization_url': 'https://pay.notchpay.co/pay_x',
+            'transaction': 'trx-x',
+        }
+        r1 = self._checkout('idem-key-2')
+        ref1 = r1.data['reference']
+
+        # NotchPay considère l'intention distante morte (introuvable)
+        from schools.notchpay import NotchPayError
+        mock_retrieve.side_effect = NotchPayError('not found', status_code=404)
+        r2 = self._checkout('idem-key-2')
+        self.assertEqual(r2.status_code, 201, r2.data)
+        # MÊME ligne locale, nouvelle référence NotchPay
+        self.assertNotEqual(r2.data['reference'], ref1)
+        self.assertEqual(
+            SubscriptionPayment.objects.filter(school=self.school).count(), 1,
+        )
+        self.assertEqual(
+            SubscriptionPayment.objects.get(idempotency_key='idem-key-2').reference,
+            r2.data['reference'],
+        )
+
+    @patch('schools.payments.retrieve_payment')
+    @patch('schools.payments.initialize_payment')
+    def test_retry_after_completion_returns_already_complete(self, mock_init, mock_retrieve):
+        mock_init.return_value = {
+            'authorization_url': 'https://pay.notchpay.co/pay_x',
+            'transaction': 'trx-x',
+        }
+        r1 = self._checkout('idem-key-3')
+        payment = SubscriptionPayment.objects.get(reference=r1.data['reference'])
+
+        # Le paiement est complété (webhook appliqué)
+        fulfill_payment(payment)
+        sub = self.school.subscription
+        sub.refresh_from_db()
+        renewals_before = sub.renewal_count
+
+        # Retry avec la même clé → PAS de nouveau paiement, statut complete
+        r2 = self._checkout('idem-key-3')
+        self.assertEqual(r2.status_code, 200, r2.data)
+        self.assertTrue(r2.data.get('already_complete'))
+        self.assertEqual(r2.data['reference'], payment.reference)
+        self.assertEqual(
+            SubscriptionPayment.objects.filter(school=self.school).count(), 1,
+        )
+        sub.refresh_from_db()
+        self.assertEqual(sub.renewal_count, renewals_before)
+
+    @patch('schools.payments.initialize_payment')
+    def test_different_keys_create_distinct_payments(self, mock_init):
+        mock_init.return_value = {
+            'authorization_url': 'https://pay.notchpay.co/pay_x',
+            'transaction': 'trx-x',
+        }
+        r1 = self._checkout('idem-key-a')
+        r2 = self._checkout('idem-key-b')
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r2.status_code, 201)
+        self.assertNotEqual(r1.data['reference'], r2.data['reference'])
+        self.assertEqual(
+            SubscriptionPayment.objects.filter(school=self.school).count(), 2,
+        )
+
+    @patch('schools.payments.process_payment')
+    @patch('schools.payments.retrieve_payment')
+    @patch('schools.payments.initialize_payment')
+    def test_direct_charge_retry_within_90s_no_re_prompt(
+        self, mock_init, mock_retrieve, mock_process,
+    ):
+        mock_init.return_value = {
+            'authorization_url': 'https://pay.notchpay.co/pay_x',
+            'transaction': 'trx-dc',
+        }
+        r1 = self._checkout('idem-key-dc')
+        ref = r1.data['reference']
+        mock_retrieve.return_value = {'status': 'pending', 'transaction': {'id': 'trx-dc'}}
+
+        mock_process.return_value = {'message': 'Demande envoyée', 'transaction': 'trx-dc'}
+        anon = APIClient()
+        p1 = anon.post(
+            '/api/payments/notchpay/process/',
+            {'reference': ref, 'channel': 'cm.mtn', 'phone': '670111222'},
+            format='json',
+        )
+        self.assertEqual(p1.status_code, 202, p1.data)
+
+        # Retry immédiat (réseau perdu après l'envoi du prompt) → le prompt
+        # n'est PAS relancé : pas de double confirmation possible.
+        p2 = anon.post(
+            '/api/payments/notchpay/process/',
+            {'reference': ref, 'channel': 'cm.mtn', 'phone': '670111222'},
+            format='json',
+        )
+        self.assertEqual(p2.status_code, 202, p2.data)
+        self.assertFalse(p2.data.get('resent', True))
+        self.assertEqual(mock_process.call_count, 1)

@@ -203,6 +203,20 @@ class EmissionGenerateApiTests(TestCase):
             'periode_id': periode.id,
         }, format='json')
 
+    def test_teacher_cannot_generate_bulletins(self):
+        """Génération réservée à l'admin école : un enseignant reçoit 403."""
+        from core.tests.helpers import auth_client
+
+        teacher_client = auth_client(self.user, school=self.school, role='teacher')
+        resp = teacher_client.post('/api/students/bulletins/generate/', {
+            'classe_id': self.classe.id,
+            'periode_id': _seq(self.school, 1).id,
+        }, format='json')
+        self.assertEqual(resp.status_code, 403)
+        # L'admin passe toujours
+        resp_admin = self._generate(_seq(self.school, 1))
+        self.assertIn(resp_admin.status_code, (200, 201))
+
     def test_trimestriel_refuse_s2(self):
         self.school.mode_bulletin = School.MODE_BULLETIN_TRIMESTRIEL
         self.school.save(update_fields=['mode_bulletin'])

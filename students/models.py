@@ -112,6 +112,10 @@ class Classe(TenantModel):
         verbose_name = "Classe"
         ordering = ['niveau__ordre', 'nom']
         unique_together = [('school', 'nom')]
+        indexes = [
+            # Rentrée / promotion : classes d'une année scolaire
+            models.Index(fields=['school', 'annee_scolaire', 'is_active']),
+        ]
     def __str__(self): return self.nom
     @property
     def effectif_actuel(self): return self.students.filter(is_active=True).count()
@@ -218,12 +222,12 @@ class Matiere(TenantModel):
     code        = models.CharField(max_length=20, blank=True)
     coefficient = models.DecimalField(
         max_digits=4, decimal_places=2, default=1,
-        validators=[MinValueValidator(1), MaxValueValidator(10)],
+        validators=[MinValueValidator(Decimal('1')), MaxValueValidator(Decimal('10'))],
         verbose_name="Coefficient (1–10)",
     )
     taux_horaire = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True,
-        validators=[MinValueValidator(0)],
+        validators=[MinValueValidator(Decimal('0'))],
         verbose_name="Coût à l'heure (FCFA)",
         help_text="Tarif horaire pour cette matière dans cette classe (paie collège/privé).",
     )
@@ -306,6 +310,11 @@ class Student(TenantModel):
         verbose_name_plural = "Élèves"
         ordering = ['nom', 'prenom']
         unique_together = [('school', 'matricule')]
+        indexes = [
+            # Listes par classe + filtres actifs (effectifs, filtres paiement)
+            models.Index(fields=['school', 'classe', 'is_active']),
+            models.Index(fields=['school', 'is_active', 'status']),
+        ]
     def __str__(self): return f"{self.nom} {self.prenom} ({self.matricule})"
     @property
     def nom_complet(self): return f"{self.nom} {self.prenom}"

@@ -104,17 +104,22 @@ class Epreuve(TenantModel):
                 # Conflit de surveillant
                 if self.surveillant and self.surveillant == other.surveillant:
                     conflicts.append({
+                        "code": "PROCTOR_BUSY",
                         "type": "surveillant",
                         "message": f"Conflit de surveillant avec {other.matiere.nom} — {other.classe.nom}",
                         "epreuve_id": other.id,
+                        "classe": other.classe.nom,
+                        "matiere": other.matiere.nom,
                     })
 
                 # Même classe au même moment
                 if self.classe == other.classe:
                     conflicts.append({
+                        "code": "CLASS_BUSY_EXAM",
                         "type": "classe",
                         "message": f"La classe {self.classe.nom} a déjà une épreuve à cet horaire",
                         "epreuve_id": other.id,
+                        "classe": self.classe.nom,
                     })
 
         return conflicts
@@ -180,14 +185,19 @@ class EmploiDuTemps(TenantModel):
 
             if self.enseignant_id and self.enseignant_id == other.enseignant_id:
                 conflicts.append({
+                    "code": "TEACHER_BUSY",
                     "type": "enseignant",
                     "message": f"Enseignant déjà occupé avec {other.classe.nom} — {other.matiere.nom}",
+                    "classe": other.classe.nom,
+                    "matiere": other.matiere.nom,
                 })
 
             if self.classe_id == other.classe_id:
                 conflicts.append({
+                    "code": "CLASS_BUSY",
                     "type": "classe",
                     "message": f"La classe {self.classe.nom} a déjà un cours à cet horaire",
+                    "classe": self.classe.nom,
                 })
 
         return conflicts

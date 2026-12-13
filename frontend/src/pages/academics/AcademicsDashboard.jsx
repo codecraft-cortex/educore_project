@@ -1,9 +1,25 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { BookOpen, UserCheck, FileSignature, ClipboardList, Award, Trophy } from 'lucide-react';
+import { BookOpen, UserCheck, FileSignature, ClipboardList, Award, Trophy, ArrowUpRight } from 'lucide-react';
 import { fetchAttendanceStats } from '../../services/dashboardService';
 import { fetchAcademicsStats } from '../../services/academicService';
+import { KpiTile, Panel } from '../../components/dashboard/DashKit';
+
+/* Raccourci de module — même grammaire que les panneaux (filet tonal,
+   aurora au coin, lift au survol) pour ne pas vivre à côté du reste. */
+const ModuleTile = ({ to, tone, icon: Icon, title, desc }) => (
+  <Link to={to} className="mod-tile" style={{ '--mod-tone': tone }}>
+    <span className="mod-tile-icon" aria-hidden="true">
+      <Icon size={20} strokeWidth={2} />
+    </span>
+    <span className="mod-tile-body">
+      <span className="mod-tile-title">{title}</span>
+      <span className="mod-tile-desc">{desc}</span>
+    </span>
+    <ArrowUpRight className="mod-tile-arrow" size={16} aria-hidden="true" />
+  </Link>
+);
 
 const AcademicsDashboard = () => {
   const { t } = useTranslation();
@@ -56,6 +72,14 @@ const AcademicsDashboard = () => {
     return () => { cancelled = true; };
   }, []);
 
+  const modules = [
+    { to: '/academics/attendance', tone: '#2563EB', icon: UserCheck, title: t('academics.attendanceTitle'), desc: t('academics.attendanceCardDesc') },
+    { to: '/academics/grades', tone: '#6366F1', icon: BookOpen, title: t('academics.gradesTitle'), desc: t('academics.gradesCardDesc') },
+    { to: '/academics/reports', tone: '#10B981', icon: FileSignature, title: t('academics.reportsTitle'), desc: t('academics.reportsCardDesc') },
+    { to: '/academics/honor-roll', tone: '#F59E0B', icon: Award, title: t('academics.honorRollTitle'), desc: t('academics.honorRollCardDesc') },
+    { to: '/academics/teacher-performance', tone: '#8B5CF6', icon: Trophy, title: t('academics.teacherKpiTitle'), desc: t('academics.teacherKpiCardDesc') },
+  ];
+
   return (
     <div className="space-y-6">
       <div>
@@ -64,89 +88,52 @@ const AcademicsDashboard = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-gray-500">{t('academics.absenceRate')}</p>
-            <h3 className="text-2xl font-bold text-gray-900 mt-1">
-              {loading ? '…' : stats.absenceRate != null ? `${stats.absenceRate}%` : '—'}
-            </h3>
-            <p className="text-xs text-gray-400 mt-2">{t('academics.attendanceData')}</p>
-          </div>
-          <div className="w-12 h-12 bg-red-50 rounded-full flex items-center justify-center text-red-500">
-            <UserCheck className="w-6 h-6" />
-          </div>
-        </div>
+        <KpiTile
+          tone="#EF4444"
+          icon={<UserCheck size={22} />}
+          loading={loading}
+          delay={0}
+          label={t('academics.absenceRate')}
+          value={stats.absenceRate != null ? `${stats.absenceRate}%` : '—'}
+          sub={t('academics.attendanceData')}
+          subTone="#94A3B8"
+        />
 
-        <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-gray-500">{t('academics.gradesEntered')}</p>
-            <h3 className="text-2xl font-bold text-gray-900 mt-1">
-              {loading ? '…' : stats.notesPct != null ? `${stats.notesPct}%` : '—'}
-            </h3>
-            <p className="text-xs text-gray-400 mt-2">{t('academics.activePeriodProgress')}</p>
-          </div>
-          <div className="w-12 h-12 bg-blue-50 rounded-full flex items-center justify-center text-blue-500">
-            <ClipboardList className="w-6 h-6" />
-          </div>
-        </div>
+        <KpiTile
+          tone="#2563EB"
+          icon={<ClipboardList size={22} />}
+          loading={loading}
+          delay={0.07}
+          label={t('academics.gradesEntered')}
+          value={stats.notesPct != null ? `${stats.notesPct}%` : '—'}
+          sub={t('academics.activePeriodProgress')}
+          subTone="#94A3B8"
+        />
 
-        <div className="glass-light rounded-2xl p-6 flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium text-gray-500">{t('academics.reportCardsGenerated')}</p>
-            <h3 className="text-2xl font-bold text-gray-900 mt-1">
-              {loading ? '…' : stats.bulletins || '0 / 0'}
-            </h3>
-            <p className="text-xs text-gray-400 mt-2">
-              {t('common.classesCount', { count: stats.classesTotal })}
-            </p>
-          </div>
-          <div className="w-12 h-12 bg-secondary/10 rounded-full flex items-center justify-center text-secondary">
-            <FileSignature className="w-6 h-6" />
-          </div>
-        </div>
+        <KpiTile
+          tone="#10B981"
+          icon={<FileSignature size={22} />}
+          loading={loading}
+          delay={0.14}
+          label={t('academics.reportCardsGenerated')}
+          value={stats.bulletins || '0 / 0'}
+          sub={t('common.classesCount', { count: stats.classesTotal })}
+          subTone="#94A3B8"
+        />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-8">
-        <Link to="/academics/attendance" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
-          <div className="w-12 h-12 bg-primary/10 text-primary rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-            <UserCheck className="w-6 h-6" />
-          </div>
-          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.attendanceTitle')}</h3>
-          <p className="text-sm text-gray-500">{t('academics.attendanceCardDesc')}</p>
-        </Link>
-
-        <Link to="/academics/grades" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
-          <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-            <BookOpen className="w-6 h-6" />
-          </div>
-          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.gradesTitle')}</h3>
-          <p className="text-sm text-gray-500">{t('academics.gradesCardDesc')}</p>
-        </Link>
-
-        <Link to="/academics/reports" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
-          <div className="w-12 h-12 bg-secondary/10 text-secondary rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-            <FileSignature className="w-6 h-6" />
-          </div>
-          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.reportsTitle')}</h3>
-          <p className="text-sm text-gray-500">{t('academics.reportsCardDesc')}</p>
-        </Link>
-
-        <Link to="/academics/honor-roll" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
-          <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-            <Award className="w-6 h-6" />
-          </div>
-          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.honorRollTitle')}</h3>
-          <p className="text-sm text-gray-500">{t('academics.honorRollCardDesc')}</p>
-        </Link>
-
-        <Link to="/academics/teacher-performance" className="bg-white border border-gray-200 rounded-2xl p-6 hover:shadow-md hover:border-primary/30 transition-all group">
-          <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-            <Trophy className="w-6 h-6" />
-          </div>
-          <h3 className="text-lg font-bold text-gray-900 mb-2">{t('academics.teacherKpiTitle')}</h3>
-          <p className="text-sm text-gray-500">{t('academics.teacherKpiCardDesc')}</p>
-        </Link>
-      </div>
+      <Panel
+        tone="#2563EB"
+        eyebrow={t('academics.modulesEyebrow')}
+        title={t('academics.modulesTitle')}
+        subtitle={t('academics.modulesLede')}
+        bodyClassName="dp-body--flush"
+        delay={0.2}
+      >
+        <div className="mod-grid">
+          {modules.map((m) => <ModuleTile key={m.to} {...m} />)}
+        </div>
+      </Panel>
     </div>
   );
 };

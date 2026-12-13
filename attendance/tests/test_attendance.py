@@ -101,6 +101,77 @@ class AttendanceBulkTests(TestCase):
             1,
         )
 
+    def test_subject_attendance_and_bulletin_total_hours(self):
+        """Pointage par matière + durée en heures sur la même journée, cumulé en heures sur le bulletin."""
+        from students.models import Bulletin, Matiere, PeriodeEvaluation
+        from students.services import sync_bulletin_absences
+
+        maths = Matiere.objects.create(
+            school=self.school, nom='Mathématiques', code='MATH', classe=self.classe, coefficient=4,
+        )
+        physique = Matiere.objects.create(
+            school=self.school, nom='Physique', code='PHY', classe=self.classe, coefficient=3,
+        )
+        francais = Matiere.objects.create(
+            school=self.school, nom='Français', code='FR', classe=self.classe, coefficient=3,
+        )
+
+        # Même jour (2026-02-10) : 3 matières différentes
+        r1 = self.client.post(
+            '/api/attendance/',
+            {
+                'classe_id': self.classe.id,
+                'matiere_id': maths.id,
+                'date': '2026-02-10',
+                'heures': 2,
+                'attendances': [{'student_id': self.student.id, 'status': 'absent'}],
+            },
+            format='json',
+        )
+        r2 = self.client.post(
+            '/api/attendance/',
+            {
+                'classe_id': self.classe.id,
+                'matiere_id': physique.id,
+                'date': '2026-02-10',
+                'heures': 1,
+                'attendances': [{'student_id': self.student.id, 'status': 'absent'}],
+            },
+            format='json',
+        )
+        r3 = self.client.post(
+            '/api/attendance/',
+            {
+                'classe_id': self.classe.id,
+                'matiere_id': francais.id,
+                'date': '2026-02-10',
+                'heures': 2,
+                'attendances': [{'student_id': self.student.id, 'status': 'excused'}],
+            },
+            format='json',
+        )
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r2.status_code, 201)
+        self.assertEqual(r3.status_code, 201)
+        self.assertEqual(
+            AttendanceSession.objects.filter(school=self.school, classe=self.classe, date=date(2026, 2, 10)).count(),
+            3,
+        )
+
+        # Bulletin : cumul total en heures toutes matières confondues (2h + 1h = 3h injustifiées, 2h justifiées)
+        periode = PeriodeEvaluation.objects.create(
+            school=self.school, nom='Séquence 1', type_periode='sequence', numero=1,
+            annee_scolaire='2025-2026', date_debut=date(2026, 2, 1), date_fin=date(2026, 2, 28),
+        )
+        bulletin = Bulletin.objects.create(
+            school=self.school, student=self.student, classe=self.classe, periode=periode,
+        )
+        sync_bulletin_absences(bulletin)
+        bulletin.refresh_from_db()
+        self.assertEqual(bulletin.absences_injustifiees, 3)
+        self.assertEqual(bulletin.absences_justifiees, 2)
+        self.assertEqual(bulletin.retards, 0)
+
     def test_accountant_cannot_bulk_attendance(self):
         acc = make_user('acc_att', school=self.school, role='accountant')
         client = auth_client(acc, school=self.school, role='accountant')

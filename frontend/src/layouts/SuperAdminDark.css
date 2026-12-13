@@ -1,0 +1,481 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   SuperAdminDark.css — Thème sombre PERMANENT de la console superadmin
+
+   Portée : exclusivement `.sa-root` (routes /superadmin/*).
+   L'espace école (portal, dashboards modules) n'est pas affecté : aucune
+   règle de ce fichier ne s'applique hors de `.sa-root`.
+
+   Ce fichier est volontairement hors cascade-layer : les utilitaires Tailwind
+   v4 sont émis dans `@layer utilities`, donc toute règle non-layered les
+   surcharge quel que soit le ordre d'import.
+
+   Importé APRÈS SuperAdminLayout.css (ordre garanti par l'import du JSX).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Scène ─────────────────────────────────────────────────────────────── */
+.sa-root {
+  background: #060911;
+  color: #E2E8F0;
+}
+
+/* Orbes : le rouge/ambre d'origine devient une lueur chaude sur l'encre */
+.sa-root .sa-bg-orb-1 {
+  background: radial-gradient(circle, rgba(239, 68, 68, 0.22) 0%, transparent 70%);
+}
+
+.sa-root .sa-bg-orb-2 {
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.18) 0%, transparent 70%);
+}
+
+/* ── Overlay mobile ── */
+.sa-root .sa-overlay {
+  background: rgba(2, 6, 23, 0.66);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Sidebar
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.sa-root .sa-sidebar {
+  background: rgba(11, 17, 32, 0.86);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border-right: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: 4px 0 28px rgba(0, 0, 0, 0.42);
+}
+
+.sa-root .sa-logo-bar {
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.sa-root .sa-logo-wrap {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+/* Le logo est bleu sur fond clair → silhouette claire sur l'encre */
+.sa-root .sa-logo {
+  filter: brightness(0) invert(1) drop-shadow(0 2px 10px rgba(37, 99, 235, 0.5));
+}
+
+.sa-root .sa-admin-badge {
+  color: #FCA5A5;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.36);
+}
+
+/* ── Navigation ── */
+.sa-root .sa-group-label {
+  color: #7C8BA1;
+}
+
+.sa-root .sa-nav-item {
+  color: #94A3B8;
+}
+
+.sa-root .sa-nav-item:hover:not(.active) {
+  color: #E2E8F0;
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.sa-root .sa-nav-item.active {
+  color: #FCA5A5;
+}
+
+.sa-root .sa-nav-active-bg {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.26), rgba(239, 68, 68, 0.08));
+  border-color: rgba(239, 68, 68, 0.42);
+}
+
+.sa-root .sa-nav-chevron {
+  color: #F87171;
+}
+
+/* ── Pied de sidebar ── */
+.sa-root .sa-sidebar-footer {
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.sa-root .sa-user-row {
+  background: rgba(148, 163, 184, 0.10);
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+.sa-root .sa-user-name {
+  color: #E2E8F0;
+}
+
+.sa-root .sa-user-status {
+  color: #34D399;
+}
+
+.sa-root .sa-back-btn {
+  color: #94A3B8;
+}
+
+.sa-root .sa-back-btn:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.14);
+  color: #F8FAFC;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   En-tête
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.sa-root .sa-header.swoosh-nav {
+  background: rgba(17, 26, 46, 0.78);
+  border-color: rgba(148, 163, 184, 0.20);
+  box-shadow:
+    0 14px 40px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.sa-root .sa-menu-btn {
+  color: #94A3B8;
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.sa-root .sa-menu-btn:hover {
+  background: rgba(148, 163, 184, 0.24);
+  color: #F8FAFC;
+}
+
+.sa-root .sa-search-input {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.26);
+  color: #E2E8F0;
+}
+
+.sa-root .sa-search-input::placeholder {
+  color: #7C8BA1;
+}
+
+.sa-root .sa-search-input:focus {
+  background: rgba(11, 17, 32, 0.9);
+  border-color: rgba(96, 165, 250, 0.55);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.24);
+}
+
+.sa-root .sa-search-icon {
+  color: #7C8BA1;
+}
+
+.sa-root .sa-kbd {
+  color: #94A3B8;
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.sa-root .sa-icon-btn {
+  color: #94A3B8;
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.sa-root .sa-icon-btn:hover {
+  background: rgba(148, 163, 184, 0.26);
+  color: #F8FAFC;
+}
+
+.sa-root .sa-notif-dot {
+  border-color: #0F172A;
+}
+
+.sa-root .sa-header-user {
+  border-left-color: rgba(148, 163, 184, 0.22);
+}
+
+.sa-root .sa-header-name {
+  color: #E2E8F0;
+}
+
+.sa-root .sa-header-role {
+  color: #7C8BA1;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Cartes de contenu
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.sa-root .glass-panel,
+.sa-root .glass-card {
+  background: #0C1220;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34);
+  color: #E2E8F0;
+}
+
+.sa-root .glass-panel::before,
+.sa-root .glass-card::before {
+  background: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(255, 255, 255, 0.015) 40%,
+    transparent 65%
+  );
+  opacity: 0.9;
+}
+
+.sa-root .glass-panel:hover,
+.sa-root .glass-card:hover {
+  border-color: rgba(148, 163, 184, 0.34);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.44);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Utilitaires Tailwind remappés — PORTÉE `.sa-root` UNIQUEMENT
+   Les pages superadmin sont écrites en utilitaires clairs (text-slate-900,
+   bg-white, bg-amber-50…). On inverse la rampe de neutres et on densifie
+   les pastilles d'état (*-50 / *-200 / *-800) pour conserver le contraste.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Neutres : surfaces ── */
+.sa-root .bg-white { background-color: #172138; }
+.sa-root .bg-slate-50 { background-color: #0E1626; }
+.sa-root .bg-slate-100 { background-color: #1B2537; }
+.sa-root .bg-slate-200 { background-color: #2A3549; }
+.sa-root .bg-slate-800 { background-color: #334155; }
+.sa-root .bg-slate-900 { background-color: #0A0F1C; }
+
+/* ── Neutres : texte ── */
+.sa-root .text-white { color: #F8FAFC; }
+.sa-root .text-slate-900 { color: #E9EEF7; }
+.sa-root .text-slate-800 { color: #D3DCE9; }
+.sa-root .text-slate-700 { color: #B7C3D6; }
+.sa-root .text-slate-600 { color: #94A3B8; }
+.sa-root .text-slate-500 { color: #7E8DA6; }
+.sa-root .text-slate-400 { color: #64748B; }
+
+/* ── Neutres : bordures & séparateurs ── */
+.sa-root .border-slate-900 { border-color: rgba(226, 232, 240, 0.42); }
+.sa-root .border-slate-200 { border-color: rgba(148, 163, 184, 0.22); }
+.sa-root .border-slate-100 { border-color: rgba(148, 163, 184, 0.15); }
+.sa-root .border-slate-50 { border-color: rgba(148, 163, 184, 0.10); }
+.sa-root .divide-slate-100 > :not(:last-child) {
+  border-color: rgba(148, 163, 184, 0.15);
+}
+
+/* ── Ambre (avertissement) ── */
+.sa-root .bg-amber-50 { background-color: rgba(245, 158, 11, 0.14); }
+.sa-root .bg-amber-100 { background-color: rgba(245, 158, 11, 0.22); }
+.sa-root .border-amber-200 { border-color: rgba(245, 158, 11, 0.36); }
+.sa-root .text-amber-900 { color: #FDE68A; }
+.sa-root .text-amber-800 { color: #FCD34D; }
+.sa-root .text-amber-700 { color: #FBBF24; }
+
+/* ── Émeraude (succès) ── */
+.sa-root .bg-emerald-50 { background-color: rgba(16, 185, 129, 0.14); }
+.sa-root .bg-emerald-100 { background-color: rgba(16, 185, 129, 0.22); }
+.sa-root .border-emerald-200 { border-color: rgba(16, 185, 129, 0.36); }
+.sa-root .text-emerald-800 { color: #6EE7B7; }
+.sa-root .text-emerald-700 { color: #34D399; }
+
+/* ── Rouge (danger) ── */
+.sa-root .bg-red-50 { background-color: rgba(239, 68, 68, 0.14); }
+.sa-root .border-red-200 { border-color: rgba(239, 68, 68, 0.36); }
+.sa-root .text-red-800 { color: #FCA5A5; }
+.sa-root .text-red-700 { color: #F87171; }
+
+/* ── Violet ── */
+.sa-root .bg-violet-50 { background-color: rgba(139, 92, 246, 0.16); }
+.sa-root .border-violet-200 { border-color: rgba(139, 92, 246, 0.36); }
+.sa-root .text-violet-800 { color: #C4B5FD; }
+
+/* ── Ciel ── */
+.sa-root .bg-sky-50 { background-color: rgba(14, 165, 233, 0.16); }
+.sa-root .border-sky-200 { border-color: rgba(14, 165, 233, 0.36); }
+.sa-root .text-sky-800 { color: #7DD3FC; }
+
+/* ── Rose ── */
+.sa-root .bg-rose-50 { background-color: rgba(244, 63, 94, 0.16); }
+.sa-root .text-rose-700 { color: #FDA4AF; }
+.sa-root .text-rose-500 { color: #FB7185; }
+
+/* ── Bleu ── */
+.sa-root .bg-blue-50 { background-color: rgba(37, 99, 235, 0.18); }
+.sa-root .text-blue-600 { color: #60A5FA; }
+
+/* ── Textes blancs sur pastilles saturées : on garde le blanc ──
+   (bg-red-600, bg-amber-600, bg-emerald-600, bg-blue-600, bg-violet-500/600,
+    bg-purple-600, bg-orange-500, bg-green-600, bg-red-500/700, bg-amber-500,
+    bg-emerald-500/700 → déjà lisibles sur encre, inchangés.) */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Composants partagés rendus DANS le superadmin
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Tooltips Recharts : les valeurs par défaut sont en clair */
+.sa-root .recharts-default-tooltip {
+  background: #131C31 !important;
+  border-color: rgba(148, 163, 184, 0.28) !important;
+  color: #E9EEF7 !important;
+}
+
+.sa-root .recharts-tooltip-label {
+  color: #E9EEF7 !important;
+}
+
+.sa-root .recharts-tooltip-item,
+.sa-root .recharts-tooltip-item-name,
+.sa-root .recharts-tooltip-item-value {
+  color: #B7C3D6 !important;
+}
+
+/* Menus déroulants exportés hors du flux */
+.sa-root .export-menu-panel {
+  background: #131C31;
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+}
+
+.sa-root .export-menu-item {
+  color: #CBD5E1;
+}
+
+.sa-root .export-menu-item:hover {
+  background: rgba(148, 163, 184, 0.16);
+  color: #F8FAFC;
+}
+
+/* Skeletons : le shimmer clair devient une lueur froide */
+.sa-root .sk-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.10) 25%,
+    rgba(148, 163, 184, 0.20) 50%,
+    rgba(148, 163, 184, 0.10) 75%
+  );
+  background-size: 200% 100%;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Composants partagés — états sombres (portée `.sa-root` uniquement)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Navbar swoosh : les vagues bleues saturées dominent sur l'encre ── */
+.sa-root .swoosh-nav-wave {
+  opacity: 0.3;
+}
+
+.sa-root .swoosh-nav-inner {
+  color: #E2E8F0;
+}
+
+/* ── Sélecteur de langue (pastilles FR / EN) ── */
+.sa-root .lang-bubble {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.32);
+  color: #CBD5E1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.sa-root .lang-bubble:hover {
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #93C5FD;
+}
+
+.sa-root .lang-bubble.is-active {
+  background: #2563EB;
+  border-color: #60A5FA;
+  color: #fff;
+}
+
+.sa-root .lang-bubble:focus-visible {
+  outline-color: #60A5FA;
+}
+
+/* ── Accessibilité (bouton + panneau) ── */
+.sa-root .a11y-scale-btn {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(96, 165, 250, 0.32);
+  color: #93C5FD;
+}
+
+.sa-root .a11y-scale-btn:hover {
+  background: rgba(148, 163, 184, 0.24);
+  border-color: rgba(96, 165, 250, 0.5);
+  color: #BFDBFE;
+}
+
+.sa-root .a11y-scale-panel {
+  background: #131C31;
+  border-color: rgba(148, 163, 184, 0.26);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+}
+
+.sa-root .a11y-scale-lede {
+  color: #7C8BA1;
+}
+
+.sa-root .a11y-scale-option {
+  color: #E2E8F0;
+}
+
+.sa-root .a11y-scale-option:hover {
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.sa-root .a11y-scale-option.is-active {
+  background: rgba(37, 99, 235, 0.24);
+  border-color: rgba(96, 165, 250, 0.42);
+  color: #93C5FD;
+}
+
+.sa-root .a11y-scale-option-sample {
+  color: #94A3B8;
+}
+
+.sa-root .a11y-scale-option.is-active .a11y-scale-option-sample {
+  color: #60A5FA;
+}
+
+/* ── Bannière slots early-adopter ── */
+.sa-root .slots-banner {
+  background: linear-gradient(
+    135deg,
+    rgba(245, 158, 11, 0.18) 0%,
+    rgba(23, 33, 56, 0.85) 55%
+  );
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.sa-root .slots-banner.is-urgent {
+  background: linear-gradient(
+    135deg,
+    rgba(239, 68, 68, 0.2) 0%,
+    rgba(23, 33, 56, 0.85) 55%
+  );
+  border-color: rgba(239, 68, 68, 0.48);
+}
+
+.sa-root .slots-banner.is-soldout {
+  background: rgba(23, 33, 56, 0.85);
+  border-color: rgba(148, 163, 184, 0.36);
+}
+
+.sa-root .slots-banner-label { color: #FCD34D; }
+.sa-root .slots-banner.is-urgent .slots-banner-label { color: #FCA5A5; }
+.sa-root .slots-banner.is-soldout .slots-banner-label { color: #94A3B8; }
+
+.sa-root .slots-banner-count { color: #FDE68A; }
+.sa-root .slots-banner.is-urgent .slots-banner-count { color: #FECACA; }
+.sa-root .slots-banner.is-soldout .slots-banner-count { color: #94A3B8; }
+
+.sa-root .slots-banner-note { color: #A9B4C7; }
+.sa-root .slots-banner.is-soldout .slots-banner-note { color: #94A3B8; }
+
+.sa-root .slots-banner-bar {
+  background: rgba(2, 6, 23, 0.55);
+}
+
+/* ── Pied de page application ── */
+.sa-root .app-shell-footer {
+  border-top-color: rgba(148, 163, 184, 0.18);
+}
+
+.sa-root .app-shell-footer-meta {
+  color: #7C8BA1;
+}

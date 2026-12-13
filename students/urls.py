@@ -1,4 +1,8 @@
 from django.urls import path
+from .archive_views import (
+    ArchiveStudentDossierView, ArchiveYearDetailView,
+    ArchiveYearStudentsView, ArchiveYearsView,
+)
 from .views import (
     NiveauListCreateView, NiveauDetailView,
     SerieListCreateView, SerieDetailView,
@@ -20,9 +24,20 @@ from .views import (
     BulkDownloadHonorRollView,
     StudentPhotoView,
     AcademicsStatsView,
+    PromotionPreviewView, PromotionApplyView,
 )
 
 urlpatterns = [
+    # Rubrique Archives (années terminées)
+    path('archives/', ArchiveYearsView.as_view(), name='archive-years'),
+    path('archives/<str:year>/', ArchiveYearDetailView.as_view(), name='archive-year-detail'),
+    path('archives/<str:year>/students/', ArchiveYearStudentsView.as_view(), name='archive-year-students'),
+    path('archives/<str:year>/students/<int:student_id>/', ArchiveStudentDossierView.as_view(), name='archive-student-dossier'),
+
+    # Passage d'année scolaire
+    path('promotion/preview/', PromotionPreviewView.as_view(), name='promotion-preview'),
+    path('promotion/apply/',    PromotionApplyView.as_view(),    name='promotion-apply'),
+
     # Niveaux
     path('niveaux/',          NiveauListCreateView.as_view(),  name='niveau-list'),
     path('niveaux/<int:pk>/', NiveauDetailView.as_view(),      name='niveau-detail'),

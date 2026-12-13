@@ -18,6 +18,7 @@ import Unauthorized from './pages/Unauthorized';
 import NetworkBanner from './components/NetworkBanner';
 import OfflinePwaRedirect from './components/OfflinePwaRedirect';
 import PortalLayout from './layouts/PortalLayout';
+import { PageLoader } from './components/Loading';
 
 const Demo = lazy(() => import('./pages/marketing/Demo'));
 const References = lazy(() => import('./pages/marketing/References'));
@@ -59,8 +60,13 @@ const PortalGrades = lazy(() => import('./pages/portal/PortalGrades'));
 const PortalAttendance = lazy(() => import('./pages/portal/PortalAttendance'));
 const PortalPayments = lazy(() => import('./pages/portal/PortalPayments'));
 const PortalBulletins = lazy(() => import('./pages/portal/PortalBulletins'));
+const PortalArchives = lazy(() => import('./pages/portal/PortalArchives'));
+const Archives = lazy(() => import('./pages/students/Archives'));
 const AccountingDashboard = lazy(() => import('./pages/accounting/AccountingDashboard'));
 const SuperAdminAccounting = lazy(() => import('./pages/superadmin/SuperAdminAccounting'));
+const AuditLogs = lazy(() => import('./pages/settings/AuditLogs'));
+const Terms = lazy(() => import('./pages/legal/Terms'));
+const Privacy = lazy(() => import('./pages/legal/Privacy'));
 
 /** Aligné sur les permissions backend (rôle école JWT) */
 const MANAGER = ['admin'];
@@ -79,11 +85,7 @@ const ROLES = {
   superAdmin: ['super_admin'],
 };
 
-const PageFallback = (
-  <div className="flex items-center justify-center min-h-[40vh] text-slate-500 text-sm">
-    Chargement…
-  </div>
-);
+const PageFallback = <PageLoader />;
 
 function App() {
   return (
@@ -97,6 +99,8 @@ function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/demo" element={<Demo />} />
           <Route path="/references" element={<References />} />
+          <Route path="/terms" element={<Terms />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="/login" element={<Login />} />
           <Route path="/login/platform" element={<PlatformLogin />} />
           <Route path="/superadmin/login" element={<PlatformLogin />} />
@@ -115,6 +119,7 @@ function App() {
               <Route path="/portal/attendance" element={<PortalAttendance />} />
               <Route path="/portal/payments" element={<PortalPayments />} />
               <Route path="/portal/bulletins" element={<PortalBulletins />} />
+              <Route path="/portal/archives" element={<PortalArchives />} />
             </Route>
           </Route>
 
@@ -129,6 +134,9 @@ function App() {
               <Route element={<ProtectedRoute allowedRoles={ROLES.students} />}>
                 <Route path="/students" element={<StudentsList />} />
                 <Route path="/students/:id" element={<StudentDetail />} />
+              </Route>
+              <Route element={<ProtectedRoute allowedRoles={ROLES.students} />}>
+                <Route path="/archives" element={<Archives />} />
               </Route>
               <Route element={<ProtectedRoute allowedRoles={ROLES.studentsManage} />}>
                 <Route path="/students/new" element={<StudentForm />} />
@@ -172,6 +180,7 @@ function App() {
               <Route element={<ProtectedRoute allowedRoles={ROLES.adminPlus} />}>
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/settings/advanced" element={<SettingsAdvanced />} />
+                <Route path="/settings/audit" element={<AuditLogs />} />
               </Route>
             </Route>
           </Route>

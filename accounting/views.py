@@ -1,11 +1,14 @@
 from datetime import datetime
+import logging
 
 from django.http import HttpResponse
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.audit import log_audit
 from core.permissions import IsAccountant, IsSchoolAdmin
 from superadmin.permissions import IsSuperAdmin
 from accounting.models import LedgerEntry
@@ -17,15 +20,20 @@ from accounting.exports import (
     export_accounting_word,
 )
 
+logger = logging.getLogger('educore')
+
 
 def _parse_dates(request):
     raw_from = request.query_params.get('date_from') or request.data.get('date_from')
     raw_to = request.query_params.get('date_to') or request.data.get('date_to')
     date_from = date_to = None
-    if raw_from:
-        date_from = datetime.strptime(str(raw_from)[:10], '%Y-%m-%d').date()
-    if raw_to:
-        date_to = datetime.strptime(str(raw_to)[:10], '%Y-%m-%d').date()
+    try:
+        if raw_from:
+            date_from = datetime.strptime(str(raw_from)[:10], '%Y-%m-%d').date()
+        if raw_to:
+            date_to = datetime.strptime(str(raw_to)[:10], '%Y-%m-%d').date()
+    except (ValueError, TypeError) as exc:
+        raise ValidationError({'error': 'Format de date invalide (attendu : YYYY-MM-DD).'}) from exc
     return date_from, date_to
 
 
@@ -77,6 +85,15 @@ class SchoolLedgerDetailView(APIView):
             )
         except LedgerEntry.DoesNotExist:
             return Response({'error': 'Écriture introuvable.'}, status=404)
+        log_audit(
+            action='ledger_entry_delete',
+            actor=request.user,
+            school=request.school,
+            entity_type='ledger_entry',
+            entity_id=entry.id,
+            summary=f'Deleted ledger entry #{entry.id} ({entry.amount})',
+            request=request,
+        )
         entry.delete()
         return Response(status=204)
 
@@ -111,8 +128,9 @@ class SchoolAccountingExportView(APIView):
                 ctype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
                 filename = 'comptabilite.xlsx'
         except Exception as exc:
+            logger.exception("Échec de l'export comptable école: %s", exc)
             return Response(
-                {'error': f"Échec de l'export comptable : {exc}"},
+                {'error': "Échec lors de la génération de l'export comptable."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         response = HttpResponse(payload, content_type=ctype)
@@ -164,6 +182,14 @@ class PlatformLedgerDetailView(APIView):
             )
         except LedgerEntry.DoesNotExist:
             return Response({'error': 'Écriture introuvable.'}, status=404)
+        log_audit(
+            action='platform_ledger_delete',
+            actor=request.user,
+            entity_type='ledger_entry',
+            entity_id=entry.id,
+            summary=f'Deleted platform ledger entry #{entry.id}',
+            request=request,
+        )
         entry.delete()
         return Response(status=204)
 
@@ -198,8 +224,9 @@ class PlatformAccountingExportView(APIView):
                 ctype = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
                 filename = 'comptabilite_plateforme.xlsx'
         except Exception as exc:
+            logger.exception("Échec de l'export comptable plateforme: %s", exc)
             return Response(
-                {'error': f"Échec de l'export comptable : {exc}"},
+                {'error': "Échec lors de la génération de l'export comptable."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         response = HttpResponse(payload, content_type=ctype)

@@ -4,6 +4,9 @@ EduCore – Modèles abstraits de base
 from django.db import models
 from .managers import TenantManager
 
+# Re-export audit model for migrations discovery
+from .audit import AuditLog  # noqa: F401
+
 
 class TenantModel(models.Model):
     """

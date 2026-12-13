@@ -1,14 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { motion, useReducedMotion } from 'framer-motion';
-import { Play, Shield, TrendingUp, Users, Cloud } from 'lucide-react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
+import { Play, Quote, Shield, TrendingUp, Users, Cloud } from 'lucide-react';
 import logo from '../assets/EduCore_Logo_Transparent.png';
 import heroSchool from '../assets/highschool-hero.jpg';
 import MorphingIcon from '../components/MorphingIcon';
 import LanguageSelector from '../components/LanguageSelector';
 import EarlySlotsModal from '../components/EarlySlotsModal';
 import SwooshNavBar from '../components/SwooshNavBar';
+import {
+  KineticWords,
+  KineticLetters,
+  TiltCard,
+  Magnetic,
+  CountUp,
+  ScrollRail,
+  RevealRule,
+} from './marketing/LandingMotion';
 import {
   MarketingFooter,
   MarketingNavLinks,
@@ -19,10 +28,10 @@ import {
   SIGNUP_CLASSIC_PRICING,
 } from '../data/currencies';
 import { formatPlanAmountParts, formatPlanPrice } from '../utils/format';
+import api from '../services/api';
+import '../public-theme.css';
 import './Landing.css';
 import './marketing/MarketingPages.css';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 
 const VALUE_ICONS = {
   fiable: Shield,
@@ -64,34 +73,45 @@ const FEATURE_META = [
   { tone: 'violet', morph: 'users' },
 ];
 
+/* Preuve sociale — réutilise le contenu de la page Références */
+const PROOF_METRICS = [
+  {
+    id: 'schools',
+    tone: 'emerald',
+    valueKey: 'references.metrics.schools.value',
+    labelKey: 'references.metrics.schools.label',
+  },
+  {
+    id: 'pilots',
+    tone: 'sky',
+    valueKey: 'references.metrics.pilots.value',
+    labelKey: 'references.metrics.pilots.label',
+  },
+  {
+    id: 'modules',
+    tone: 'amber',
+    valueKey: 'references.metrics.modules.value',
+    labelKey: 'references.metrics.modules.label',
+  },
+];
+
+const PROOF_QUOTE_IDS = ['director', 'accountant', 'surveillant'];
+
 const PLAN_IDS = new Set([
   'classic_1',
   'classic_3',
   'classic_6',
-  'classic_9',
   'classic_12',
-  'classic_12_promo',
 ]);
 
 function planCopy(t, planId) {
   const id = PLAN_IDS.has(planId) ? planId : 'classic_3';
-  const copyId = id === 'classic_12_promo' ? 'classic_12_promo' : id;
-  const base = `landing.plans.${copyId}`;
+  const base = `landing.plans.${id}`;
   const shared = t('landing.sharedPerks', { returnObjects: true, defaultValue: [] });
   return {
-    label: t(`${base}.label`, {
-      defaultValue: id === 'classic_12_promo'
-        ? t('landing.plans.classic_12.label')
-        : planId,
-    }),
-    short: t(`${base}.short`, {
-      defaultValue: id === 'classic_12_promo' ? 'Promo' : planId,
-    }),
-    duration: t(`${base}.duration`, {
-      defaultValue: id === 'classic_12_promo'
-        ? t('landing.plans.classic_12.duration')
-        : '',
-    }),
+    label: t(`${base}.label`, { defaultValue: planId }),
+    short: t(`${base}.short`, { defaultValue: planId }),
+    duration: t(`${base}.duration`, { defaultValue: '' }),
     description: t(`${base}.description`, { defaultValue: '' }),
     perks: Array.isArray(shared) && shared.length ? shared : [],
   };
@@ -118,6 +138,14 @@ function Landing() {
   const [activeValue, setActiveValue] = useState(null);
   const [cyclePaused, setCyclePaused] = useState(false);
 
+  /* Parallaxe du visuel hero — transform seul (compositing GPU) */
+  const { scrollY } = useScroll();
+  const photoY = useTransform(scrollY, [0, 900], [0, 148]);
+  const photoScale = useTransform(scrollY, [0, 900], [1.02, 1.14]);
+  const heroParallax = reduced
+    ? undefined
+    : { y: photoY, scale: photoScale };
+
   const applyPricing = useCallback((json) => {
     if (!json?.plans?.length) return;
     const mapped = json.plans.map((p) => ({
@@ -137,9 +165,14 @@ function Landing() {
     if (json.early_adopter) {
       setEarlySlots(json.early_adopter);
     }
-    const signup = mapped.filter((p) => p.signup_available !== false);
+    const signup = mapped.filter(
+      (p) =>
+        p.signup_available !== false &&
+        p.id !== 'classic_12_promo' &&
+        p.id !== 'sandbox' &&
+        p.plan !== 'sandbox',
+    );
     const preferred =
-      signup.find((p) => p.id === 'classic_12_promo')?.id ||
       signup.find((p) => p.id === MOST_CHOSEN_PLAN)?.id ||
       signup.find((p) => p.highlight)?.id ||
       signup[0]?.id ||
@@ -153,18 +186,16 @@ function Landing() {
   }, []);
 
   const refreshPricing = useCallback(() => {
-    fetch(`${API_URL}/schools/pricing/`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((json) => applyPricing(json))
+    api.get('/schools/pricing/', { skipCache: true })
+      .then((res) => applyPricing(res.data))
       .catch(() => {});
   }, [applyPricing]);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_URL}/schools/pricing/`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((json) => {
-        if (!cancelled) applyPricing(json);
+    api.get('/schools/pricing/')
+      .then((res) => {
+        if (!cancelled) applyPricing(res.data);
       })
       .catch(() => {});
     return () => {
@@ -186,8 +217,17 @@ function Landing() {
   }, [refreshPricing]);
 
   const features = t('landing.features', { returnObjects: true });
+  const faq = t('landing.faq', { returnObjects: true, defaultValue: [] });
   const signupPlans = useMemo(
-    () => plans.filter((p) => p.signup_available !== false),
+    () =>
+      plans.filter(
+        (p) =>
+          p.signup_available !== false &&
+          p.id !== 'classic_12_promo' &&
+          !p.early_adopter_promo &&
+          p.id !== 'sandbox' &&
+          p.plan !== 'sandbox',
+      ),
     [plans],
   );
   const heroCopy = planCopy(t, heroPlanId);
@@ -244,7 +284,8 @@ function Landing() {
         };
 
   return (
-    <div className="lp">
+    <div className="lp pub-root">
+      <ScrollRail className="lp-scroll-rail" />
       <div className="lp-orb lp-orb-1" aria-hidden="true" />
       <div className="lp-orb lp-orb-2" aria-hidden="true" />
       <div className="lp-orb lp-orb-3" aria-hidden="true" />
@@ -252,14 +293,16 @@ function Landing() {
 
       <section className="lp-hero-stage" aria-labelledby="lp-title">
         <div className="lp-hero-media" aria-hidden="true">
-          <motion.img
-            src={heroSchool}
-            alt=""
-            className={`lp-hero-photo${reduced ? '' : ' is-alive'}`}
-            initial={reduced ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 1.1, ease: easeOut }}
-          />
+          <motion.div className="lp-hero-photo-par" style={heroParallax}>
+            <motion.img
+              src={heroSchool}
+              alt=""
+              className={`lp-hero-photo${reduced ? '' : ' is-alive'}`}
+              initial={reduced ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 1.1, ease: easeOut }}
+            />
+          </motion.div>
           <div className="lp-hero-veil" />
         </div>
 
@@ -300,37 +343,61 @@ function Landing() {
               </p>
               <h1 id="lp-title" className="lp-title">
                 <span className="lp-title-brand">
-                  <span className="lp-edu">Edu</span>
-                  <span className="lp-core">Core</span>
+                  <KineticLetters
+                    text="Edu"
+                    className="lp-edu"
+                    delay={0.14}
+                    stagger={0.07}
+                    reduced={reduced}
+                  />
+                  <KineticLetters
+                    text="Core"
+                    className="lp-core"
+                    delay={0.36}
+                    stagger={0.07}
+                    reduced={reduced}
+                  />
                 </span>
                 <span className="lp-title-script">
-                  {t('landing.tagline')}
+                  <KineticWords
+                    text={t('landing.tagline')}
+                    delay={0.62}
+                    stagger={0.075}
+                    reduced={reduced}
+                  />
                 </span>
               </h1>
               <p className="lp-lede">
                 {t('landing.lede')}
               </p>
               <div className="lp-cta">
-                <motion.div
-                  whileTap={reduced ? undefined : { scale: 0.97 }}
-                  transition={springTap}
-                  onHoverStart={() => setCtaHover(true)}
-                  onHoverEnd={() => setCtaHover(false)}
-                  onFocus={() => setCtaHover(true)}
-                  onBlur={() => setCtaHover(false)}
+                <Magnetic
+                  className="lp-cta-magnet"
+                  reduced={reduced}
+                  strength={0.18}
+                  maxShift={9}
                 >
-                  <Link to="/register" className="lp-btn lp-btn-primary lp-btn-cta">
-                    <span className="lp-btn-shine" aria-hidden="true" />
-                    <span>{t('landing.ctaCreate')}</span>
-                    <span className="lp-btn-glyph">
-                      <MorphingIcon
-                        name={ctaHover ? 'check' : 'arrow'}
-                        size={20}
-                        color="#ffffff"
-                      />
-                    </span>
-                  </Link>
-                </motion.div>
+                  <motion.div
+                    whileTap={reduced ? undefined : { scale: 0.97 }}
+                    transition={springTap}
+                    onHoverStart={() => setCtaHover(true)}
+                    onHoverEnd={() => setCtaHover(false)}
+                    onFocus={() => setCtaHover(true)}
+                    onBlur={() => setCtaHover(false)}
+                  >
+                    <Link to="/register" className="lp-btn lp-btn-primary lp-btn-cta">
+                      <span className="lp-btn-shine" aria-hidden="true" />
+                      <span>{t('landing.ctaCreate')}</span>
+                      <span className="lp-btn-glyph">
+                        <MorphingIcon
+                          name={ctaHover ? 'check' : 'arrow'}
+                          size={20}
+                          color="#ffffff"
+                        />
+                      </span>
+                    </Link>
+                  </motion.div>
+                </Magnetic>
                 <motion.div whileTap={reduced ? undefined : { scale: 0.97 }} transition={springTap}>
                   <a href="#plans" className="lp-btn lp-btn-outline">
                     {t('landing.ctaPricing')}
@@ -352,6 +419,12 @@ function Landing() {
                 }
               }}
             >
+              <TiltCard
+                className="lp-specimen-tilt"
+                reduced={reduced}
+                max={5}
+                glareStrength={0.42}
+              >
               <div
                 className={`lp-specimen-frame lp-glass lp-glass-card${
                   reduced ? '' : ' is-alive'
@@ -474,7 +547,7 @@ function Landing() {
                 >
                   <Link
                     to={`/register?months=${encodeURIComponent(heroPlan.duration_months || 12)}${
-                      heroPlan.early_adopter_promo || heroPlan.id === 'classic_12_promo'
+                      heroPlan.early_adopter_promo
                         ? '&promo=1'
                         : ''
                     }`}
@@ -485,6 +558,7 @@ function Landing() {
                   </Link>
                 </motion.div>
               </div>
+              </TiltCard>
             </motion.aside>
           </div>
         </div>
@@ -496,22 +570,30 @@ function Landing() {
           aria-labelledby="lp-values-title"
           {...enter(0.16)}
         >
-          <h2 id="lp-values-title" className="lp-h2">
-            {t('landing.valuesTitle')}
-          </h2>
+          <div className="lp-section-head">
+            <h2 id="lp-values-title" className="lp-h2">
+              {t('landing.valuesTitle')}
+            </h2>
+            <RevealRule reduced={reduced} tone="blue" />
+          </div>
           <ul className="lp-values-list">
             {VALUES.map(({ id, tone }) => {
               const live = activeValue === id;
               const Icon = VALUE_ICONS[id];
               return (
-                <li key={id}>
-                  <button
+                <li key={id} className="lp-value-cell">
+                  <TiltCard
+                    as="button"
                     type="button"
                     className={`lp-value lp-glass lp-glass-tile lp-value--${tone}${
                       live ? ' is-live' : ''
                     }`}
-                    onMouseEnter={() => setActiveValue(id)}
-                    onMouseLeave={() => setActiveValue(null)}
+                    reduced={reduced}
+                    max={9}
+                    lift={7}
+                    glareStrength={0.5}
+                    onPointerEnter={() => setActiveValue(id)}
+                    onPointerLeave={() => setActiveValue(null)}
                     onFocus={() => setActiveValue(id)}
                     onBlur={() => setActiveValue(null)}
                   >
@@ -526,7 +608,10 @@ function Landing() {
                         {t(`landing.values.${id}.subtitle`)}
                       </span>
                     </span>
-                  </button>
+                    <span className="lp-value-index" aria-hidden="true">
+                      {String(VALUES.findIndex((v) => v.id === id) + 1).padStart(2, '0')}
+                    </span>
+                  </TiltCard>
                 </li>
               );
             })}
@@ -544,35 +629,47 @@ function Landing() {
           </motion.div>
 
           <motion.div className="lp-plan-grid" {...enter(0.22)}>
-            {plans.filter((p) => p.signup_available !== false).map((plan) => {
+            {plans
+              .filter(
+                (p) =>
+                  p.signup_available !== false &&
+                  p.id !== 'classic_12_promo' &&
+                  p.id !== 'sandbox' &&
+                  p.plan !== 'sandbox',
+              )
+              .map((plan) => {
               const active = plan.id === cardPlanId;
               const unavailable = plan.available === false;
               const popular =
                 plan.id === MOST_CHOSEN_PLAN
-                || plan.early_adopter_promo
-                || plan.id === 'classic_12_promo';
+                || plan.early_adopter_promo;
               const copy = planCopy(t, plan.id);
               const perks = Array.isArray(copy.perks) ? copy.perks : [];
               const displayPrice = plan.early_adopter_promo
                 ? plan.price
                 : (getPlanPrice(plan.id, currencyCode) ?? plan.price);
               const priceParts = formatPlanAmountParts(displayPrice, currencyCode);
+              const perMonthVal = plan.duration_months > 1
+                ? Math.round(displayPrice / plan.duration_months)
+                : displayPrice;
+              const perMonthParts = formatPlanAmountParts(perMonthVal, currencyCode);
+
               return (
                 <article
                   key={plan.id}
-                  className={`lp-plan-card lp-glass lp-glass-tile${
+                  className={`lp-plan-card lp-plan-card--vps lp-glass${
                     active ? ' is-active' : ''
                   }${unavailable ? ' is-muted' : ''}${
                     popular ? ' is-popular' : ''
                   }`}
                 >
-                  <button
-                    type="button"
-                    className="lp-plan-card-hit"
-                    onClick={() => !unavailable && selectCardPlan(plan.id)}
-                    disabled={unavailable}
-                    aria-pressed={active}
-                  >
+                  {popular ? (
+                    <div className="lp-plan-card-popular-badge">
+                      <span>{t('landing.mostChosen')}</span>
+                    </div>
+                  ) : null}
+
+                  <div className="lp-plan-card-top-section">
                     <header className="lp-plan-card-head">
                       <div className="lp-plan-card-titles">
                         <h3 className="lp-plan-card-name">{copy.label}</h3>
@@ -585,59 +682,87 @@ function Landing() {
                             {plan.badge}
                           </span>
                         ) : null}
-                        {popular ? (
-                          <span className="lp-plan-card-ribbon">
-                            {t('landing.mostChosen')}
-                          </span>
-                        ) : null}
                       </div>
-                      <p className="lp-plan-card-desc">{copy.description}</p>
                     </header>
 
-                    <div className="lp-plan-card-price">
-                      <span className="lp-plan-card-num">
-                        {priceParts.prefix
-                          ? `${priceParts.unit}${priceParts.amount}`
-                          : priceParts.amount}
-                      </span>
-                      <span className="lp-plan-card-meta">
-                        {priceParts.prefix ? currencyCode : priceParts.unit} ·{' '}
-                        {copy.duration}
-                      </span>
-                    </div>
-                  </button>
+                    {/* Strikethrough reference price if savings */}
+                    <div className="lp-plan-card-pricing-block">
+                      {plan.saving > 0 ? (
+                        <div className="lp-plan-card-original-price">
+                          <del>{formatPlanPrice(displayPrice + plan.saving, currencyCode)}</del>
+                        </div>
+                      ) : (
+                        <div className="lp-plan-card-original-spacer" />
+                      )}
 
-                  <div className="lp-plan-card-body">
-                    <p className="lp-plan-card-perks-label">{t('landing.perksLabel')}</p>
-                    <ul className="lp-plan-perks">
-                      {perks.map((perk) => (
-                        <li key={perk}>
-                          <span className="lp-perk-mark" aria-hidden="true">
-                            <MorphingIcon name="check" size={14} color="#10B981" />
+                      {/* Main Large Price */}
+                      <div className="lp-plan-card-main-price">
+                        <span className="lp-plan-card-huge-num">
+                          {perMonthParts.amount}
+                        </span>
+                        <span className="lp-plan-card-unit-label">
+                          {perMonthParts.prefix ? currencyCode : perMonthParts.unit} / mois
+                        </span>
+                      </div>
+
+                      <div className="lp-plan-card-sub-price">
+                        {plan.duration_months > 1 ? (
+                          <span>
+                            {formatPlanPrice(displayPrice, currencyCode)} pour {copy.duration}
                           </span>
-                          <span>{perk}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    {plan.saving > 0 ? (
-                      <p className="lp-plan-card-slots">
-                        {t('landing.youSave', {
-                          amount: formatPlanPrice(plan.saving, currencyCode),
-                        })}
-                      </p>
-                    ) : null}
+                        ) : (
+                          <span>Accès mensuel standard</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* CTA Button prominently under price */}
                     <Link
                       to={`/register?months=${encodeURIComponent(plan.duration_months || 1)}${
-                        plan.early_adopter_promo || plan.id === 'classic_12_promo'
+                        plan.early_adopter_promo
                           ? '&promo=1'
                           : ''
                       }`}
-                      className={`lp-btn ${
+                      className={`lp-plan-card-cta-btn ${
                         popular || active ? 'lp-btn-primary' : 'lp-btn-outline'
-                      } lp-plan-card-cta`}
+                      }`}
                     >
                       {t('landing.choose')}
                     </Link>
+                  </div>
+
+                  {/* Centered Check Icon Divider */}
+                  <div className="lp-plan-card-divider" aria-hidden="true">
+                    <span className="lp-plan-card-check-pill">
+                      <MorphingIcon name="check" size={16} color="#2563EB" />
+                    </span>
+                  </div>
+
+                  {/* Feature specs list */}
+                  <div className="lp-plan-card-specs-list">
+                    {perks.map((perk, idx) => (
+                      <div
+                        key={perk}
+                        className={`lp-plan-spec-row${idx % 2 === 1 ? ' is-zebra' : ''}`}
+                      >
+                        <span>{perk}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Bottom Badge Pill */}
+                  <div className="lp-plan-card-footer-pill">
+                    {plan.saving > 0 ? (
+                      <span className="lp-pill-badge is-saving">
+                        {t('landing.youSave', {
+                          amount: formatPlanPrice(plan.saving, currencyCode),
+                        })}
+                      </span>
+                    ) : (
+                      <span className="lp-pill-badge is-setup">
+                        Sans frais d'installation
+                      </span>
+                    )}
                   </div>
                 </article>
               );
@@ -741,15 +866,111 @@ function Landing() {
           </ul>
         </motion.section>
 
+        {/* ── Preuve sociale : indicateurs + témoignages ── */}
+        <motion.section
+          className="lp-proof"
+          aria-labelledby="lp-proof-title"
+          {...enter(0.3)}
+        >
+          <div className="lp-section-head">
+            <h2 id="lp-proof-title" className="lp-h2">
+              {t('landing.proofTitle')}
+            </h2>
+            <RevealRule reduced={reduced} tone="emerald" />
+            <p className="lp-section-lede">{t('landing.proofLede')}</p>
+          </div>
+
+          <ul
+            className="lp-proof-metrics"
+            aria-label={t('landing.proofMetricsAria')}
+          >
+            {PROOF_METRICS.map((m, i) => (
+              <li
+                key={m.id}
+                className={`lp-proof-metric lp-glass lp-glass-tile lp-proof-metric--${m.tone}`}
+              >
+                <CountUp
+                  className="lp-proof-metric-value"
+                  value={t(m.valueKey)}
+                  delay={0.15 + i * 0.14}
+                  reduced={reduced}
+                />
+                <span className="lp-proof-metric-label">{t(m.labelKey)}</span>
+              </li>
+            ))}
+          </ul>
+
+          <ul
+            className="lp-proof-quotes"
+            aria-label={t('landing.proofQuotesAria')}
+          >
+            {PROOF_QUOTE_IDS.map((id) => (
+              <li key={id}>
+                <blockquote className="lp-proof-quote lp-glass lp-glass-tile">
+                  <Quote
+                    className="lp-proof-quote-mark"
+                    size={22}
+                    aria-hidden="true"
+                  />
+                  <p className="lp-proof-quote-text">
+                    {t(`references.quotes.${id}.text`)}
+                  </p>
+                  <footer className="lp-proof-quote-foot">
+                    <cite className="lp-proof-quote-name">
+                      {t(`references.quotes.${id}.name`)}
+                    </cite>
+                    <span className="lp-proof-quote-role">
+                      {t(`references.quotes.${id}.role`)}
+                    </span>
+                  </footer>
+                </blockquote>
+              </li>
+            ))}
+          </ul>
+        </motion.section>
+
+        {/* ── Questions fréquentes ── */}
+        <motion.section
+          className="lp-faq"
+          aria-labelledby="lp-faq-title"
+          {...enter(0.32)}
+        >
+          <div className="lp-section-head">
+            <h2 id="lp-faq-title" className="lp-h2">
+              {t('landing.faqTitle')}
+            </h2>
+            <RevealRule reduced={reduced} tone="violet" />
+            <p className="lp-section-lede">{t('landing.faqLede')}</p>
+          </div>
+
+          <div className="lp-faq-list" aria-label={t('landing.faqAria')}>
+            {(Array.isArray(faq) ? faq : []).map((item, i) => (
+              <details
+                key={item.q}
+                className="lp-faq-item lp-glass lp-glass-tile"
+                open={i === 0}
+              >
+                <summary className="lp-faq-q">
+                  <span className="lp-faq-q-text">{item.q}</span>
+                  <span className="lp-faq-caret" aria-hidden="true" />
+                </summary>
+                <p className="lp-faq-a">{item.a}</p>
+              </details>
+            ))}
+          </div>
+        </motion.section>
+
         <MarketingFooter />
       </main>
 
-      <EarlySlotsModal
-        remaining={earlySlots?.remaining_slots}
-        total={earlySlots?.total_slots || 20}
-        promoPrice={earlySlots?.annual_promo_price}
-        onRefresh={refreshPricing}
-      />
+      {earlySlots?.available && earlySlots?.remaining_slots > 0 ? (
+        <EarlySlotsModal
+          remaining={earlySlots?.remaining_slots}
+          total={earlySlots?.total_slots || 20}
+          promoPrice={earlySlots?.annual_promo_price}
+          onRefresh={refreshPricing}
+        />
+      ) : null}
     </div>
   );
 }

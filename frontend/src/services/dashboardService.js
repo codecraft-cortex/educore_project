@@ -77,9 +77,9 @@ export const fetchNotifications = async (params = {}) => {
   return data;
 };
 
-/** PATCH /api/schools/notifications/<id>/ */
-export const markNotificationRead = async (id) => {
-  const { data } = await api.patch(`/schools/notifications/${id}/`, { is_read: true });
+/** PATCH /api/schools/notifications/<id>/ — { is_read } pour lu OU non-lu */
+export const markNotificationRead = async (id, { is_read = true } = {}) => {
+  const { data } = await api.patch(`/schools/notifications/${id}/`, { is_read });
   return data;
 };
 

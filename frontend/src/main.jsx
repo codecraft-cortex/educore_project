@@ -1,9 +1,13 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { clearStaleServiceWorkers } from './utils/clearStaleServiceWorkers'
+import { initPostHog } from './services/posthog'
 import './i18n'
 import './index.css'
 import App from './App.jsx'
+
+// Initialisation analytics PostHog
+initPostHog()
 
 // Annule d’éventuelles overrides de charte école (personnalisation retirée)
 ;(() => {

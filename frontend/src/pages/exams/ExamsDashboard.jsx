@@ -1,7 +1,28 @@
+import Select from '../../components/Select';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Calendar, FileDown, Loader2, Lock, Pencil, Plus, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  DoorOpen,
+  FileDown,
+  GraduationCap,
+  Layers,
+  Loader2,
+  Lock,
+  MapPin,
+  Pencil,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import {
   createExamSession,
   createEpreuve,
@@ -20,6 +41,7 @@ import { fetchClassesList, fetchStudentsList } from '../../services/classesServi
 import { fetchMatieres, fetchSchoolAcademicYears } from '../../services/academicService';
 import { useAuth } from '../../context/AuthContext';
 import { dateLocaleFromI18n, downloadBlob, formatDate } from '../../utils/format';
+import { InlineLoader } from '../../components/Loading';
 
 const SESSION_TYPES = [
   { value: 'composition', labelKey: 'exams.typeComposition' },
@@ -49,14 +71,14 @@ const EMPTY_EPREUVE = {
 };
 
 const sessionStatus = (session, t) => {
-  if (session.is_closed) return { label: t('exams.statusClosed'), className: 'bg-gray-100 text-gray-700' };
-  if (!session.is_active) return { label: t('exams.statusInactive'), className: 'bg-amber-100 text-amber-800' };
+  if (session.is_closed) return { label: t('exams.statusClosed'), className: 'bg-slate-100 text-slate-700 border-slate-200' };
+  if (!session.is_active) return { label: t('exams.statusInactive'), className: 'bg-amber-100 text-amber-800 border-amber-200' };
   const now = new Date();
   const start = new Date(session.date_debut);
   const end = new Date(session.date_fin);
-  if (now < start) return { label: t('exams.statusUpcoming'), className: 'bg-blue-100 text-blue-800' };
-  if (now > end) return { label: t('exams.statusFinished'), className: 'bg-gray-100 text-gray-700' };
-  return { label: t('exams.statusOngoing'), className: 'bg-green-100 text-green-800' };
+  if (now < start) return { label: t('exams.statusUpcoming'), className: 'bg-blue-100 text-blue-800 border-blue-200' };
+  if (now > end) return { label: t('exams.statusFinished'), className: 'bg-slate-100 text-slate-700 border-slate-200' };
+  return { label: t('exams.statusOngoing'), className: 'bg-emerald-100 text-emerald-800 border-emerald-200' };
 };
 
 const EMPTY_SALLE = { nom: '', capacite: '30', type_salle: '' };
@@ -96,40 +118,29 @@ const ExamsDashboard = () => {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [sess, cls, mats, epr, yearsData] = await Promise.all([
+      const [sess, ep, sal, conf, cls, mats, yearsData] = await Promise.all([
         fetchExamSessions(),
-        fetchClassesList({ active: true }).catch(() => []),
+        fetchEpreuves({ page_size: 100 }),
+        fetchSalles().catch(() => []),
+        canWrite ? fetchExamConflicts().catch(() => null) : Promise.resolve(null),
+        fetchClassesList({ active: true }),
         fetchMatieres().catch(() => []),
-        fetchEpreuves({ page_size: 50 }).catch(() => []),
         fetchSchoolAcademicYears().catch(() => null),
       ]);
-      setSessions(Array.isArray(sess) ? sess : sess.results || []);
+      setSessions(sess.results || (Array.isArray(sess) ? sess : []));
+      setEpreuves(ep.results || (Array.isArray(ep) ? ep : []));
+      setSalles(sal.results || (Array.isArray(sal) ? sal : []));
+      setConflicts(conf);
       setClasses(Array.isArray(cls) ? cls : cls.results || []);
       setMatieres(Array.isArray(mats) ? mats : mats.results || []);
-      setEpreuves(Array.isArray(epr) ? epr : epr.results || []);
       if (yearsData?.current_year) {
         setSchoolYear(yearsData.current_year);
-        setSchoolYears(yearsData.years || []);
         if (activeSchool?.current_year !== yearsData.current_year) {
           patchActiveSchool?.({ current_year: yearsData.current_year });
         }
-      } else if (activeSchool?.current_year) {
-        setSchoolYear(activeSchool.current_year);
       }
-      if (canWrite) {
-        try {
-          const rooms = await fetchSalles();
-          setSalles(Array.isArray(rooms) ? rooms : rooms.results || []);
-        } catch {
-          setSalles([]);
-        }
-        try {
-          setConflicts(await fetchExamConflicts());
-        } catch {
-          setConflicts(null);
-        }
-      } else {
-        setConflicts(null);
+      if (Array.isArray(yearsData?.years)) {
+        setSchoolYears(yearsData.years);
       }
       setError('');
     } catch {
@@ -137,52 +148,42 @@ const ExamsDashboard = () => {
     } finally {
       setLoading(false);
     }
-  }, [t, canWrite, patchActiveSchool]);
+  }, [t, canWrite, patchActiveSchool, activeSchool?.current_year]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   const filtered = useMemo(() => {
+    if (!search.trim()) return sessions;
     const q = search.trim().toLowerCase();
-    if (!q) return sessions;
-    return sessions.filter((s) => s.nom?.toLowerCase().includes(q) || s.type_display?.toLowerCase().includes(q));
+    return sessions.filter((s) => s.nom.toLowerCase().includes(q));
   }, [sessions, search]);
 
   const conflictItems = useMemo(() => {
-    if (!conflicts?.conflicts) return [];
+    if (!conflicts) return [];
     const items = [];
-    (conflicts.conflicts.examens || []).forEach((row) => {
-      (row.conflicts || []).forEach((c) => {
-        items.push({
-          key: `ex-${row.epreuve}-${c.epreuve_id || c.message}`,
-          title: row.epreuve || t('exams.defaultExam'),
-          message: c.message || c.type,
-        });
+    (conflicts.class_conflicts || []).forEach((c) => {
+      items.push({
+        key: `class-${c.epreuve1_id}-${c.epreuve2_id}`,
+        title: t('exams.conflictClass', { classe: c.classe_nom }),
+        message: `${c.matiere1} & ${c.matiere2} (${c.date} ${c.heure_debut}–${c.heure_fin})`,
       });
     });
-    (conflicts.conflicts.emploi_du_temps || []).forEach((row) => {
-      (row.conflicts || []).forEach((c) => {
-        items.push({
-          key: `edt-${row.creneau}-${c.message}`,
-          title: row.creneau || t('exams.defaultTimetable'),
-          message: c.message || c.type,
-        });
+    (conflicts.room_conflicts || []).forEach((c) => {
+      items.push({
+        key: `room-${c.epreuve1_id}-${c.epreuve2_id}`,
+        title: t('exams.conflictRoom', { salle: c.salle_nom }),
+        message: `${c.matiere1} (${c.classe1}) & ${c.matiere2} (${c.classe2})`,
       });
     });
-    return items.slice(0, 10);
+    return items;
   }, [conflicts, t]);
 
-  const matieresForClasse = useMemo(() => {
-    if (!epreuveForm.classe) return matieres;
-    return matieres.filter((m) => String(m.classe) === String(epreuveForm.classe) || String(m.classe_id) === String(epreuveForm.classe));
-  }, [matieres, epreuveForm.classe]);
-
   const openSessionForm = () => {
-    const year = schoolYear || activeSchool?.current_year || '';
     setSessionForm({
       ...EMPTY_SESSION,
-      annee_scolaire: year,
+      annee_scolaire: schoolYear || activeSchool?.current_year || '',
     });
     setFormError('');
     setShowSessionForm(true);
@@ -190,7 +191,11 @@ const ExamsDashboard = () => {
 
   const openEpreuveForm = (sessionId = '') => {
     setEditingEpreuveId(null);
-    setEpreuveForm({ ...EMPTY_EPREUVE, session: sessionId ? String(sessionId) : (sessions[0] ? String(sessions[0].id) : '') });
+    setEpreuveForm({
+      ...EMPTY_EPREUVE,
+      session: sessionId ? String(sessionId) : (sessions[0]?.id ? String(sessions[0].id) : ''),
+      classe: classes[0]?.id ? String(classes[0].id) : '',
+    });
     setFormError('');
     setShowEpreuveForm(true);
   };
@@ -202,39 +207,42 @@ const ExamsDashboard = () => {
       classe: String(ep.classe),
       matiere: String(ep.matiere),
       date: ep.date || '',
-      heure_debut: String(ep.heure_debut || '08:00').slice(0, 5),
-      heure_fin: String(ep.heure_fin || '10:00').slice(0, 5),
-      coefficient: String(ep.coefficient ?? '1'),
+      heure_debut: ep.heure_debut ? String(ep.heure_debut).slice(0, 5) : '08:00',
+      heure_fin: ep.heure_fin ? String(ep.heure_fin).slice(0, 5) : '10:00',
+      coefficient: String(ep.coefficient ?? 1),
     });
     setFormError('');
     setShowEpreuveForm(true);
   };
 
+  const matieresForClasse = useMemo(() => {
+    if (!epreuveForm.classe) return matieres;
+    return matieres.filter(
+      (m) => String(m.classe) === String(epreuveForm.classe) || String(m.classe_id) === String(epreuveForm.classe),
+    );
+  }, [matieres, epreuveForm.classe]);
+
   const handleCloseSession = async (session) => {
-    if (!canWrite || session.is_closed) return;
     if (!window.confirm(t('exams.closeSessionConfirm', { name: session.nom }))) return;
     setActionBusyId(`sess-${session.id}`);
-    setError('');
     try {
       await updateExamSession(session.id, { is_closed: true });
       await load();
-    } catch (err) {
-      setError(err?.response?.data?.detail || err?.response?.data?.error || t('errors.saveFailed'));
+    } catch {
+      setError(t('errors.saveFailed'));
     } finally {
       setActionBusyId(null);
     }
   };
 
   const handleDeleteEpreuve = async (ep) => {
-    if (!canWrite) return;
-    if (!window.confirm(t('exams.deleteExamConfirm', { name: ep.matiere_nom || t('exams.defaultExam') }))) return;
+    if (!window.confirm(t('exams.deleteExamConfirm', { name: ep.matiere_nom || ep.id }))) return;
     setActionBusyId(`ep-${ep.id}`);
-    setError('');
     try {
       await deleteEpreuve(ep.id);
       await load();
-    } catch (err) {
-      setError(err?.response?.data?.detail || err?.response?.data?.error || t('errors.saveFailed'));
+    } catch {
+      setError(t('errors.saveFailed'));
     } finally {
       setActionBusyId(null);
     }
@@ -377,79 +385,161 @@ const ExamsDashboard = () => {
   if (loading) {
     return (
       <div className="flex justify-center py-20 text-gray-500">
-        <Loader2 className="w-5 h-5 mr-2 animate-spin" /> {t('exams.loading')}
+        <InlineLoader label={t('exams.loading')} />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between gap-4">
+    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {/* ── En-tête Pro SaaS ─────────────────────────────────────────── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">{t('exams.title')}</h1>
-          <p className="text-sm text-gray-500 mt-1">{t('exams.lede')}</p>
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/60 text-[11px] font-semibold text-blue-700 tracking-wide uppercase mb-1">
+            <Award className="w-3 h-3" />
+            {t('exams.dashboardBadge', { defaultValue: 'Organisation des Évaluations & Examens' })}
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            {t('exams.title')}
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">{t('exams.lede')}</p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           {canWrite ? (
             <>
               <button
                 type="button"
                 onClick={openSessionForm}
-                className="inline-flex items-center px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium shadow-sm hover:bg-primary-hover"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-sm font-semibold hover:bg-primary-hover shadow-sm shadow-primary/20 transition-all"
               >
-                <Plus className="w-4 h-4 mr-2" /> {t('exams.createSession')}
+                <Plus className="w-4 h-4" /> {t('exams.createSession')}
               </button>
               <button
                 type="button"
                 onClick={() => openEpreuveForm()}
                 disabled={sessions.length === 0}
-                className="inline-flex items-center px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-50 transition-all"
               >
-                <Plus className="w-4 h-4 mr-2" /> {t('exams.createExam')}
+                <Plus className="w-4 h-4" /> {t('exams.createExam')}
               </button>
             </>
           ) : null}
           <Link
             to="/exams/timetable"
-            className="inline-flex items-center px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 hover:border-slate-300 transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 hover:border-slate-300 transition-colors"
           >
-            <Calendar className="w-4 h-4 mr-2 text-slate-500" /> {t('exams.examTimetableLink')}
+            <Calendar className="w-4 h-4 text-primary" /> {t('exams.examTimetableLink')}
           </Link>
         </div>
       </div>
 
-      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      {error && (
+        <div className="rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-700 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
+          {error}
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 glass-light rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200/70 flex justify-between items-center gap-3">
-            <h2 className="font-bold text-gray-900">{t('exams.sessions')}</h2>
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('exams.searchPlaceholder')}
-              className="px-3 py-2 border border-slate-200 rounded-lg text-sm w-48 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
-            />
+      {/* ── 4 Cartes Métriques Examens SaaS ─────────────────────────── */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-2xs">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{t('exams.sessions')}</span>
+            <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Calendar className="w-4 h-4" />
+            </div>
           </div>
-          <ul className="divide-y divide-slate-100">
+          <p className="text-2xl font-extrabold text-slate-900">{sessions.length}</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">{t('exams.sessionsSub', { defaultValue: 'Compositions & diplômes' })}</p>
+        </div>
+
+        <div className="rounded-2xl border border-emerald-100 bg-white p-4 shadow-2xs">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{t('exams.epreuves', { defaultValue: 'Épreuves' })}</span>
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <GraduationCap className="w-4 h-4" />
+            </div>
+          </div>
+          <p className="text-2xl font-extrabold text-emerald-700">{epreuves.length}</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">{t('exams.epreuvesSub', { defaultValue: 'Épreuves programmées' })}</p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{t('exams.rooms')}</span>
+            <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
+              <DoorOpen className="w-4 h-4" />
+            </div>
+          </div>
+          <p className="text-2xl font-extrabold text-slate-900">{salles.length}</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">{t('exams.roomsSub', { defaultValue: "Salles d'examen actives" })}</p>
+        </div>
+
+        <div className={`rounded-2xl border p-4 shadow-2xs ${
+          conflictItems.length > 0 ? 'border-amber-200 bg-amber-50/50' : 'border-slate-200/90 bg-white'
+        }`}>
+          <div className="flex items-center justify-between mb-2">
+            <span className={`text-[11px] font-semibold uppercase tracking-wider ${
+              conflictItems.length > 0 ? 'text-amber-800' : 'text-slate-400'
+            }`}>{t('exams.conflicts')}</span>
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+              conflictItems.length > 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-400'
+            }`}>
+              <AlertTriangle className="w-4 h-4" />
+            </div>
+          </div>
+          <p className={`text-2xl font-extrabold ${conflictItems.length > 0 ? 'text-amber-700' : 'text-slate-900'}`}>
+            {conflicts?.total_conflicts ?? conflictItems.length}
+          </p>
+          <p className="text-[11px] text-slate-400 mt-0.5">{t('exams.conflictsSub', { defaultValue: "Superpositions d'horaires" })}</p>
+        </div>
+      </div>
+
+      {/* ── Sessions d'examen & Radar de conflits ────────────────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 bg-white border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-slate-100 flex flex-wrap justify-between items-center gap-3">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Calendar size={16} className="text-primary" />
+              {t('exams.sessions')}
+            </h2>
+            <div className="relative">
+              <Search className="absolute left-2.5 top-2.5 text-slate-400" size={14} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('exams.searchPlaceholder')}
+                className="pl-8 pr-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-slate-50 text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/20 w-44"
+              />
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100">
             {filtered.map((session) => {
               const st = sessionStatus(session, t);
               return (
-                <li key={session.id} className="p-4 flex justify-between gap-4">
+                <div key={session.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors">
                   <div>
-                    <p className="font-semibold text-gray-900">{session.nom}</p>
-                    <p className="text-sm text-gray-500">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-bold text-slate-900">{session.nom}</p>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${st.className}`}>
+                        {st.label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
                       {session.type_display} · {formatDate(session.date_debut, dateLocale)} → {formatDate(session.date_fin, dateLocale)}
                     </p>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-[11px] text-slate-400 mt-1">
                       {t('common.examsCount', { count: session.nb_epreuves || 0 })}
                     </p>
+
                     {canWrite && !session.is_closed ? (
                       <div className="mt-2 flex flex-wrap gap-3">
                         <button
                           type="button"
                           onClick={() => openEpreuveForm(session.id)}
-                          className="text-xs font-medium text-primary hover:underline"
+                          className="text-xs font-semibold text-primary hover:underline"
                         >
                           + {t('exams.addExamToSession')}
                         </button>
@@ -457,7 +547,7 @@ const ExamsDashboard = () => {
                           type="button"
                           disabled={actionBusyId === `sess-${session.id}`}
                           onClick={() => handleCloseSession(session)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:underline disabled:opacity-50"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline disabled:opacity-50"
                         >
                           {actionBusyId === `sess-${session.id}`
                             ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -467,121 +557,141 @@ const ExamsDashboard = () => {
                       </div>
                     ) : null}
                   </div>
-                  <span className={`h-fit px-2 py-1 rounded-full text-xs font-semibold ${st.className}`}>{st.label}</span>
-                </li>
+                </div>
               );
             })}
-            {filtered.length === 0 && <li className="p-8 text-center text-sm text-gray-400">{t('exams.noSessions')}</li>}
-          </ul>
+            {filtered.length === 0 && (
+              <div className="p-12 text-center text-xs text-slate-400">
+                {t('exams.noSessions')}
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="glass-light rounded-xl p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold text-gray-900">{t('exams.conflicts')}</h2>
-            <span className="bg-red-100 text-red-800 text-xs font-bold px-2 py-1 rounded-full">
+        {/* Panneau de détection des conflits */}
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm">
+          <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <AlertTriangle size={16} className="text-amber-500" />
+              {t('exams.conflicts')}
+            </h2>
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+              conflictItems.length > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600'
+            }`}>
               {conflicts?.total_conflicts ?? conflictItems.length}
             </span>
           </div>
+
           {conflicts === null ? (
-            <p className="text-sm text-gray-400">{t('exams.conflictsAdminOnly')}</p>
+            <p className="text-xs text-slate-400">{t('exams.conflictsAdminOnly')}</p>
           ) : conflictItems.length === 0 ? (
-            <p className="text-sm text-gray-400">{t('exams.noConflicts')}</p>
+            <div className="py-8 text-center text-xs text-slate-400 flex flex-col items-center">
+              <CheckCircle2 size={24} className="text-emerald-500 mb-2" />
+              {t('exams.noConflictsFound', { defaultValue: 'Aucun conflit d’horaires détecté.' })}
+            </div>
           ) : (
-            <ul className="space-y-3">
+            <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
               {conflictItems.map((c) => (
-                <li key={c.key} className="flex gap-2 text-sm">
-                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-medium text-gray-800">{c.title}</p>
-                    <p className="text-gray-500">{c.message}</p>
-                  </div>
-                </li>
+                <div key={c.key} className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/50 text-xs">
+                  <p className="font-bold text-amber-900">{c.title}</p>
+                  <p className="text-amber-800 text-[11px] mt-0.5">{c.message}</p>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </div>
       </div>
 
+      {/* ── Épreuves programmées & Salles ────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="glass-light rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200/70 font-bold text-gray-900">{t('exams.papers')}</div>
-          <ul className="divide-y divide-slate-100 bg-white/60">
-            {epreuves.slice(0, 15).map((ep) => {
+        <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-slate-100 font-bold text-sm text-slate-900 flex items-center justify-between">
+            <span>{t('exams.papers')}</span>
+            <span className="text-xs text-slate-400 font-normal">
+              {epreuves.length} {t('exams.papersCount', { defaultValue: 'épreuve(s)' })}
+            </span>
+          </div>
+          <div className="divide-y divide-slate-100 max-h-[360px] overflow-y-auto custom-scrollbar">
+            {epreuves.slice(0, 30).map((ep) => {
               const sessionClosed = sessions.find((s) => String(s.id) === String(ep.session))?.is_closed;
               return (
-              <li key={ep.id} className="px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="font-medium text-gray-900">
-                    {ep.matiere_nom || t('exams.defaultExam')}
-                    {ep.classe_nom ? ` · ${ep.classe_nom}` : ''}
-                  </p>
-                  <p className="text-slate-500">
-                    {formatDate(ep.date, dateLocale)}
-                    {ep.heure_debut ? ` · ${String(ep.heure_debut).slice(0, 5)}` : ''}
-                  </p>
+                <div key={ep.id} className="px-4 py-3 text-xs flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors">
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      {ep.matiere_nom || t('exams.defaultExam')}
+                      {ep.classe_nom ? ` · ${ep.classe_nom}` : ''}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {formatDate(ep.date, dateLocale)}
+                      {ep.heure_debut ? ` · ${String(ep.heure_debut).slice(0, 5)}` : ''}
+                      {ep.coefficient ? ` · Coef ${ep.coefficient}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openConvocation(ep)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary hover:bg-primary/10 transition-colors"
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      {t('exams.convocation')}
+                    </button>
+                    {canWrite && !sessionClosed ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditEpreuve(ep)}
+                          className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                          title={t('common.edit')}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionBusyId === `ep-${ep.id}`}
+                          onClick={() => handleDeleteEpreuve(ep)}
+                          className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-50"
+                          title={t('common.delete')}
+                        >
+                          {actionBusyId === `ep-${ep.id}`
+                            ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            : <Trash2 className="w-3.5 h-3.5" />}
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => openConvocation(ep)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-primary hover:bg-primary/10"
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                    {t('exams.convocation')}
-                  </button>
-                  {canWrite && !sessionClosed ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => openEditEpreuve(ep)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100"
-                        title={t('common.edit')}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        {t('common.edit')}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={actionBusyId === `ep-${ep.id}`}
-                        onClick={() => handleDeleteEpreuve(ep)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
-                        title={t('common.delete')}
-                      >
-                        {actionBusyId === `ep-${ep.id}`
-                          ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          : <Trash2 className="w-3.5 h-3.5" />}
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-              </li>
               );
             })}
             {epreuves.length === 0 && (
-              <li className="px-4 py-8 text-center text-sm text-slate-400">{t('exams.noPapers')}</li>
+              <div className="px-4 py-12 text-center text-xs text-slate-400">{t('exams.noPapers')}</div>
             )}
-          </ul>
+          </div>
         </div>
 
+        {/* Gestion des salles */}
         {canWrite ? (
-          <div className="glass-light rounded-xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200/70 flex items-center justify-between gap-3">
-              <h2 className="font-bold text-gray-900">{t('exams.rooms')}</h2>
+          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <h2 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                <DoorOpen size={16} className="text-blue-600" />
+                {t('exams.rooms')}
+              </h2>
               <button
                 type="button"
                 onClick={() => { setSalleForm(EMPTY_SALLE); setFormError(''); setShowSalleForm(true); }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-primary hover:bg-primary/10"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-primary/20 bg-primary/5 hover:bg-primary/10 text-xs font-bold text-primary transition-all"
               >
                 <Plus className="w-3.5 h-3.5" />
                 {t('exams.addRoom')}
               </button>
             </div>
-            <ul className="divide-y divide-slate-100 bg-white/60">
+            <div className="divide-y divide-slate-100 max-h-[360px] overflow-y-auto custom-scrollbar">
               {salles.map((s) => (
-                <li key={s.id} className="px-4 py-3 text-sm flex items-center justify-between gap-3">
+                <div key={s.id} className="px-4 py-3 text-xs flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors">
                   <div>
-                    <p className="font-medium text-gray-900">{s.nom}</p>
-                    <p className="text-slate-500">
+                    <p className="font-bold text-slate-900">{s.nom}</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
                       {t('exams.roomCapacity', { count: s.capacite })}
                       {s.type_salle ? ` · ${s.type_salle}` : ''}
                     </p>
@@ -589,52 +699,53 @@ const ExamsDashboard = () => {
                   <button
                     type="button"
                     onClick={() => handleDeleteSalle(s.id)}
-                    className="p-1.5 rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                     title={t('common.delete')}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
-                </li>
+                </div>
               ))}
               {salles.length === 0 && (
-                <li className="px-4 py-8 text-center text-sm text-slate-400">{t('exams.noRooms')}</li>
+                <div className="px-4 py-12 text-center text-xs text-slate-400">{t('exams.noRooms')}</div>
               )}
-            </ul>
+            </div>
           </div>
         ) : null}
       </div>
 
+      {/* ── Modals Créer Session ─────────────────────────────────────── */}
       {showSessionForm ? (
-        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/40" onClick={() => setShowSessionForm(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-gray-900">{t('exams.createSession')}</h2>
+        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs" onClick={() => setShowSessionForm(false)}>
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-6" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-900">{t('exams.createSession')}</h2>
               <button type="button" onClick={() => setShowSessionForm(false)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label={t('common.close')}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {formError ? <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div> : null}
-            <form onSubmit={handleCreateSession} className="space-y-3">
+            {formError ? <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">{formError}</div> : null}
+            <form onSubmit={handleCreateSession} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.name')}</label>
-                <input required value={sessionForm.nom} onChange={(e) => setSessionForm((f) => ({ ...f, nom: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder={t('exams.sessionNamePlaceholder')} />
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.name')}</label>
+                <input required value={sessionForm.nom} onChange={(e) => setSessionForm((f) => ({ ...f, nom: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" placeholder={t('exams.sessionNamePlaceholder')} />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('exams.sessionType')}</label>
-                <select value={sessionForm.type_examen} onChange={(e) => setSessionForm((f) => ({ ...f, type_examen: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('exams.sessionType')}</label>
+                <Select value={sessionForm.type_examen} onChange={(e) => setSessionForm((f) => ({ ...f, type_examen: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
                   {SESSION_TYPES.map((o) => (
                     <option key={o.value} value={o.value}>{t(o.labelKey)}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('settings.currentYearLabel')}</label>
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('settings.currentYearLabel')}</label>
                 {schoolYears.length > 0 ? (
-                  <select
+                  <Select
                     required
                     value={sessionForm.annee_scolaire}
                     onChange={(e) => setSessionForm((f) => ({ ...f, annee_scolaire: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
                   >
                     {!sessionForm.annee_scolaire ? (
                       <option value="">{t('common.select')}</option>
@@ -644,156 +755,178 @@ const ExamsDashboard = () => {
                         {y.label}{y.is_current ? ' ★' : ''}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 ) : (
                   <input
                     required
                     value={sessionForm.annee_scolaire}
                     onChange={(e) => setSessionForm((f) => ({ ...f, annee_scolaire: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
                     placeholder={schoolYear || '2026-2027'}
                   />
                 )}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.startDate')}</label>
-                  <input required type="date" value={sessionForm.date_debut} onChange={(e) => setSessionForm((f) => ({ ...f, date_debut: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.startDate')}</label>
+                  <input required type="date" value={sessionForm.date_debut} onChange={(e) => setSessionForm((f) => ({ ...f, date_debut: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.endDate')}</label>
-                  <input required type="date" value={sessionForm.date_fin} onChange={(e) => setSessionForm((f) => ({ ...f, date_fin: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.endDate')}</label>
+                  <input required type="date" value={sessionForm.date_fin} onChange={(e) => setSessionForm((f) => ({ ...f, date_fin: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
                 </div>
               </div>
-              <button type="submit" disabled={busy} className="w-full inline-flex justify-center items-center gap-2 rounded-xl bg-primary text-white py-2.5 text-sm font-medium disabled:opacity-60">
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                {t('common.save')}
-              </button>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onClick={() => setShowSessionForm(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                  {t('common.cancel')}
+                </button>
+                <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-sm disabled:opacity-50">
+                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : t('common.save')}
+                </button>
+              </div>
             </form>
           </div>
         </div>
       ) : null}
 
+      {/* ── Modal Créer/Modifier Épreuve ─────────────────────────────── */}
       {showEpreuveForm ? (
-        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/40" onClick={() => setShowEpreuveForm(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-gray-900">
+        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs" onClick={() => setShowEpreuveForm(false)}>
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-6" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-900">
                 {editingEpreuveId ? t('exams.editExam') : t('exams.createExam')}
               </h2>
               <button type="button" onClick={() => setShowEpreuveForm(false)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label={t('common.close')}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {formError ? <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div> : null}
-            <form onSubmit={handleCreateEpreuve} className="space-y-3">
+            {formError ? <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">{formError}</div> : null}
+            <form onSubmit={handleCreateEpreuve} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.session')}</label>
-                <select required value={epreuveForm.session} onChange={(e) => setEpreuveForm((f) => ({ ...f, session: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.session')}</label>
+                <Select required value={epreuveForm.session} onChange={(e) => setEpreuveForm((f) => ({ ...f, session: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
                   <option value="">{t('common.select')}</option>
                   {sessions.map((s) => <option key={s.id} value={s.id}>{s.nom}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.class')}</label>
-                <select required value={epreuveForm.classe} onChange={(e) => setEpreuveForm((f) => ({ ...f, classe: e.target.value, matiere: '' }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.class')}</label>
+                <Select required value={epreuveForm.classe} onChange={(e) => setEpreuveForm((f) => ({ ...f, classe: e.target.value, matiere: '' }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
                   <option value="">{t('common.select')}</option>
                   {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.subject')}</label>
-                <select required value={epreuveForm.matiere} onChange={(e) => setEpreuveForm((f) => ({ ...f, matiere: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.subject')}</label>
+                <Select required value={epreuveForm.matiere} onChange={(e) => setEpreuveForm((f) => ({ ...f, matiere: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
                   <option value="">{t('common.select')}</option>
                   {matieresForClasse.map((m) => <option key={m.id} value={m.id}>{m.nom}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.date')}</label>
-                <input required type="date" value={epreuveForm.date} onChange={(e) => setEpreuveForm((f) => ({ ...f, date: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.date')}</label>
+                <input required type="date" value={epreuveForm.date} onChange={(e) => setEpreuveForm((f) => ({ ...f, date: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.startTime')}</label>
-                  <input required type="time" value={epreuveForm.heure_debut} onChange={(e) => setEpreuveForm((f) => ({ ...f, heure_debut: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.startTime')}</label>
+                  <input required type="time" value={epreuveForm.heure_debut} onChange={(e) => setEpreuveForm((f) => ({ ...f, heure_debut: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.endTime')}</label>
-                  <input required type="time" value={epreuveForm.heure_fin} onChange={(e) => setEpreuveForm((f) => ({ ...f, heure_fin: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.endTime')}</label>
+                  <input required type="time" value={epreuveForm.heure_fin} onChange={(e) => setEpreuveForm((f) => ({ ...f, heure_fin: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
                 </div>
               </div>
-              <button type="submit" disabled={busy} className="w-full inline-flex justify-center items-center gap-2 rounded-xl bg-primary text-white py-2.5 text-sm font-medium disabled:opacity-60">
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                {t('common.save')}
-              </button>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onClick={() => setShowEpreuveForm(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                  {t('common.cancel')}
+                </button>
+                <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-sm disabled:opacity-50">
+                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : t('common.save')}
+                </button>
+              </div>
             </form>
           </div>
         </div>
       ) : null}
 
+      {/* ── Modal Ajouter Salle ──────────────────────────────────────── */}
       {showSalleForm ? (
-        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/40" onClick={() => setShowSalleForm(false)}>
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-gray-900">{t('exams.addRoom')}</h2>
+        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs" onClick={() => setShowSalleForm(false)}>
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-6" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-900">{t('exams.addRoom')}</h2>
               <button type="button" onClick={() => setShowSalleForm(false)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label={t('common.close')}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {formError ? <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div> : null}
-            <form onSubmit={handleCreateSalle} className="space-y-3">
+            {formError ? <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">{formError}</div> : null}
+            <form onSubmit={handleCreateSalle} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.name')}</label>
-                <input required value={salleForm.nom} onChange={(e) => setSalleForm((f) => ({ ...f, nom: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.name')}</label>
+                <input required value={salleForm.nom} onChange={(e) => setSalleForm((f) => ({ ...f, nom: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" placeholder="Ex: Salle Polyvalente B" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">{t('exams.capacity')}</label>
-                  <input type="number" min="1" value={salleForm.capacite} onChange={(e) => setSalleForm((f) => ({ ...f, capacite: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('exams.capacity')}</label>
+                  <input type="number" min="1" value={salleForm.capacite} onChange={(e) => setSalleForm((f) => ({ ...f, capacite: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">{t('exams.roomType')}</label>
-                  <input value={salleForm.type_salle} onChange={(e) => setSalleForm((f) => ({ ...f, type_salle: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder={t('exams.roomTypePlaceholder')} />
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('exams.roomType')}</label>
+                  <input value={salleForm.type_salle} onChange={(e) => setSalleForm((f) => ({ ...f, type_salle: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" placeholder={t('exams.roomTypePlaceholder')} />
                 </div>
               </div>
-              <button type="submit" disabled={busy} className="w-full inline-flex justify-center items-center gap-2 rounded-xl bg-primary text-white py-2.5 text-sm font-medium disabled:opacity-60">
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                {t('common.save')}
-              </button>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onClick={() => setShowSalleForm(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                  {t('common.cancel')}
+                </button>
+                <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-sm disabled:opacity-50">
+                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : t('common.save')}
+                </button>
+              </div>
             </form>
           </div>
         </div>
       ) : null}
 
+      {/* ── Modal Convocations ───────────────────────────────────────── */}
       {convocEpreuve ? (
-        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/40" onClick={() => setConvocEpreuve(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-gray-900">{t('exams.convocation')}</h2>
+        <div className="fixed inset-0 z-[10040] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs" onClick={() => setConvocEpreuve(null)}>
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-slate-200 p-6" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">{t('exams.convocation')}</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {convocEpreuve.matiere_nom} · {convocEpreuve.classe_nom}
+                </p>
+              </div>
               <button type="button" onClick={() => setConvocEpreuve(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500" aria-label={t('common.close')}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-sm text-slate-500 mb-3">
-              {convocEpreuve.matiere_nom} · {convocEpreuve.classe_nom}
-            </p>
-            {formError ? <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{formError}</div> : null}
-            <form onSubmit={handleDownloadConvocation} className="space-y-3">
+            {formError ? <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700">{formError}</div> : null}
+            <form onSubmit={handleDownloadConvocation} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.student')}</label>
-                <select required value={convocStudentId} onChange={(e) => setConvocStudentId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">{t('common.student')}</label>
+                <Select required value={convocStudentId} onChange={(e) => setConvocStudentId(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
                   <option value="">{t('common.select')}</option>
                   {convocStudents.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.nom_complet || `${s.nom || ''} ${s.prenom || ''}`.trim()} ({s.matricule})
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
-              <button type="submit" disabled={convocBusy || !convocStudentId} className="w-full inline-flex justify-center items-center gap-2 rounded-xl bg-primary text-white py-2.5 text-sm font-medium disabled:opacity-60">
-                {convocBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-                {t('exams.downloadConvocation')}
-              </button>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onClick={() => setConvocEpreuve(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                  {t('common.cancel')}
+                </button>
+                <button type="submit" disabled={convocBusy || !convocStudentId} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-hover shadow-sm disabled:opacity-50 inline-flex items-center gap-1.5">
+                  {convocBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+                  {t('exams.downloadConvocation')}
+                </button>
+              </div>
             </form>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fetchPortalAttendance, fetchPortalMe } from '../../services/portalService';
@@ -67,7 +68,7 @@ const PortalAttendance = () => {
           <label htmlFor="portal-att-child" className="text-sm text-gray-600 block mb-1">
             {t('portal.selectChild')}
           </label>
-          <select
+          <Select
             id="portal-att-child"
             value={studentId}
             onChange={(e) => setStudentId(e.target.value)}
@@ -76,7 +77,7 @@ const PortalAttendance = () => {
             {children.map((c) => (
               <option key={c.id} value={c.id}>{c.prenom} {c.nom}</option>
             ))}
-          </select>
+          </Select>
         </div>
       ) : null}
 

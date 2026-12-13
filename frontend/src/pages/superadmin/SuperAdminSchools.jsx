@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Bell, Power, RefreshCw } from 'lucide-react';
@@ -14,7 +15,7 @@ import {
 } from './saShared';
 
 const actionBtn =
-  'inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border transition-colors disabled:opacity-50';
+  'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-all disabled:opacity-50 shadow-2xs';
 
 const SuperAdminSchools = () => {
   const { t } = useTranslation();
@@ -243,7 +244,7 @@ const SuperAdminSchools = () => {
                     <td className="px-4 py-3">
                       {activatingId === school.id ? (
                         <div className="flex flex-col gap-2 min-w-[200px]">
-                          <select
+                          <Select
                             value={plan}
                             onChange={(e) => setPlan(e.target.value)}
                             className="bg-white border border-slate-200 text-slate-800 text-xs rounded-lg px-2 py-1.5"
@@ -256,7 +257,7 @@ const SuperAdminSchools = () => {
                                 {planLabel(p.plan)} — {p.duration_months}m
                               </option>
                             ))}
-                          </select>
+                          </Select>
                           <div className="flex gap-2">
                             <button
                               type="button"

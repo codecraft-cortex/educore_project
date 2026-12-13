@@ -64,6 +64,32 @@ class School(models.Model):
         verbose_name="Couleur secondaire (Hex)",
         help_text="Deuxième couleur de la charte école (accents, dégradés).",
     )
+    motto = models.CharField(
+        max_length=200,
+        blank=True,
+        verbose_name="Devise / slogan",
+        help_text="Affiché sur les documents officiels (tableau d'honneur, etc.).",
+    )
+    HONOR_ROLL_TEMPLATE_CHOICES = [
+        ('prestige_royal', 'Prestige Royal (Cadre orné & sceau officiel)'),
+        ('moderne_geometrique', 'Moderne Épure (Lignes géométriques Art Déco)'),
+        ('academique_classique', 'Académique Classique (Style diplôme d\'excellence)'),
+        ('excellence_or', 'Excellence Or (Triple filet doré & rosaces)'),
+    ]
+    honor_roll_template = models.CharField(
+        max_length=32,
+        choices=HONOR_ROLL_TEMPLATE_CHOICES,
+        default='prestige_royal',
+        blank=True,
+        verbose_name="Modèle du tableau d'honneur",
+        help_text="Style graphique du certificat PDF imprimé.",
+    )
+    honor_roll_seal = models.CharField(
+        max_length=32,
+        default='gold_seal',
+        blank=True,
+        verbose_name="Sceau officiel tableau d'honneur",
+    )
     current_year = models.CharField(max_length=9, default='2025-2026')
     has_used_trial = models.BooleanField(
         default=False,
@@ -94,6 +120,27 @@ class School(models.Model):
         blank=True,
         default='',
         verbose_name="Mode Form 4",
+    )
+
+    # Style de nommage des groupes parallèles (6ème M1 / 6ème A / 6ème 1)
+    CLASS_GROUP_NAMING_MIXED = 'mixed'
+    CLASS_GROUP_NAMING_LETTERS = 'letters'
+    CLASS_GROUP_NAMING_NUMBERS = 'numbers'
+    CLASS_GROUP_NAMING_CHOICES = [
+        (CLASS_GROUP_NAMING_MIXED, 'Lettres + chiffres (ex. 6ème M1)'),
+        (CLASS_GROUP_NAMING_LETTERS, 'Lettres uniquement (ex. 6ème A)'),
+        (CLASS_GROUP_NAMING_NUMBERS, 'Chiffres uniquement (ex. 6ème 1)'),
+    ]
+    class_group_naming = models.CharField(
+        max_length=10,
+        choices=CLASS_GROUP_NAMING_CHOICES,
+        default=CLASS_GROUP_NAMING_MIXED,
+        verbose_name="Style de nommage des groupes",
+        help_text=(
+            "Définit comment les classes parallèles d'un même niveau sont "
+            "numérotées : 6ème M1 (mixte par défaut), 6ème A (lettres) ou "
+            "6ème 1 (chiffres, sans limite)."
+        ),
     )
 
     MODE_PAIE_FIXE = 'fixe'
@@ -245,7 +292,7 @@ class School(models.Model):
             "unlocked":       self.has_referral_bonus,
             "ready_to_claim": ready,
             "remaining":      max(0, 3 - count),
-            "annual_promo_price": 100_000,
+            "annual_promo_price": 70_000,
         }
 
     def claim_referral_bonus(self):
@@ -274,8 +321,8 @@ class Subscription(models.Model):
 
     ┌──────────────────────────────────────────────────────────┐
     │ Offre Classique (duration_months ∈ 1,3,6,9,12)         │
-    │   1 → 20 000 · 3 → 54 000 · 6 → 96 000                 │
-    │   9 → 135 000 · 12 → 120 000 FCFA                      │
+    │   1 → 15 000 · 3 → 42 000 · 6 → 78 000                 │
+    │   9 → 105 000 · 12 → 120 000 FCFA                      │
     │                                                          │
     │ 2 mois offerts → 1ʳᵉ souscription (has_used_trial)     │
     │ Pas de remboursement anticipé                          │
@@ -594,10 +641,12 @@ class Referral(models.Model):
     """
     Enregistrement d'un parrainage entre deux écoles.
 
-    Règles métier :
+    Règles métier (appliquées partout : API, panel Django, DB) :
     - Une école ne peut être parrainée qu'UNE SEULE FOIS
+      (contrainte partielle unique : un seul Referral is_valid=True par filleul)
     - Un parrain ne peut pas parrainer 2x la même école
-    - Pas d'auto-parrainage
+      (unique_together (referrer, referred))
+    - Pas d'auto-parrainage (Referral.clean + save)
     - Bonus débloqué quand referral_count atteint exactement 3
     """
     referrer   = models.ForeignKey(
@@ -620,9 +669,59 @@ class Referral(models.Model):
         verbose_name = "Parrainage"
         verbose_name_plural = "Parrainages"
         unique_together = [('referrer', 'referred')]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['referred'],
+                condition=models.Q(is_valid=True),
+                name='schools_referral_one_valid_per_referred',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.referrer.name} → {self.referred.name}"
+
+    def clean(self):
+        """Validation des règles métier — message lisible dans le panel Django."""
+        from django.core.exceptions import ValidationError
+
+        if not self.referrer_id or not self.referred_id:
+            return
+        if self.referrer_id == self.referred_id:
+            raise ValidationError({
+                'referrer': "Une école ne peut pas se parrainer elle-même.",
+            })
+        dup = Referral.objects.filter(
+            referred_id=self.referred_id, is_valid=True,
+        ).exclude(pk=self.pk)
+        if dup.exists():
+            other = dup.select_related('referrer').first().referrer
+            raise ValidationError({
+                'referred': (
+                    f"« {self.referred.name} » est déjà parrainée par "
+                    f"« {other.name} ». Une école ne peut être parrainée "
+                    "qu'une seule fois (invalidée le parrainage précédent "
+                    "d'abord si nécessaire)."
+                ),
+            })
+
+    def save(self, *args, **kwargs):
+        """
+        Synchronise le lien inverse (filleul.referred_by) + compteur du parrain.
+
+        Garantit que même un parrainage créé manuellement via le panel Django
+        remplit `referred_by` sur l'école parrainée et met à jour
+        `referral_count` du parrain (harmonisé entre les deux sources de vérité).
+        - referred_by n'est JAMAIS écrasé : le premier parrainage gagne ;
+        - le compteur est resynchronisé à chaque save (création ou invalidation).
+        """
+        is_new = self.pk is None
+        if is_new and self.referrer_id and self.referred_id:
+            if self.referred.referred_by_id is None:
+                self.referred.referred_by = self.referrer
+                self.referred.save(update_fields=['referred_by'])
+        super().save(*args, **kwargs)
+        if is_new or self.referrer_id:
+            self.referrer.sync_referral_count(save=True)
 
     @staticmethod
     def apply_referral(referral_code, new_school):
@@ -643,8 +742,10 @@ class Referral(models.Model):
         if referrer.id == new_school.id:
             return False, "Une école ne peut pas se parrainer elle-même."
 
-        # Règle 2 : École déjà parrainée
-        if new_school.referred_by is not None:
+        # Règle 2 : École déjà parrainée (lien inverse OU parrainage valide)
+        if new_school.referred_by is not None or (
+            Referral.objects.filter(referred=new_school, is_valid=True).exists()
+        ):
             return False, "Cette école a déjà été parrainée."
 
         # Règle 3 : Parrain ne peut pas parrainer 2x la même école
@@ -749,6 +850,10 @@ class SubscriptionPayment(models.Model):
     amount = models.PositiveIntegerField(help_text="Montant checkout en devise locale")
     reference = models.CharField(max_length=64, unique=True, db_index=True)
     notch_transaction = models.CharField(max_length=255, blank=True, db_index=True)
+    # Idempotence : clé fournie par le client (uuid) qui identifie UNE
+    # intention de paiement. Un retry réseau avec la même clé renvoie la
+    # même intention au lieu d'en créer une nouvelle (anti double débit).
+    idempotency_key = models.CharField(max_length=100, blank=True, db_index=True)
     authorization_url = models.URLField(blank=True, max_length=500)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     raw_payload = models.JSONField(default=dict, blank=True)
@@ -760,6 +865,14 @@ class SubscriptionPayment(models.Model):
         verbose_name = "Paiement abonnement"
         verbose_name_plural = "Paiements abonnement"
         ordering = ['-created_at']
+        constraints = [
+            # Une clé d'idempotence ne peut correspondre qu'à UNE intention
+            models.UniqueConstraint(
+                fields=['idempotency_key'],
+                condition=~models.Q(idempotency_key=''),
+                name='subpay_idem_key_uniq',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.reference} ({self.purpose}/{self.status})"
@@ -817,6 +930,23 @@ class SchoolAcademicYear(models.Model):
         default=True,
         verbose_name="Active",
         help_text="Désactiver masque l'année sans la supprimer.",
+    )
+    is_archived = models.BooleanField(
+        default=False,
+        verbose_name="Archivée",
+        help_text=(
+            "Année terminée : données figées en lecture seule, consultables "
+            "dans la rubrique Archives."
+        ),
+    )
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archive_snapshot = models.JSONField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Dendrogramme figé au moment de l'archivage : classes + élèves, "
+            "totaux (bulletins, tableaux d'honneur, transactions)."
+        ),
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -899,3 +1029,27 @@ class SchoolNotification(models.Model):
         if self.expires_at and self.expires_at < timezone.now():
             return False
         return True
+
+
+class BackupSyncLog(models.Model):
+    """Journal des syncs de sauvegarde vers le stockage externe (S3 / HTTP)."""
+
+    STATUS_CHOICES = [('success', 'Succès'), ('error', 'Échec')]
+    DEST_CHOICES = [('s3', 'S3'), ('http', 'HTTP'), ('unknown', 'Inconnu')]
+
+    school = models.ForeignKey(
+        School, on_delete=models.CASCADE, related_name='backup_sync_logs',
+    )
+    filename = models.CharField(max_length=120)
+    dest = models.CharField(max_length=10, choices=DEST_CHOICES, default='unknown')
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='error')
+    detail = models.CharField(max_length=500, blank=True, default='')
+    size = models.PositiveIntegerField(default=0)
+    ran_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Sync de sauvegarde"
+        ordering = ['-ran_at']
+
+    def __str__(self):
+        return f"{self.school_id} · {self.filename} · {self.status}"

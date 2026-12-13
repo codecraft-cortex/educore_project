@@ -172,16 +172,20 @@ export const signBulletin = async (id) => {
   return data;
 };
 
-export const downloadBulletinPdf = async (id) => {
+export const downloadBulletinPdf = async (id, lang = null) => {
+  const params = lang ? { lang } : {};
   const { data } = await api.get(`/students/bulletins/${id}/download/`, {
+    params,
     responseType: 'blob',
   });
   return data;
 };
 
-export const downloadBulletinsBulkPdf = async ({ classeId, periodeId }) => {
+export const downloadBulletinsBulkPdf = async ({ classeId, periodeId, lang = null }) => {
+  const params = { classe_id: classeId, periode_id: periodeId };
+  if (lang) params.lang = lang;
   const { data } = await api.get('/students/bulletins/bulk-download/', {
-    params: { classe_id: classeId, periode_id: periodeId },
+    params,
     responseType: 'blob',
   });
   return data;

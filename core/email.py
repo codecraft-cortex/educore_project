@@ -79,10 +79,27 @@ def send_password_reset_request_ack(*, to_email, identifier):
         f"Bonjour,\n\n"
         f"Nous avons bien reçu une demande de réinitialisation de mot de passe "
         f"pour l'identifiant « {identifier} ».\n\n"
-        f"Un administrateur plateforme va traiter votre demande et vous "
-        f"communiquera les nouveaux identifiants de connexion.\n\n"
-        f"Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail "
-        f"ou contactez le support.\n\n"
+        f"Si un compte correspond et dispose d'un e-mail, un lien de "
+        f"réinitialisation vous a également été envoyé (valable quelques heures).\n"
+        f"Sinon, un administrateur plateforme traitera votre ticket.\n\n"
+        f"Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.\n\n"
+        f"— L'équipe EduCore\n"
+    )
+    return send_transactional_email(subject, body, to_email)
+
+
+def send_password_reset_link_email(*, to_email, username, uid, token):
+    """Lien self-service de réinitialisation."""
+    if not to_email:
+        return False
+    front = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+    url = f'{front}/reset-password?uid={uid}&token={token}'
+    subject = "EduCore — Réinitialisez votre mot de passe"
+    body = (
+        f"Bonjour,\n\n"
+        f"Une demande de réinitialisation a été faite pour le compte « {username} ».\n\n"
+        f"Cliquez sur ce lien pour définir un nouveau mot de passe :\n{url}\n\n"
+        f"Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.\n\n"
         f"— L'équipe EduCore\n"
     )
     return send_transactional_email(subject, body, to_email)
@@ -100,7 +117,7 @@ def send_password_reset_ops_notify(*, ticket):
         f"Utilisateur lié : {ticket.user.username if ticket.user_id else '(aucun)'}\n"
         f"E-mail : {ticket.email or '—'}\n"
         f"Raison :\n{ticket.reason}\n\n"
-        f"Traiter dans le dashboard superadmin puis reset via /admin/.\n"
+        f"Self-service envoyé si e-mail connu ; sinon traiter via /superadmin/password-resets.\n"
         f"Ticket id={ticket.pk}\n"
     )
     return send_transactional_email(subject, body, ops)

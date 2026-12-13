@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +13,7 @@ import { fetchClassesList } from '../../services/classesService';
 import { fetchMatieres } from '../../services/academicService';
 import { useAuth } from '../../context/AuthContext';
 import { dateLocaleFromI18n, formatDate } from '../../utils/format';
+import { InlineLoader } from '../../components/Loading';
 
 const EMPTY = {
   session: '',
@@ -161,7 +163,7 @@ const ExamTimetable = () => {
   if (loading) {
     return (
       <div className="flex justify-center py-20 text-gray-500">
-        <Loader2 className="w-5 h-5 mr-2 animate-spin" /> {t('common.loading')}
+        <InlineLoader label={t('common.loading')} />
       </div>
     );
   }
@@ -197,7 +199,7 @@ const ExamTimetable = () => {
       <div className="glass-light p-4 rounded-xl flex flex-wrap gap-4 items-end">
         <div>
           <label className="block text-sm font-medium mb-1">{t('exams.sessions')}</label>
-          <select
+          <Select
             value={sessionId}
             onChange={(e) => setSessionId(e.target.value)}
             className="px-3 py-2 border rounded-lg text-sm bg-white min-w-[14rem]"
@@ -206,7 +208,7 @@ const ExamTimetable = () => {
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>{s.nom}</option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -278,24 +280,24 @@ const ExamTimetable = () => {
             <form onSubmit={handleCreate} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('exams.sessions')}</label>
-                <select required value={form.session} onChange={(e) => setForm((f) => ({ ...f, session: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <Select required value={form.session} onChange={(e) => setForm((f) => ({ ...f, session: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
                   <option value="">{t('common.select')}</option>
                   {sessions.map((s) => <option key={s.id} value={s.id}>{s.nom}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.class')}</label>
-                <select required value={form.classe} onChange={(e) => setForm((f) => ({ ...f, classe: e.target.value, matiere: '' }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <Select required value={form.classe} onChange={(e) => setForm((f) => ({ ...f, classe: e.target.value, matiere: '' }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
                   <option value="">{t('common.select')}</option>
                   {classes.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.subject')}</label>
-                <select required value={form.matiere} onChange={(e) => setForm((f) => ({ ...f, matiere: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
+                <Select required value={form.matiere} onChange={(e) => setForm((f) => ({ ...f, matiere: e.target.value }))} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white">
                   <option value="">{t('common.select')}</option>
                   {matieresForClasse.map((m) => <option key={m.id} value={m.id}>{m.nom}</option>)}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.date')}</label>

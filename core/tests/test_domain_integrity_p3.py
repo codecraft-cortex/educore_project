@@ -46,7 +46,8 @@ class ConflictBlockTests(TestCase):
             duree_minutes=120,
         )
 
-    def test_serializer_blocks_salle_conflict(self):
+    def test_serializer_allows_same_salle_different_classe(self):
+        """Produit: pas de conflit salle (la classe = salle). Deux classes, même salle OK."""
         class Req:
             school = self.school
 
@@ -59,6 +60,26 @@ class ConflictBlockTests(TestCase):
                 'date': '2026-01-10',
                 'heure_debut': '08:00:00',
                 'heure_fin': '10:00:00',
+                'duree_minutes': 120,
+            },
+            context={'request': Req()},
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_serializer_blocks_classe_conflict(self):
+        """Même classe + même créneau → conflit."""
+        class Req:
+            school = self.school
+
+        serializer = EpreuveSerializer(
+            data={
+                'session': self.session.id,
+                'matiere': self.matiere.id,
+                'classe': self.classe.id,
+                'salle': self.salle.id,
+                'date': '2026-01-10',
+                'heure_debut': '09:00:00',
+                'heure_fin': '11:00:00',
                 'duree_minutes': 120,
             },
             context={'request': Req()},

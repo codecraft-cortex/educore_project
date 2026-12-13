@@ -49,3 +49,25 @@ export async function invitePortalParent(payload) {
   const { data } = await api.post('/portal/invite/', payload);
   return data;
 }
+
+/* ─── Rubrique « Archives » (années terminées, consultation parent/élève) ─── */
+
+export async function fetchPortalArchiveYears() {
+  const { data } = await api.get('/portal/archives/');
+  return data.years ?? [];
+}
+
+export async function fetchPortalArchiveStudents(year) {
+  const { data } = await api.get(`/portal/archives/${encodeURIComponent(year)}/students/`);
+  return data.results ?? [];
+}
+
+export async function fetchPortalArchiveDossier(year) {
+  const { data } = await api.get(`/portal/archives/${encodeURIComponent(year)}/`);
+  return data.results ?? [];
+}
+
+export function portalArchiveHonorRollDownloadUrl(id) {
+  const base = api.defaults.baseURL || '/api';
+  return `${base.replace(/\/$/, '')}/portal/archives/honor-roll/${id}/download/`;
+}

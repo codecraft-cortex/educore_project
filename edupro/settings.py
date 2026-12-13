@@ -9,7 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from core.security import INSECURE_SECRET_KEYS, ensure_secure_secret_key
+from core.security import ensure_prod_cache, ensure_secure_secret_key
 
 # ─────────────────────────────────────────────
 # Chemins et variables d'environnement
@@ -32,8 +32,20 @@ DEBUG = env('DEBUG', 'False') == 'True'
 
 ensure_secure_secret_key(SECRET_KEY, debug=DEBUG, running_tests=RUNNING_TESTS)
 
+# Cap recherche API (anti-abus / payloads injection-like)
+SEARCH_MAX_LENGTH = int(env('SEARCH_MAX_LENGTH', '100'))
+
+# Login lockout (échecs username+IP — cache Redis en prod)
+LOGIN_LOCKOUT_MAX_ATTEMPTS = int(env('LOGIN_LOCKOUT_MAX_ATTEMPTS', '5'))
+LOGIN_LOCKOUT_WINDOW_SECONDS = int(env('LOGIN_LOCKOUT_WINDOW_SECONDS', '900'))
+
 if DEBUG:
     ALLOWED_HOSTS = ['*']
+    if not RUNNING_TESTS:
+        import logging as _logging
+        _logging.getLogger('educore').warning(
+            'DEBUG=True: ALLOWED_HOSTS forced to ["*"]. Set DEBUG=False in production.',
+        )
 else:
     ALLOWED_HOSTS = [
         h.strip() for h in env('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
@@ -136,7 +148,8 @@ if not DEBUG and not RUNNING_TESTS:
 
 ROOT_URLCONF = 'edupro.urls'
 
-# CSP de base (complété aussi côté Nginx en prod)
+# CSP de base (complété aussi côté Nginx en prod).
+# connect-src inclut les ingest Sentry pour le SPA (erreurs navigateur).
 CONTENT_SECURITY_POLICY = env(
     'CONTENT_SECURITY_POLICY',
     "default-src 'self'; "
@@ -147,19 +160,43 @@ CONTENT_SECURITY_POLICY = env(
     "font-src 'self' data:; "
     "style-src 'self' 'unsafe-inline'; "
     "script-src 'self'; "
-    "connect-src 'self'",
+    "connect-src 'self' https://*.ingest.sentry.io "
+    "https://*.ingest.us.sentry.io https://*.ingest.de.sentry.io",
 )
 
-# Cap recherche API (anti-abus / payloads injection-like)
-SEARCH_MAX_LENGTH = int(env('SEARCH_MAX_LENGTH', '100'))
+# Cache (throttling DRF + lockout) — LocMem en dev/tests ; Redis obligatoire en prod
+_redis_cache_url = env('CACHES_URL') or env('REDIS_URL')
+ensure_prod_cache(
+    debug=DEBUG,
+    running_tests=RUNNING_TESTS,
+    cache_url=_redis_cache_url or '',
+)
+if _redis_cache_url and not RUNNING_TESTS:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': _redis_cache_url,
+        },
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'educore-default',
+        },
+    }
 
-# Cache (throttling DRF) — locmem par défaut ; Redis via CACHES_URL plus tard
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'educore-default',
-    },
-}
+# Celery
+CELERY_BROKER_URL = env('CELERY_BROKER_URL') or env('REDIS_URL') or 'memory://'
+CELERY_RESULT_BACKEND = env('CELERY_RESULT_BACKEND') or (
+    env('REDIS_URL') if env('REDIS_URL') else 'cache+memory://'
+)
+CELERY_TASK_ALWAYS_EAGER = env('CELERY_TASK_ALWAYS_EAGER', 'False') == 'True' or RUNNING_TESTS
+CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = env('TIME_ZONE', 'Africa/Douala')
 
 
 # ─────────────────────────────────────────────
@@ -308,10 +345,16 @@ if env('CORS_ALLOW_EDUCORE_SUBDOMAINS', 'False') == 'True':
 CORS_ALLOW_CREDENTIALS = True
 
 CORS_ALLOW_HEADERS = [
-    'accept', 'accept-encoding', 'authorization',
+    'accept', 'accept-encoding', 'accept-language', 'authorization',
     'content-type', 'dnt', 'origin',
     'user-agent', 'x-csrftoken', 'x-requested-with',
+    'x-educore-client', 'x-educore-timestamp',
 ]
+
+# Limites de taille de payload (anti-DoS / saturation mémoire)
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(env('DATA_UPLOAD_MAX_MEMORY_SIZE', str(10 * 1024 * 1024)))
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(env('FILE_UPLOAD_MAX_MEMORY_SIZE', str(10 * 1024 * 1024)))
+DATA_UPLOAD_MAX_NUMBER_FIELDS = int(env('DATA_UPLOAD_MAX_NUMBER_FIELDS', '1000'))
 
 
 # ─────────────────────────────────────────────
@@ -393,7 +436,54 @@ NOTCHPAY_BASE_URL = env('NOTCHPAY_BASE_URL', 'https://api.notchpay.co')
 
 
 # ─────────────────────────────────────────────
-# Logging
+# Observability — Sentry (opt-in via SENTRY_DSN)
+# ─────────────────────────────────────────────
+SENTRY_DSN = env('SENTRY_DSN', '')
+SENTRY_ENVIRONMENT = env(
+    'SENTRY_ENVIRONMENT',
+    'development' if DEBUG else 'production',
+)
+SENTRY_RELEASE = env('SENTRY_RELEASE', '') or None
+SENTRY_TRACES_SAMPLE_RATE = float(
+    env('SENTRY_TRACES_SAMPLE_RATE', '0.0' if DEBUG else '0.1')
+)
+
+
+def _sentry_traces_sampler(sampling_context):
+    """Skip noisy health probes; otherwise use configured sample rate."""
+    path = ''
+    wsgi = sampling_context.get('wsgi_environ') or {}
+    path = wsgi.get('PATH_INFO', '') or ''
+    if not path:
+        asgi = sampling_context.get('asgi_scope') or {}
+        path = asgi.get('path', '') or ''
+    if path.startswith('/api/health'):
+        return 0.0
+    return SENTRY_TRACES_SAMPLE_RATE
+
+
+if SENTRY_DSN and not RUNNING_TESTS:
+    import logging
+
+    import sentry_sdk
+    from sentry_sdk.integrations.django import DjangoIntegration
+    from sentry_sdk.integrations.logging import LoggingIntegration
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        environment=SENTRY_ENVIRONMENT,
+        release=SENTRY_RELEASE,
+        integrations=[
+            DjangoIntegration(),
+            LoggingIntegration(level=None, event_level=logging.ERROR),
+        ],
+        send_default_pii=False,
+        traces_sampler=_sentry_traces_sampler,
+    )
+
+
+# ─────────────────────────────────────────────
+# Logging (stdout → Docker / journald / uptime tools)
 # ─────────────────────────────────────────────
 LOGGING = {
     'version': 1,
@@ -416,7 +506,21 @@ LOGGING = {
     },
     'loggers': {
         'django': {'handlers': ['console'], 'level': 'WARNING', 'propagate': False},
-        'educore': {'handlers': ['console'], 'level': 'DEBUG' if DEBUG else 'INFO', 'propagate': False},
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        'django.server': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'educore': {
+            'handlers': ['console'],
+            'level': 'DEBUG' if DEBUG else 'INFO',
+            'propagate': False,
+        },
         'educore.security': {
             'handlers': ['console'],
             'level': 'INFO',

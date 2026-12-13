@@ -71,3 +71,21 @@ frontend/.vite/
 # Ruff / mypy
 .ruff_cache/
 .mypy_cache/
+
+# Local media, promo video studio, skills & benchmark scratch
+Videos_Promo_EduCore/
+Security Skills/
+.agents/
+skills-lock.json
+bin/
+music2_hope.mp3
+IMG_*.JPG
+ab_*.txt
+k6_summary.json
+load_test_k6.js
+premium-web-design-skill.md
+marketing/*.mp4
+marketing/*.pdf
+marketing/*.png
+marketing/*.html
+marketing/*.txt

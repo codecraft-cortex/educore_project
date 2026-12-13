@@ -2,6 +2,7 @@
 EduCore – Tests étape 5c : Dashboard & Statistiques
 """
 import uuid
+from django.core.cache import cache
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.utils import timezone
@@ -18,6 +19,7 @@ from dashboard.services import (
     get_attendance_stats,
     get_teacher_performance_kpis,
     _get_alertes,
+    _get_recent_activity,
     _get_subscription_alert,
 )
 
@@ -76,6 +78,9 @@ def make_transaction(school, student, fee_type, user, amount=20000, status='conf
 class AdminDashboardTests(TestCase):
 
     def setUp(self):
+        # Cache locmem persistant entre les tests du même processus :
+        # on repart d'un cache vide pour chaque test.
+        cache.clear()
         self.school = make_school()
         self.admin, self.comptable, self.prof = make_users(self.school)
         self.niveau, self.classe, self.matiere = make_academic(self.school, self.prof)
@@ -121,6 +126,69 @@ class AdminDashboardTests(TestCase):
         data = get_admin_dashboard(self.school)
         self.assertEqual(data['eleves']['total_classes'], 1)
 
+    def test_activity_feed_inclut_notes_presence_paiements(self):
+        """Le flux d'activité montre qui a saisi notes / pointé / encaissé."""
+        periode = PeriodeEvaluation.objects.create(
+            school=self.school, nom='Séquence 1', type_periode='sequence',
+            numero=1, annee_scolaire='2025-2026',
+            date_debut=date.today() - timedelta(days=20),
+            date_fin=date.today() - timedelta(days=10),
+        )
+        Note.objects.create(
+            school=self.school, student=self.students[0], matiere=self.matiere,
+            periode=periode, note=12, saisie_par=self.prof,
+        )
+        AttendanceSession.objects.create(
+            school=self.school, classe=self.classe, date=date.today(),
+            recorded_by=self.prof, is_complete=True,
+        )
+        make_transaction(self.school, self.students[0], self.fee_type, self.comptable, 15000)
+
+        activity = _get_recent_activity(self.school)
+        codes = {a['code'] for a in activity}
+        self.assertIn('ACTIVITY_NOTES', codes)
+        self.assertIn('ACTIVITY_ATTENDANCE', codes)
+        self.assertIn('ACTIVITY_PAYMENT', codes)
+
+        notes_item = next(a for a in activity if a['code'] == 'ACTIVITY_NOTES')
+        self.assertIn('prof_d', notes_item['title'])
+        self.assertIn('1 note', notes_item['message'])
+
+        att_item = next(a for a in activity if a['code'] == 'ACTIVITY_ATTENDANCE')
+        self.assertIn('prof_d', att_item['title'])
+
+        pay_item = next(a for a in activity if a['code'] == 'ACTIVITY_PAYMENT')
+        self.assertIn('compta_d', pay_item['title'])
+        self.assertIn('15 000', pay_item['message'])
+
+        # Fusionné dans les alertes (source 'activity', priorité basse)
+        alertes = _get_alertes(self.school, _get_subscription_alert(self.school), {
+            'eleves_sans_paiement': 0, 'total_creances_estimees': 0,
+        })
+        self.assertTrue(any(a.get('source') == 'activity' for a in alertes))
+
+    def test_activity_feed_ignore_vieilles_actions(self):
+        """Les actions de plus de 7 jours n'apparaissent pas."""
+        from attendance.models import AttendanceSession as Sess
+        old = timezone.now() - timedelta(days=15)
+        periode = PeriodeEvaluation.objects.create(
+            school=self.school, nom='Séq 0', type_periode='sequence',
+            numero=2, annee_scolaire='2025-2026',
+            date_debut=date.today() - timedelta(days=30),
+            date_fin=date.today() - timedelta(days=20),
+        )
+        note = Note.objects.create(
+            school=self.school, student=self.students[0], matiere=self.matiere,
+            periode=periode, note=12, saisie_par=self.prof,
+        )
+        Note.objects.filter(pk=note.pk).update(created_at=old)
+        sess = Sess.objects.create(
+            school=self.school, classe=self.classe, date=date.today() - timedelta(days=15),
+            recorded_by=self.prof,
+        )
+        Sess.objects.filter(pk=sess.pk).update(created_at=old)
+        self.assertEqual(_get_recent_activity(self.school), [])
+
 
 # ─────────────────────────────────────────────
 # Tests Dashboard Comptable
@@ -128,6 +196,7 @@ class AdminDashboardTests(TestCase):
 class AccountantDashboardTests(TestCase):
 
     def setUp(self):
+        cache.clear()
         self.school = make_school("École Compta", "compta")
         self.admin, self.comptable, self.prof = make_users(self.school)
         self.niveau, self.classe, self.matiere = make_academic(self.school, self.prof)

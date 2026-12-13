@@ -6,6 +6,7 @@ import logging
 
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
@@ -62,7 +63,23 @@ class SchoolProfileView(APIView):
         if not s.is_valid():
             return Response(s.errors, status=400)
         s.validated_data.pop('subdomain', None)
-        s.save()
+        try:
+            s.save()
+        except DRFValidationError:
+            # ValidationError du serializer : déjà un 400 propre avec clés de
+            # champs exploitable côté UI (ex. {'logo': ['Extension ...']}).
+            raise
+        except Exception as exc:
+            # Upload logo ou autre : toujours une réponse JSON exploitable
+            # (jamais le dump 500 qui masque la vraie cause côté UI).
+            logger.exception("PATCH /schools/profile a échoué : %s", exc)
+            return Response(
+                {'error': (
+                    "L'enregistrement a échoué. Réessayez ; si le problème "
+                    "persiste, utilisez une image JPG/PNG de moins de 10 Mo."
+                )},
+                status=400,
+            )
         return Response(s.data)
 
 
@@ -124,11 +141,23 @@ class SubscriptionCheckoutView(APIView):
                 plan=data['plan'],
                 duration_months=data.get('duration_months', 1),
                 currency=data.get('currency', 'XAF'),
+                idempotency_key=data.get('idempotency_key'),
             )
         except ValueError as e:
             return Response({"error": str(e)}, status=400)
         except NotchPayError as e:
             return Response({"error": str(e)}, status=502)
+
+        if result.get('already_complete'):
+            # Retry après succès : le paiement est déjà appliqué, pas de
+            # nouvelle intention — l'école n'est jamais débitée deux fois.
+            return Response({
+                "success": True,
+                "already_complete": True,
+                "status": "complete",
+                "reference": result['reference'],
+                "message": "Ce paiement a déjà été complété : votre abonnement est actif.",
+            }, status=200)
 
         return Response({
             "success": True,
@@ -138,6 +167,8 @@ class SubscriptionCheckoutView(APIView):
             "currency": result['currency'],
             "plan": result['plan'],
             "duration_months": result.get('duration_months'),
+            # True = intention de paiement existante reprise (retry réseau)
+            "resumed": bool(result.get('resumed')),
         }, status=201)
 
 
@@ -363,6 +394,8 @@ class NotchPayVerifyView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle, AnonRateThrottle]
+    throttle_scope = 'public_verify'
 
     def get(self, request):
         reference = (

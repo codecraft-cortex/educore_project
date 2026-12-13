@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +23,7 @@ import {
 } from '../../services/hrService';
 import { downloadBlob, formatDate, formatMoney, readApiError } from '../../utils/format';
 import TeacherHoursPanel from '../../components/TeacherHoursPanel';
+import { InlineLoader } from '../../components/Loading';
 
 const EMPTY_FORM = {
   nom: '',
@@ -42,8 +44,50 @@ const EMPTY_FORM = {
   indemnites: '0',
 };
 
+const formatPersonnelPoste = (poste, display, isEn) => {
+  const val = poste || display || '';
+  if (!val || !isEn) return val;
+  const map = {
+    Enseignant: 'Teacher',
+    Enseignante: 'Teacher',
+    Administratif: 'Administrative',
+    Technique: 'Technical',
+    Direction: 'Management',
+    Surveillance: 'Discipline / Supervision',
+    Proviseur: 'Principal',
+    Censeur: 'Vice-Principal',
+    'Surveillant général': 'Discipline Master',
+    Surveillant: 'Discipline Master',
+    Comptable: 'Accountant',
+    Secrétaire: 'Secretary',
+    Intendant: 'Bursar',
+  };
+  return map[val] || val;
+};
+
+const formatPersonnelStatus = (statut, display, isEn) => {
+  const val = display || statut || '';
+  if (!val || !isEn) return val;
+  const map = {
+    'En activité': 'Active',
+    actif: 'Active',
+    'En congé': 'On Leave',
+    conge: 'On Leave',
+    Suspendu: 'Suspended',
+    suspendu: 'Suspended',
+    Démissionnaire: 'Resigned',
+    demission: 'Resigned',
+    Licencié: 'Fired / Dismissed',
+    licencie: 'Fired / Dismissed',
+    Retraité: 'Retired',
+    retraite: 'Retired',
+  };
+  return map[val] || val;
+};
+
 const HRDashboard = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const { effectiveRole } = useAuth();
   const canWrite = effectiveRole === 'admin';
 
@@ -492,23 +536,28 @@ const HRDashboard = () => {
   if (loading) {
     return (
       <div className="flex justify-center py-20 text-gray-500">
-        <Loader2 className="w-5 h-5 mr-2 animate-spin" /> {t('hr.loading')}
+        <InlineLoader label={t('hr.loading')} />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+    <div className="space-y-7 max-w-7xl mx-auto pb-14">
+      {/* ── En-tête RH Pro ─────────────────────────────────────────── */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-200/80">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">{t('hr.title')}</h1>
-          <p className="text-sm text-gray-500 mt-1">{t('hr.lede')}</p>
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200/60 text-xs font-semibold text-blue-700 tracking-wide mb-2 uppercase">
+            <Users className="w-3.5 h-3.5" />
+            Ressources Humaines & Gestion du Personnel
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{t('hr.title')}</h1>
+          <p className="text-sm text-slate-500 mt-1 max-w-2xl">{t('hr.lede')}</p>
         </div>
         {canWrite ? (
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary text-white text-sm font-medium hover:bg-primary-hover shadow-md shadow-primary/25"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md shadow-blue-600/25 transition-all"
           >
             <Plus className="w-4 h-4" />
             {t('hr.addEmployee')}
@@ -519,152 +568,221 @@ const HRDashboard = () => {
       </div>
 
       {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+        <div className="rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-700 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
+          {error}
+        </div>
       ) : null}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {kpiCards.map((kpi) => (
-          <div key={kpi.label} className="glass-light rounded-xl p-4">
-            <p className="text-sm text-gray-500">{kpi.label}</p>
-            <p className="text-2xl font-bold text-gray-900 mt-1">{kpi.value}</p>
-          </div>
-        ))}
+      {/* ── 4 Cartes KPI RH ────────────────────────────────────────── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {kpiCards.map((kpi, idx) => {
+          const Icon = kpi.icon;
+          const tones = [
+            { border: 'border-blue-100', iconBg: 'bg-blue-50 text-blue-600', dot: 'bg-blue-500', desc: 'Collaborateurs enregistrés' },
+            { border: 'border-emerald-100', iconBg: 'bg-emerald-50 text-emerald-600', dot: 'bg-emerald-500', desc: 'Contrats en cours' },
+            { border: 'border-amber-100', iconBg: 'bg-amber-50 text-amber-600', dot: 'bg-amber-500', desc: 'Absences & congés validés' },
+            { border: 'border-purple-100', iconBg: 'bg-purple-50 text-purple-600', dot: 'bg-purple-500', desc: 'Échéance dans 30 jours' },
+          ][idx % 4];
+
+          return (
+            <div key={kpi.label} className={`relative overflow-hidden rounded-2xl bg-white border ${tones.border} p-5 shadow-2xs hover:shadow-md transition-all`}>
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{kpi.label}</span>
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${tones.iconBg}`}>
+                  <Icon className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                {kpi.value}
+              </div>
+              <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
+                <span className={`w-1.5 h-1.5 rounded-full ${tones.dot} inline-block`} />
+                {tones.desc}
+              </p>
+            </div>
+          );
+        })}
       </div>
 
       <TeacherHoursPanel mode="admin" canWrite={canWrite} onPayslipsGenerated={load} />
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 md:p-5 space-y-3">
-        <div>
-          <h3 className="font-semibold text-gray-900">{t('hr.monthlyPayroll')}</h3>
-          <p className="text-sm text-slate-500 mt-0.5">{t('hr.mixedPayrollHint')}</p>
-          <p className="text-xs text-slate-500 mt-1">
+      {/* ── Mensualisation Paie ────────────────────────────────────── */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white p-5 md:p-6 shadow-2xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="font-bold text-slate-900 text-base">{t('hr.monthlyPayroll')}</h3>
+            <p className="text-xs text-slate-500 mt-0.5">{t('hr.mixedPayrollHint')}</p>
+          </div>
+          <p className="text-xs text-slate-500">
             {t('hr.hourlyRatesHint')}{' '}
-            <Link to="/settings" className="text-primary font-medium hover:underline">
+            <Link to="/settings" className="text-blue-600 font-semibold hover:underline">
               {t('settings.payMode')}
             </Link>
           </p>
         </div>
         {canWrite ? (
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-end gap-3 pt-1">
             <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.month')}</label>
-              <select
+              <label className="block text-xs font-bold text-slate-700 mb-1 uppercase tracking-wider">{t('hr.month')}</label>
+              <Select
                 value={paieMois}
                 onChange={(e) => setPaieMois(e.target.value)}
-                className="px-2 py-1.5 border border-slate-200 rounded-lg text-sm"
+                className="px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold bg-slate-50"
               >
                 {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
                   <option key={m} value={String(m)}>{String(m).padStart(2, '0')}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.year')}</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1 uppercase tracking-wider">{t('hr.year')}</label>
               <input
                 type="number"
                 value={paieAnnee}
                 onChange={(e) => setPaieAnnee(e.target.value)}
-                className="w-24 px-2 py-1.5 border border-slate-200 rounded-lg text-sm"
+                className="w-28 px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 bg-slate-50"
               />
             </div>
             <button
               type="button"
               disabled={generateBusy}
               onClick={handleGenerateMonthlyPaie}
-              className="px-3 py-2 rounded-lg text-sm font-medium bg-primary text-white disabled:opacity-50"
+              className="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm shadow-blue-600/25 disabled:opacity-50 transition-all"
             >
-              {generateBusy ? <Loader2 className="w-4 h-4 animate-spin inline" /> : null}
-              {' '}
+              {generateBusy ? <Loader2 className="w-4 h-4 animate-spin inline mr-1" /> : null}
               {t('hr.generatePayslips')}
             </button>
           </div>
         ) : null}
         {generateMsg ? (
-          <p className="text-sm text-green-700 bg-green-50 border border-green-100 rounded-lg px-3 py-2">{generateMsg}</p>
+          <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5 font-medium">{generateMsg}</p>
         ) : null}
       </div>
 
-      <div className="glass-light rounded-xl overflow-hidden">
-        <div className="p-4 border-b border-slate-200/70 flex justify-between items-center gap-3">
-          <h2 className="font-bold text-gray-900">{t('hr.staffList')}</h2>
-          <div className="relative">
+      {/* ── Répertoire du Personnel ───────────────────────────────── */}
+      <div className="rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-bold text-slate-900 text-base">{t('hr.staffList')}</h2>
+            <p className="text-xs text-slate-500 mt-0.5">{filtered.length} employé{filtered.length > 1 ? 's' : ''} trouvé{filtered.length > 1 ? 's' : ''}</p>
+          </div>
+          <div className="relative min-w-[240px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t('hr.searchPlaceholder')}
-              className="pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-sm bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+              className="w-full pl-9 pr-3.5 py-2 border border-slate-200 rounded-xl text-xs sm:text-sm bg-slate-50 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/20 transition-all"
             />
           </div>
         </div>
-        <table className="min-w-full divide-y divide-slate-100">
-          <thead className="bg-slate-50/80">
-            <tr>
-              <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wide">{t('hr.colStaff')}</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wide">{t('hr.colRole')}</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wide">{t('common.status')}</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wide">{t('hr.colContract')}</th>
-              <th className="px-6 py-3 text-right text-xs font-medium text-slate-500 uppercase tracking-wide">{t('hr.colSalary')}</th>
-              {canWrite ? (
-                <th className="px-6 py-3 text-center text-xs font-medium text-slate-500 uppercase tracking-wide">{t('common.actions')}</th>
-              ) : null}
-            </tr>
-          </thead>
-          <tbody className="bg-white/60 divide-y divide-slate-100">
-            {filtered.map((p) => {
-              const contrat = contratByPersonnel.get(p.id);
-              const salary = contrat?.salaire_total ?? contrat?.salaire_base;
-              return (
-                <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="px-6 py-4 text-sm font-medium text-slate-900">
-                    {p.nom_complet}
-                    <span className="block text-xs text-slate-400">{p.matricule}</span>
-                  </td>
-                  <td className="px-6 py-4 text-sm text-slate-600">{p.poste || p.type_personnel_display}</td>
-                  <td className="px-6 py-4 text-sm text-slate-700">{p.statut_display || p.statut}</td>
-                  <td className="px-6 py-4 text-sm text-slate-600">
-                    {contrat
-                      ? (contrat.type_contrat_display || contrat.type_contrat)
-                      : '—'}
-                    {contrat?.date_fin && (
-                      <span className="block text-xs text-slate-400">{formatDate(contrat.date_fin)}</span>
-                    )}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-right font-semibold text-slate-800 tabular-nums">
-                    {salary != null ? formatMoney(salary) : '—'}
-                  </td>
-                  {canWrite ? (
-                    <td className="px-6 py-4 text-center">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(p)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-primary hover:bg-primary/10"
-                        title={t('common.edit')}
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        {t('common.edit')}
-                      </button>
-                    </td>
-                  ) : null}
-                </tr>
-              );
-            })}
-            {filtered.length === 0 && (
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-slate-100">
+            <thead className="bg-slate-50/80">
               <tr>
-                <td colSpan={canWrite ? 6 : 5} className="px-6 py-10 text-center text-sm text-slate-400">{t('hr.noStaff')}</td>
+                <th className="px-5 py-3 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">{t('hr.colStaff')}</th>
+                <th className="px-5 py-3 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">{t('hr.colRole')}</th>
+                <th className="px-5 py-3 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">{t('common.status')}</th>
+                <th className="px-5 py-3 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">{t('hr.colContract')}</th>
+                <th className="px-5 py-3 text-right text-xs font-bold text-slate-500 uppercase tracking-wider">{t('hr.colSalary')}</th>
+                {canWrite ? (
+                  <th className="px-5 py-3 text-center text-xs font-bold text-slate-500 uppercase tracking-wider">{t('common.actions')}</th>
+                ) : null}
               </tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="bg-white divide-y divide-slate-100">
+              {filtered.map((p) => {
+                const contrat = contratByPersonnel.get(p.id);
+                const salary = contrat?.salaire_total ?? contrat?.salaire_base;
+                const initials = (p.nom_complet || `${p.prenom || ''} ${p.nom || ''}`)
+                  .trim()
+                  .split(' ')
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((n) => n[0].toUpperCase())
+                  .join('') || 'RH';
+
+                return (
+                  <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="px-5 py-3.5 text-sm">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center text-xs flex-shrink-0">
+                          {initials}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900 truncate">{p.nom_complet}</p>
+                          <span className="inline-block text-2xs text-slate-400 font-mono">{p.matricule}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5 text-xs font-semibold text-slate-700">
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
+                        {formatPersonnelPoste(p.poste, p.type_personnel_display, isEn)}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-xs">
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold ${
+                        p.statut === 'actif' || p.is_active
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${
+                          p.statut === 'actif' || p.is_active ? 'bg-emerald-500' : 'bg-slate-400'
+                        }`} />
+                        {formatPersonnelStatus(p.statut, p.statut_display, isEn)}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-slate-600">
+                      {contrat ? (
+                        <div>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-2xs font-bold uppercase bg-blue-50 text-blue-700 border border-blue-200/60">
+                            {contrat.type_contrat_display || contrat.type_contrat}
+                          </span>
+                          {contrat?.date_fin && (
+                            <span className="block text-2xs text-slate-400 mt-0.5">Fin: {formatDate(contrat.date_fin)}</span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3.5 text-sm text-right font-extrabold text-slate-900 tabular-nums">
+                      {salary != null ? formatMoney(salary) : '—'}
+                    </td>
+                    {canWrite ? (
+                      <td className="px-5 py-3.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(p)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-blue-600 hover:bg-blue-50 transition-colors"
+                          title={t('common.edit')}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          {t('common.edit')}
+                        </button>
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={canWrite ? 6 : 5} className="px-6 py-12 text-center text-sm text-slate-400">{t('hr.noStaff')}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="glass-light rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200/70 font-bold text-gray-900 flex items-center justify-between gap-2">
-            <div>
-              {t('hr.pendingAbsences')}
+        <div className="rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 font-bold text-slate-900 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-base">{t('hr.pendingAbsences')}</span>
               {pendingAbsences.length > 0 ? (
-                <span className="ml-2 text-xs font-semibold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
+                <span className="text-xs font-bold bg-amber-100 text-amber-800 px-2.5 py-0.5 rounded-full">
                   {pendingAbsences.length}
                 </span>
               ) : null}
@@ -673,26 +791,26 @@ const HRDashboard = () => {
               <button
                 type="button"
                 onClick={openAbsenceForm}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-primary bg-primary/10 hover:bg-primary/15"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 {t('hr.createAbsence')}
               </button>
             ) : null}
           </div>
-          <ul className="divide-y divide-slate-100 bg-white/60">
+          <ul className="divide-y divide-slate-100">
             {pendingAbsences.map((a) => (
-              <li key={a.id} className="px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-3">
+              <li key={a.id} className="px-5 py-3.5 text-sm flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors">
                 <div>
-                  <p className="font-medium text-gray-900">{a.personnel_nom}</p>
-                  <p className="text-slate-500">
-                    {a.type_absence_display || a.type_absence}
+                  <p className="font-bold text-slate-900">{a.personnel_nom}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    <span className="font-semibold text-slate-700">{a.type_absence_display || a.type_absence}</span>
                     {' · '}
                     {formatDate(a.date_debut)}
                     {a.date_fin ? ` → ${formatDate(a.date_fin)}` : ''}
                     {a.duree_jours != null ? ` · ${a.duree_jours}j` : ''}
                   </p>
-                  {a.motif ? <p className="text-xs text-slate-400 mt-0.5">{a.motif}</p> : null}
+                  {a.motif ? <p className="text-xs text-slate-400 mt-1 italic">&ldquo;{a.motif}&rdquo;</p> : null}
                 </div>
                 {canWrite ? (
                   <div className="flex gap-2">
@@ -700,7 +818,7 @@ const HRDashboard = () => {
                       type="button"
                       disabled={actionBusyId === `abs-${a.id}`}
                       onClick={() => handleAbsenceAction(a.id, 'approve')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 transition-colors shadow-2xs"
                     >
                       {actionBusyId === `abs-${a.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                       {t('hr.approveAbsence')}
@@ -709,7 +827,7 @@ const HRDashboard = () => {
                       type="button"
                       disabled={actionBusyId === `abs-${a.id}`}
                       onClick={() => handleAbsenceAction(a.id, 'refuse')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
                       {t('hr.refuseAbsence')}
@@ -719,17 +837,17 @@ const HRDashboard = () => {
               </li>
             ))}
             {pendingAbsences.length === 0 && (
-              <li className="px-4 py-8 text-center text-sm text-slate-400">{t('hr.noPendingAbsences')}</li>
+              <li className="px-5 py-10 text-center text-sm text-slate-400">{t('hr.noPendingAbsences')}</li>
             )}
           </ul>
         </div>
 
-        <div className="glass-light rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200/70 font-bold text-gray-900 flex items-center justify-between gap-2">
-            <div>
-              {t('hr.payslips')}
+        <div className="rounded-2xl border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 font-bold text-slate-900 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-base">{t('hr.payslips')}</span>
               {unpaidPayslips.length > 0 ? (
-                <span className="ml-2 text-xs font-semibold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full">
+                <span className="text-xs font-bold bg-blue-100 text-blue-800 px-2.5 py-0.5 rounded-full">
                   {unpaidPayslips.length} {t('hr.unpaid')}
                 </span>
               ) : null}
@@ -738,17 +856,17 @@ const HRDashboard = () => {
               <button
                 type="button"
                 onClick={openPaieForm}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-primary bg-primary/10 hover:bg-primary/15"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 {t('hr.createPayslip')}
               </button>
             ) : null}
           </div>
-          <p className="px-4 py-2 text-xs text-slate-500 bg-slate-50/80 border-b border-slate-100">
+          <p className="px-5 py-2.5 text-xs text-slate-500 bg-slate-50/80 border-b border-slate-100">
             {t('hr.payslipsHintMixed')}
           </p>
-          <ul className="divide-y divide-slate-100 bg-white/60">
+          <ul className="divide-y divide-slate-100">
             {fichesPaie.slice(0, 12).map((f) => (
               <li key={f.id} className="px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -818,7 +936,7 @@ const HRDashboard = () => {
             <form onSubmit={handleCreateAbsence} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.employee')}</label>
-                <select
+                <Select
                   required
                   value={absenceForm.personnel}
                   onChange={(e) => setAbsenceForm((f) => ({ ...f, personnel: e.target.value }))}
@@ -828,11 +946,11 @@ const HRDashboard = () => {
                   {personnel.map((p) => (
                     <option key={p.id} value={p.id}>{p.nom_complet || `${p.nom} ${p.prenom}`}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.absenceType')}</label>
-                <select
+                <Select
                   required
                   value={absenceForm.type_absence}
                   onChange={(e) => setAbsenceForm((f) => ({ ...f, type_absence: e.target.value }))}
@@ -841,7 +959,7 @@ const HRDashboard = () => {
                   {absenceTypes.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -913,7 +1031,7 @@ const HRDashboard = () => {
             <form onSubmit={handleCreatePayslip} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.employee')}</label>
-                <select
+                <Select
                   required
                   value={paieForm.personnel}
                   onChange={(e) => {
@@ -934,11 +1052,11 @@ const HRDashboard = () => {
                   {personnel.map((p) => (
                     <option key={p.id} value={p.id}>{p.nom_complet || `${p.nom} ${p.prenom}`}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.contract')}</label>
-                <select
+                <Select
                   required
                   value={paieForm.contrat}
                   onChange={(e) => {
@@ -957,7 +1075,7 @@ const HRDashboard = () => {
                       {c.type_contrat} · {formatMoney(c.salaire_base)}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1128,21 +1246,21 @@ const HRDashboard = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.fieldGender')}</label>
-                  <select
+                  <Select
                     value={form.sexe}
                     onChange={(e) => setForm((f) => ({ ...f, sexe: e.target.value }))}
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
                   >
                     <option value="M">{t('common.male')}</option>
                     <option value="F">{t('common.female')}</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.fieldType')}</label>
-                  <select
+                  <Select
                     value={form.type_personnel}
                     onChange={(e) => setForm((f) => ({ ...f, type_personnel: e.target.value }))}
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
@@ -1150,7 +1268,7 @@ const HRDashboard = () => {
                     {typeOptions.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.fieldPost')}</label>
@@ -1195,7 +1313,7 @@ const HRDashboard = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.status')}</label>
-                  <select
+                  <Select
                     value={form.statut}
                     onChange={(e) => setForm((f) => ({ ...f, statut: e.target.value }))}
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
@@ -1203,7 +1321,7 @@ const HRDashboard = () => {
                     {statutOptions.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </div>
 
@@ -1214,7 +1332,7 @@ const HRDashboard = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.colContract')}</label>
-                    <select
+                    <Select
                       value={form.type_contrat}
                       onChange={(e) => setForm((f) => ({ ...f, type_contrat: e.target.value }))}
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
@@ -1222,7 +1340,7 @@ const HRDashboard = () => {
                       {contratTypes.map((o) => (
                         <option key={o.value} value={o.value}>{o.label}</option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.colSalary')}</label>

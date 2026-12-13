@@ -63,6 +63,15 @@ class ReferralInline(admin.TabularInline):
     can_delete = False
 
 
+class ReferredInline(admin.TabularInline):
+    """Parrainages REÇUS : sur la fiche d'une école parrainée, montre son parrain."""
+    model = Referral
+    fk_name = 'referred'
+    extra = 0
+    readonly_fields = ['referrer', 'created_at', 'is_valid']
+    can_delete = False
+
+
 class UserSchoolInline(admin.TabularInline):
     model = UserSchool
     extra = 0
@@ -133,7 +142,8 @@ class SchoolAdmin(admin.ModelAdmin):
     ]
     list_filter = ['is_active', 'education_system', 'is_early_adopter', 'has_referral_bonus', 'has_used_trial']
     search_fields = ['name', 'subdomain', 'email', 'referral_code']
-    inlines = [SubscriptionInline, UserSchoolInline, ReferralInline]
+    inlines = [SubscriptionInline, UserSchoolInline, ReferralInline, ReferredInline]
+    autocomplete_fields = ['referred_by']
     readonly_fields = [
         'referral_code', 'registration_order', 'referral_count',
         'has_referral_bonus',

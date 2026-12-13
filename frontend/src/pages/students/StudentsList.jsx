@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +12,9 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from 'recharts';
 import { CHART, chartTooltipProps, axisTick } from '../../components/charts/chartTheme';
+import { KpiTile, Panel } from '../../components/dashboard/DashKit';
 import ExportMenu from '../../components/ExportMenu';
+import { Skeleton as Sk } from '../../components/Loading';
 import {
   fetchStudents,
   exportStudentsFile,
@@ -38,9 +41,7 @@ const PAYMENT_STATUS_KEYS = {
   unpaid: 'paymentUnpaid',
 };
 
-const Skeleton = ({ w = '100%', h = 20, r = 8 }) => (
-  <div style={{ width: w, height: h, borderRadius: r, background: '#E5E7EB' }} className="animate-pulse" />
-);
+const Skeleton = (props) => <Sk {...props} />; // kit partagé (index.css .skeleton)
 
 const StudentsList = () => {
   const { t, i18n } = useTranslation();
@@ -134,13 +135,15 @@ const StudentsList = () => {
     setError(null);
     try {
       let classeId = '';
-      if (filterClass !== FILTER_ALL) {
+      const isPendingFilter = filterClass === '__pending__';
+      if (filterClass !== FILTER_ALL && !isPendingFilter) {
         const match = classesList.find((c) => (c.nom || c.name) === filterClass);
         if (match?.id) classeId = match.id;
       }
       const studentsData = await fetchStudents({
         search: debouncedSearch,
         classeId,
+        pendingOrientation: isPendingFilter,
         status: filterStatus === FILTER_ALL ? '' : filterStatus,
         paymentFilter: filterPayment === FILTER_ALL ? '' : filterPayment,
         page,
@@ -154,6 +157,7 @@ const StudentsList = () => {
           firstName: s.prenom,
           lastName: s.nom,
           class: s.classe_nom || s.classe?.nom || null,
+          pendingOrientation: s.pending_orientation || null,
           gender: s.sexe || 'M',
           status: s.status || 'active',
           paymentStatus: s.payment_status || null,
@@ -364,89 +368,102 @@ const StudentsList = () => {
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
-          <div>
-            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{t('students.kpiTotal')}</p>
-            {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{totalCount.toLocaleString(dateLocale)}</h3>}
-            <div className="mt-2 flex items-center text-xs text-emerald-600 font-medium">
-              <TrendingUp className="w-3.5 h-3.5 mr-1" />
+        <KpiTile
+          tone="#6366F1"
+          icon={<Users size={22} />}
+          loading={loading}
+          delay={0}
+          label={t('students.kpiTotal')}
+          value={totalCount.toLocaleString(dateLocale)}
+          sub={
+            <span className="inline-flex items-center">
+              <TrendingUp size={13} className="mr-1" />
               {t('students.newThisMonth', { count: newThisMonth })}
-            </div>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-indigo-400 flex items-center justify-center text-white shadow-md shadow-indigo-200">
-            <Users className="w-6 h-6" />
-          </div>
-        </div>
+            </span>
+          }
+          subTone="#10B981"
+        />
 
-        <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
-          <div>
-            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{t('students.kpiRegularized')}</p>
-            {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{regularizedCount.toLocaleString(dateLocale)}</h3>}
-            <p className="text-xs text-gray-400 mt-2">{t('students.regularizedHint')}</p>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white shadow-md shadow-emerald-200">
-            <UserCheck className="w-6 h-6" />
-          </div>
-        </div>
+        <KpiTile
+          tone="#10B981"
+          icon={<UserCheck size={22} />}
+          loading={loading}
+          delay={0.07}
+          label={t('students.kpiRegularized')}
+          value={regularizedCount.toLocaleString(dateLocale)}
+          sub={t('students.regularizedHint')}
+          subTone="#94A3B8"
+        />
 
-        <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
-          <div>
-            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{t('students.kpiPendingPayment')}</p>
-            {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{pendingCount}</h3>}
-            <div className="mt-2 flex items-center text-xs text-amber-600 font-medium">
-              <Clock className="w-3.5 h-3.5 mr-1" />
+        <KpiTile
+          tone="#F59E0B"
+          icon={<AlertCircle size={22} />}
+          loading={loading}
+          delay={0.14}
+          label={t('students.kpiPendingPayment')}
+          value={pendingCount}
+          sub={
+            <span className="inline-flex items-center">
+              <Clock size={13} className="mr-1" />
               {t('students.openReceivables')}
-            </div>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-500 to-amber-400 flex items-center justify-center text-white shadow-md shadow-amber-200">
-            <AlertCircle className="w-6 h-6" />
-          </div>
-        </div>
+            </span>
+          }
+          subTone="#D97706"
+        />
 
-        <div className="glass-light rounded-2xl p-5 flex items-center justify-between hover:shadow-md transition-shadow">
-          <div>
-            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">{t('students.kpiClassCount')}</p>
-            {loading ? <Skeleton w={80} h={28} /> : <h3 className="text-2xl font-bold text-gray-900 mt-1">{totalClassesCount}</h3>}
-            <p className="text-xs text-gray-400 mt-2">{t('students.activeInSchool')}</p>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-500 flex items-center justify-center text-white shadow-md shadow-cyan-200">
-            <GraduationCap className="w-6 h-6" />
-          </div>
-        </div>
+        <KpiTile
+          tone="#06B6D4"
+          icon={<GraduationCap size={22} />}
+          loading={loading}
+          delay={0.21}
+          label={t('students.kpiClassCount')}
+          value={totalClassesCount}
+          sub={t('students.activeInSchool')}
+          subTone="#94A3B8"
+        />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 glass-light rounded-2xl p-6 flex flex-col justify-between">
-          <div className="flex justify-between items-center mb-4">
-            <div>
-              <h3 className="text-lg font-bold text-gray-900">{t('students.distributionByLevel')}</h3>
-              <p className="text-xs text-gray-500">{t('students.distributionByLevelSub')}</p>
-            </div>
+        <Panel
+          tone={CHART.primary}
+          eyebrow={t('students.ratioEyebrow')}
+          title={t('students.distributionByLevel')}
+          subtitle={t('students.distributionByLevelSub')}
+          className="lg:col-span-2"
+          delay={0.06}
+        >
+          <div className="dp-chart" style={{ height: 260, minHeight: 240 }}>
+            {classDistribution.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-sm text-slate-400">
+                {t('students.noDistributionData', { defaultValue: 'Répartition en cours de calcul...' })}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={classDistribution} margin={{ top: 10, right: 10, left: -12, bottom: 0 }} barCategoryGap="28%">
+                  <CartesianGrid strokeDasharray="0" vertical={false} stroke={CHART.grid} />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
+                  <YAxis axisLine={false} tickLine={false} tick={axisTick} />
+                  <Tooltip
+                    {...chartTooltipProps((value) => [`${value} ${t('dashboard.studentsTooltip')}`, t('students.headcountLabel')])}
+                  />
+                  <Bar dataKey="count" radius={CHART.barRadiusTop} barSize={CHART.barSize} maxBarSize={36}>
+                    {classDistribution.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={entry.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
-          <div style={{ width: '100%', height: 250 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={classDistribution} margin={{ top: 10, right: 10, left: -12, bottom: 0 }} barCategoryGap="28%">
-                <CartesianGrid strokeDasharray="0" vertical={false} stroke={CHART.grid} />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
-                <YAxis axisLine={false} tickLine={false} tick={axisTick} />
-                <Tooltip
-                  {...chartTooltipProps((value) => [`${value} ${t('dashboard.studentsTooltip')}`, t('students.headcountLabel')])}
-                />
-                <Bar dataKey="count" radius={CHART.barRadiusTop} barSize={CHART.barSize} maxBarSize={36}>
-                  {classDistribution.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+        </Panel>
 
-        <div className="glass-light rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <h3 className="text-lg font-bold text-gray-900">{t('students.genderRatio')}</h3>
-            <p className="text-xs text-gray-500 mb-4">{t('students.genderRatioSub')}</p>
-          </div>
+        <Panel
+          tone="#EC4899"
+          eyebrow={t('students.mixEyebrow')}
+          title={t('students.genderRatio')}
+          subtitle={t('students.genderRatioSub')}
+          delay={0.12}
+        >
           <div className="flex items-center justify-center relative" style={{ height: 180 }}>
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -487,43 +504,53 @@ const StudentsList = () => {
               </div>
             ))}
           </div>
-        </div>
+        </Panel>
       </div>
 
-      <div className="glass-light rounded-2xl overflow-hidden">
-        <div className="p-5 border-b border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gray-50/50">
-          <div className="relative flex-1 max-w-md">
+      <Panel
+        tone="#2563EB"
+        eyebrow={t('students.directoryEyebrow')}
+        title={t('students.directoryTitle')}
+        subtitle={t('students.directoryLede')}
+        bodyClassName="dp-body--flush"
+        delay={0.18}
+        action={
+          <div className="relative">
             <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
               <Search className="h-4 w-4 text-gray-400" />
             </div>
             <input
               type="text"
-              className="block w-full pl-10 pr-4 py-2 border border-gray-200 rounded-xl focus:ring-primary focus:border-primary text-sm bg-white shadow-sm transition-all"
+              className="block w-full sm:w-72 pl-10 pr-4 py-2 border border-gray-200 rounded-xl focus:ring-primary focus:border-primary text-sm bg-white shadow-sm transition-all"
               placeholder={t('students.searchPlaceholder')}
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-3 py-1.5 shadow-sm">
-              <Filter className="w-4 h-4 text-gray-400" />
-              <span className="text-xs text-gray-500 font-medium">{t('students.filterClass')}</span>
-              <select
-                className="text-xs font-semibold text-gray-800 bg-transparent focus:outline-none cursor-pointer"
-                value={filterClass}
-                onChange={(e) => setFilterClass(e.target.value)}
-              >
-                <option value={FILTER_ALL}>{t('students.allClasses')}</option>
-                {classesList.map((cls, idx) => (
-                  <option key={idx} value={cls.nom || cls.name || cls}>{cls.nom || cls.name || cls}</option>
-                ))}
-              </select>
-            </div>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-3 pb-4">
+          <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-3 py-1.5 shadow-sm">
+            <Filter className="w-4 h-4 text-gray-400" />
+            <span className="text-xs text-gray-500 font-medium">{t('students.filterClass')}</span>
+            <Select
+              className="text-xs font-semibold text-gray-800 bg-transparent focus:outline-none cursor-pointer"
+              value={filterClass}
+              onChange={(e) => setFilterClass(e.target.value)}
+            >
+              <option value={FILTER_ALL}>{t('students.allClasses')}</option>
+              <option value="__pending__">
+                ⏳ {t('students.pendingOrientationFilter', 'En attente d’orientation (Sans classe)')}
+              </option>
+              {classesList.map((cls, idx) => (
+                <option key={idx} value={cls.nom || cls.name || cls}>{cls.nom || cls.name || cls}</option>
+              ))}
+            </Select>
+          </div>
 
             <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-3 py-1.5 shadow-sm">
               <span className="text-xs text-gray-500 font-medium">{t('students.filterStatus')}</span>
-              <select
+              <Select
                 className="text-xs font-semibold text-gray-800 bg-transparent focus:outline-none cursor-pointer"
                 value={filterStatus}
                 onChange={(e) => setFilterStatus(e.target.value)}
@@ -532,12 +559,12 @@ const StudentsList = () => {
                 <option value="active">{t('students.statusEnrolled')}</option>
                 <option value="pending">{t('students.statusPending')}</option>
                 <option value="expelled">{t('students.statusExpelled')}</option>
-              </select>
+              </Select>
             </div>
 
             <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-3 py-1.5 shadow-sm max-w-xs">
               <span className="text-xs text-gray-500 font-medium whitespace-nowrap">{t('students.filterPayment')}</span>
-              <select
+              <Select
                 className="text-xs font-semibold text-gray-800 bg-transparent focus:outline-none cursor-pointer min-w-0 truncate"
                 value={filterPayment}
                 onChange={(e) => setFilterPayment(e.target.value)}
@@ -559,9 +586,8 @@ const StudentsList = () => {
                     </option>
                   </React.Fragment>
                 ))}
-              </select>
+              </Select>
             </div>
-          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -626,7 +652,16 @@ const StudentsList = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-600 font-medium">
-                      {student.class || t('common.notAssigned')}
+                      {student.pendingOrientation ? (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                          ⏳ {t('students.pendingOrientationShort', {
+                            level: student.pendingOrientation.target_level_label || '',
+                            defaultValue: `Admis en ${student.pendingOrientation.target_level_label || '—'} · En attente`,
+                          })}
+                        </span>
+                      ) : (
+                        student.class || t('common.notAssigned')
+                      )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       {getStatusBadge(student.status)}
@@ -722,7 +757,7 @@ const StudentsList = () => {
             </button>
           </div>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 };

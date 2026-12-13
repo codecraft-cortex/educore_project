@@ -12,7 +12,13 @@ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from core.permissions import IsSchoolAdmin
-from core.security import client_ip
+from core.security import (
+    blacklist_user_refresh_tokens,
+    clear_login_failures,
+    client_ip,
+    is_login_locked,
+    record_login_failure,
+)
 from .models import CustomUser, PasswordResetTicket, UserSchool
 from .serializers import (
     AdminSetPasswordSerializer,
@@ -67,6 +73,24 @@ def _auth_response(user, tokens=None, school=None, role=None, warning=None, stat
     }, status=status_code)
 
 
+def _lockout_response(retry_after, request):
+    from accounts.login_messages import _prefers_english
+    en = _prefers_english(request)
+    msg = (
+        "Too many failed login attempts. Try again later."
+        if en else
+        "Trop de tentatives de connexion échouées. Réessayez plus tard."
+    )
+    response = Response({"error": msg, "code": "login_locked"}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+    if retry_after:
+        response['Retry-After'] = str(int(retry_after))
+    return response
+
+
+def _username_from_request(request):
+    return (request.data.get('username') or '').strip()
+
+
 class LoginView(APIView):
     """Login école — pas la console plateforme."""
     permission_classes = [AllowAny]
@@ -74,8 +98,15 @@ class LoginView(APIView):
     throttle_scope = 'auth'
 
     def post(self, request):
+        username = _username_from_request(request)
+        ip = client_ip(request)
+        locked, retry_after = is_login_locked(username, ip)
+        if locked:
+            return _lockout_response(retry_after, request)
+
         serializer = LoginSerializer(data=request.data, context={'request': request})
         if not serializer.is_valid():
+            record_login_failure(username, ip)
             # Remonter un message lisible (non_field_errors ou error)
             errors = serializer.errors
             if 'non_field_errors' in errors:
@@ -85,6 +116,7 @@ class LoginView(APIView):
                 )
             return Response(errors, status=status.HTTP_400_BAD_REQUEST)
 
+        clear_login_failures(username, ip)
         user = serializer.validated_data['user']
         remember_me = _remember_me_from_request(request, default=False)
 
@@ -130,6 +162,17 @@ class LoginView(APIView):
                 f"[Auth] Connexion : {user.username} | école : {membership.school.name}"
                 f" | rôle : {membership.role}"
             )
+            from core.audit import log_audit
+            log_audit(
+                action='user_login',
+                actor=user,
+                school=membership.school,
+                entity_type='user',
+                entity_id=user.id,
+                summary=f"Connexion réussie : {user.get_full_name() or user.username} ({membership.role})",
+                diff={'role': membership.role, 'username': user.username},
+                request=request,
+            )
             return _auth_response(
                 user,
                 tokens=tokens,
@@ -153,10 +196,18 @@ class PlatformLoginView(APIView):
     throttle_scope = 'auth'
 
     def post(self, request):
+        username = _username_from_request(request)
+        ip = client_ip(request)
+        locked, retry_after = is_login_locked(username, ip)
+        if locked:
+            return _lockout_response(retry_after, request)
+
         serializer = LoginSerializer(data=request.data, context={'request': request})
         if not serializer.is_valid():
+            record_login_failure(username, ip)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+        clear_login_failures(username, ip)
         user = serializer.validated_data['user']
         if not user.is_platform_admin:
             return Response(
@@ -196,6 +247,17 @@ class SelectSchoolView(APIView):
                 f"[Auth] École sélectionnée : {user.username} → "
                 f"{membership.school.name} ({membership.role})"
             )
+            from core.audit import log_audit
+            log_audit(
+                action='user_login',
+                actor=user,
+                school=membership.school,
+                entity_type='user',
+                entity_id=user.id,
+                summary=f"Connexion réussie : {user.get_full_name() or user.username} ({membership.role})",
+                diff={'role': membership.role, 'username': user.username},
+                request=request,
+            )
             return _auth_response(
                 user,
                 tokens=tokens,
@@ -206,14 +268,26 @@ class SelectSchoolView(APIView):
         # Support SA explicite
         if user.is_platform_admin:
             from schools.models import School
+            from core.audit import log_audit
             school_id = serializer.context.get('support_school_id')
+            reason = serializer.context.get('support_reason') or ''
             school = School.objects.select_related('subscription').get(pk=school_id)
             tokens = get_tokens_for_user(
                 user, school=school, role=role, remember_me=remember_me,
             )
+            log_audit(
+                action='sa_impersonation',
+                actor=user,
+                school=school,
+                entity_type='school',
+                entity_id=school.id,
+                summary=f'Support SA → {school.name} as {role}',
+                diff={'role': role, 'reason': reason},
+                request=request,
+            )
             security_logger.info(
-                'sa_impersonation user=%s school_id=%s school=%s role=%s ip=%s',
-                user.username, school.id, school.name, role, client_ip(request),
+                'sa_impersonation user=%s school_id=%s school=%s role=%s reason=%s ip=%s',
+                user.username, school.id, school.name, role, reason, client_ip(request),
             )
             logger.info(
                 f"[Auth] Support SA : {user.username} → {school.name} ({role})"
@@ -368,13 +442,18 @@ class ChangePasswordView(APIView):
 
         request.user.set_password(serializer.validated_data['new_password'])
         request.user.save()
+        revoked = blacklist_user_refresh_tokens(request.user)
+        security_logger.info(
+            'password_changed user=%s revoked_refresh=%s ip=%s',
+            request.user.username, revoked, client_ip(request),
+        )
         logger.info(f"[Auth] Mot de passe changé : {request.user.username}")
         return Response({"message": "Mot de passe modifié avec succès."})
 
 
 class PasswordResetRequestView(APIView):
     """
-    Crée un ticket de reset MDP pour le superadmin (aucun changement de mot de passe).
+    Crée un ticket ops + envoie un lien self-service si le compte a un e-mail.
     Réponse toujours générique (pas d'énumération de comptes).
     """
     permission_classes = [AllowAny]
@@ -382,7 +461,13 @@ class PasswordResetRequestView(APIView):
     throttle_scope = 'password_reset'
 
     def post(self, request):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        from core.audit import log_audit
         from core.email import (
+            send_password_reset_link_email,
             send_password_reset_ops_notify,
             send_password_reset_request_ack,
         )
@@ -411,16 +496,35 @@ class PasswordResetRequestView(APIView):
         elif '@' in identifier:
             contact_email = identifier
 
+        usable = user if user and user.has_usable_password() else None
         ticket = PasswordResetTicket.objects.create(
             identifier=identifier,
             email=contact_email,
             reason=reason[:2000],
-            user=user if user and user.has_usable_password() else None,
+            user=usable,
         )
 
         ack_to = contact_email or (user.email if user else '')
         send_password_reset_request_ack(to_email=ack_to, identifier=identifier)
         send_password_reset_ops_notify(ticket=ticket)
+
+        if usable and usable.email:
+            uid = urlsafe_base64_encode(force_bytes(usable.pk))
+            token = default_token_generator.make_token(usable)
+            send_password_reset_link_email(
+                to_email=usable.email,
+                username=usable.username,
+                uid=uid,
+                token=token,
+            )
+
+        log_audit(
+            action='password_reset_request',
+            actor=usable,
+            summary=f'Request for {identifier}',
+            diff={'ticket_id': ticket.pk},
+            request=request,
+        )
         logger.info(
             '[Auth] Ticket reset MDP #%s pour %s (user=%s)',
             ticket.pk, identifier, getattr(user, 'username', None),
@@ -428,10 +532,62 @@ class PasswordResetRequestView(APIView):
 
         return Response({
             "message": (
-                "Votre demande a été enregistrée. "
-                "Un administrateur vous contactera avec vos nouveaux identifiants."
+                "Si un compte correspond, un e-mail avec les instructions "
+                "a été envoyé. Un administrateur peut aussi traiter votre demande."
             ),
         })
+
+
+class PasswordResetConfirmView(APIView):
+    """Confirme le reset via uid + token (self-service)."""
+    permission_classes = [AllowAny]
+    throttle_classes = [AuthScopedThrottle, AnonRateThrottle]
+    throttle_scope = 'password_reset'
+
+    def post(self, request):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_str
+        from django.utils.http import urlsafe_base64_decode
+
+        from core.audit import log_audit
+        from .serializers import PasswordResetConfirmSerializer
+
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        uid = serializer.validated_data['uid']
+        token = serializer.validated_data['token']
+        try:
+            user_id = force_str(urlsafe_base64_decode(uid))
+            user = CustomUser.objects.get(pk=user_id)
+        except (CustomUser.DoesNotExist, ValueError, TypeError, OverflowError):
+            return Response(
+                {"error": "Lien invalide ou expiré."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not default_token_generator.check_token(user, token):
+            return Response(
+                {"error": "Lien invalide ou expiré."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.set_password(serializer.validated_data['new_password'])
+        user.save(update_fields=['password'])
+        revoked = blacklist_user_refresh_tokens(user)
+        security_logger.info(
+            'password_reset_confirm user=%s revoked_refresh=%s ip=%s',
+            user.username, revoked, client_ip(request),
+        )
+        log_audit(
+            action='password_reset_confirm',
+            actor=user,
+            summary=f'Password reset for {user.username}',
+            request=request,
+        )
+        logger.info('[Auth] Reset MDP self-service : %s', user.username)
+        return Response({"message": "Mot de passe mis à jour. Vous pouvez vous connecter."})
 
 
 class UserListCreateView(APIView):
@@ -622,6 +778,12 @@ class UserSetPasswordView(APIView):
 
         user.set_password(serializer.validated_data['password'])
         user.save(update_fields=['password'])
+        revoked = blacklist_user_refresh_tokens(user)
+        security_logger.info(
+            'admin_set_password target=%s by=%s revoked_refresh=%s school=%s ip=%s',
+            user.username, request.user.username, revoked,
+            getattr(request.school, 'id', None), client_ip(request),
+        )
         logger.info(
             f"[Auth] MDP réinitialisé par admin : {user.username} "
             f"| école : {request.school.name} | par : {request.user.username}"

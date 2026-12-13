@@ -164,6 +164,36 @@ def suggested_subjects_for_classe(school, classe: Classe):
         .filter(is_active=True)
         .values_list('catalog_subject_id', flat=True)
     )
+    # Classe créée par l'école (sans lien catalogue) : les suggestions sont
+    # les matières DÉJÀ cochées dans les offres du catalogue de l'école —
+    # attribution rapide en un clic, sans binding de niveau.
+    if not classe.catalog_level_id:
+        assigned = set(
+            Matiere.objects.for_school(school)
+            .filter(classe=classe, is_active=True)
+            .values_list('catalog_subject_id', flat=True)
+        )
+        offers = (
+            SchoolSubjectOffer.objects.for_school(school)
+            .filter(is_active=True, catalog_subject__isnull=False)
+            .select_related('catalog_subject')
+        )
+        suggestions = []
+        for offer in offers:
+            subject = offer.catalog_subject
+            if not subject.is_active:
+                continue
+            suggestions.append({
+                'catalog_subject_id': subject.id,
+                'code': subject.code,
+                'label': subject.label,
+                'label_en': subject.label_en or subject.label,
+                'category': subject.category,
+                'default_coefficient': '1.00',
+                'is_core': False,
+                'already_assigned': subject.id in assigned,
+            })
+        return suggestions
     suggestions = []
     seen = set()
     for binding in bindings_for_classe(classe):
@@ -195,15 +225,55 @@ def sync_classe_subjects(school, classe: Classe, subject_ids=None, apply_suggest
     - apply_suggested=True : toutes les suggestions (offres ∩ bindings)
     - subject_ids : liste explicite d'IDs catalogue à activer
     Les matières existantes non listées restent (désactivation optionnelle via remove).
-    """
-    if not classe.catalog_level_id:
-        raise ValueError("Cette classe n'est pas liée au catalogue. Activez-la d'abord dans Paramètres → Classes.")
 
+    Classe créée par l'école (catalog_level NULL) : les matières du catalogue
+    cochées dans les offres de l'école restent attribuables (coef 1.00, sans
+    binding de niveau) — l'école garde le plein pouvoir sur SES classes.
+    """
     offered_ids = set(
         SchoolSubjectOffer.objects.for_school(school)
         .filter(is_active=True)
         .values_list('catalog_subject_id', flat=True)
     )
+
+    if not classe.catalog_level_id:
+        target_ids = (
+            sorted(offered_ids)
+            if apply_suggested
+            else sorted({int(x) for x in (subject_ids or [])})
+        )
+        for sid in target_ids:
+            if offered_ids and sid not in offered_ids:
+                raise ValueError(
+                    f"Matière catalogue {sid} non cochée dans les offres de "
+                    "l'école (Paramètres → Structure des classes)."
+                )
+        created = []
+        for sid in target_ids:
+            subject = CatalogSubject.objects.filter(pk=sid, is_active=True).first()
+            if not subject:
+                continue
+            matiere, was_created = Matiere.objects.get_or_create(
+                school=school,
+                classe=classe,
+                nom=subject.label,
+                defaults={
+                    'code': subject.code,
+                    'coefficient': Decimal('1.00'),
+                    'catalog_subject': subject,
+                    'is_active': True,
+                },
+            )
+            if not was_created:
+                matiere.catalog_subject = subject
+                matiere.code = subject.code
+                matiere.is_active = True
+                matiere.save(
+                    update_fields=['catalog_subject', 'code', 'is_active', 'updated_at'],
+                )
+            created.append(matiere.id)
+        return created
+
     binding_by_subject = {}
     for binding in bindings_for_classe(classe):
         binding_by_subject.setdefault(binding.subject_id, binding)

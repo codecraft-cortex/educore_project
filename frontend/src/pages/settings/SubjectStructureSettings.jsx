@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +15,7 @@ import {
   assignTeacherBulk,
 } from '../../services/subjectService';
 import { localizedLabel, localizedMatiereName } from '../../utils/localizedLabel';
+import { InlineLoader } from '../../components/Loading';
 
 const CATEGORY_ORDER = [
   'languages', 'sciences', 'humanities', 'arts', 'vocational', 'specialty', 'common',
@@ -40,6 +42,9 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
   const [bulkClasseIds, setBulkClasseIds] = useState(() => new Set());
   const [modePaie, setModePaie] = useState('fixe');
   const [section, setSection] = useState(initialSection);
+  const [customNom, setCustomNom] = useState('');
+  const [customCoef, setCustomCoef] = useState(1);
+  const [customTaux, setCustomTaux] = useState('');
 
   const loadCatalog = async () => {
     setLoading(true);
@@ -129,6 +134,30 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
     }
   };
 
+  const handleAddCustomSubject = async () => {
+    if (!isAdmin || !classeId || !customNom.trim()) return;
+    setSaving(true);
+    setError('');
+    try {
+      await syncClasseSubjects(classeId, {
+        custom_subjects: [{
+          nom: customNom.trim(),
+          coefficient: customCoef,
+          ...(customTaux ? { taux_horaire: Number(customTaux) } : {}),
+        }],
+      });
+      setCustomNom('');
+      setCustomCoef(1);
+      setCustomTaux('');
+      await loadClasse(classeId);
+      flashSaved();
+    } catch (err) {
+      setError(err?.response?.data?.error || t('errors.saveFailed'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const toggleTeacherOnMatiere = async (matiere, teacherId) => {
     if (!isAdmin) return;
     const assigned = new Set((matiere.enseignants_detail || []).map((u) => u.id));
@@ -205,7 +234,7 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
   };
 
   if (loading) {
-    return <p className="p-6 text-sm text-gray-500">{t('common.loading')}</p>;
+    return <div className="p-6"><InlineLoader label={t('common.loading')} /></div>;
   }
 
   const sections = [
@@ -215,39 +244,48 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
   ];
 
   return (
-    <div className="p-5 md:p-7 space-y-6 max-w-5xl">
-      <div className="border-b border-slate-100 pb-4 flex flex-wrap items-start justify-between gap-3">
+    <div className="p-5 md:p-8 space-y-7 max-w-6xl mx-auto pb-14">
+      {/* ── En-tête Moderne ────────────────────────────────────────── */}
+      <div className="border-b border-slate-200/80 pb-5 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-primary" />
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200/60 text-xs font-semibold text-blue-700 tracking-wide mb-2 uppercase">
+            <BookOpen className="w-3.5 h-3.5" />
+            {t('subjects.academicStructureBadge', { defaultValue: 'Structure Académique' })}
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2.5">
             {t('subjects.title')}
-          </h2>
-          <p className="text-sm text-slate-500 mt-1">{t('settings.subjectsLede')}</p>
+          </h1>
+          <p className="text-sm text-slate-500 mt-1 max-w-2xl">{t('settings.subjectsLede')}</p>
           {modePaie === 'horaire' ? (
-            <p className="text-xs text-amber-700 mt-2 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+            <div className="text-xs text-amber-800 mt-3 bg-amber-50/80 border border-amber-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-amber-500 flex-shrink-0" />
               {t('subjects.hourlyModeHint')}
-            </p>
+            </div>
           ) : (
-            <p className="text-xs text-slate-600 mt-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-              {t('subjects.enableHourlyHint')}{' '}
-              <Link to="/settings" className="text-primary font-medium hover:underline">
-                {t('settings.payMode')}
-              </Link>
-            </p>
+            <div className="text-xs text-slate-600 mt-3 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-slate-400 flex-shrink-0" />
+              <span>
+                {t('subjects.enableHourlyHint')}{' '}
+                <Link to="/settings" className="text-blue-600 font-semibold hover:underline">
+                  {t('settings.payMode')}
+                </Link>
+              </span>
+            </div>
           )}
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      {/* ── Navigation par Onglets Pilules ────────────────────────── */}
+      <div className="inline-flex p-1.5 rounded-2xl bg-slate-100/90 border border-slate-200/80 gap-1.5 shadow-2xs">
         {sections.map((s) => (
           <button
             key={s.id}
             type="button"
             onClick={() => setSection(s.id)}
-            className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-colors ${
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all ${
               section === s.id
-                ? 'bg-primary text-white border-primary'
-                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                ? 'bg-white text-blue-600 shadow-sm shadow-slate-900/5'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
             }`}
           >
             {s.label}
@@ -256,118 +294,196 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
       </div>
 
       {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-2xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-700 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0" />
           {error}
         </div>
       ) : null}
 
       {section === 'offers' ? (
-        <section className="space-y-4">
-          <h3 className="font-semibold text-gray-900">{t('settings.subjectsOffersTitle')}</h3>
+        <section className="space-y-5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">{t('settings.subjectsOffersTitle')}</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {t('settings.subjectsOffersSubtitle', { defaultValue: 'Cochez les matières dispensées dans votre établissement.' })}
+              </p>
+            </div>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/60">
+              {selected.size} {t('common.activeCount', { defaultValue: 'active(s)' })}
+            </span>
+          </div>
+
           {subjects.length === 0 ? (
-            <p className="text-sm text-gray-500">{t('settings.subjectsNeedSystem')}</p>
+            <p className="text-sm text-slate-500">{t('settings.subjectsNeedSystem')}</p>
           ) : (
-            CATEGORY_ORDER.filter((c) => byCategory[c]?.length).map((cat) => (
-              <div key={cat} className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm shadow-slate-900/5">
-                <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/80 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  {t(`settings.subjectCat_${cat}`, { defaultValue: cat })}
+            CATEGORY_ORDER.filter((c) => byCategory[c]?.length).map((cat) => {
+              const catSubjects = byCategory[cat];
+              const activeCount = catSubjects.filter((s) => selected.has(s.id)).length;
+              return (
+                <div key={cat} className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden shadow-2xs">
+                  <div className="px-5 py-3 border-b border-slate-100 bg-gradient-to-r from-slate-50 to-white flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      {t(`settings.subjectCat_${cat}`, { defaultValue: cat })}
+                    </span>
+                    <span className="text-xs text-slate-500 font-medium">
+                      {activeCount} / {catSubjects.length}
+                    </span>
+                  </div>
+                  <div className="p-5 flex flex-wrap gap-2.5">
+                    {catSubjects.map((s) => {
+                      const on = selected.has(s.id);
+                      return (
+                        <label
+                          key={s.id}
+                          className={`inline-flex items-center gap-2 text-xs sm:text-sm cursor-pointer rounded-xl px-3.5 py-2 border transition-all select-none ${
+                            on
+                              ? 'bg-blue-50/90 border-blue-300 text-blue-700 font-bold shadow-2xs'
+                              : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50/60'
+                          } ${!isAdmin ? 'opacity-70 cursor-default' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!isAdmin}
+                            checked={on}
+                            onChange={() => {
+                              setSelected((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(s.id)) next.delete(s.id);
+                                else next.add(s.id);
+                                return next;
+                              });
+                            }}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>{localizedLabel(s, lang)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="px-4 py-3 flex flex-wrap gap-2">
-                  {byCategory[cat].map((s) => {
-                    const on = selected.has(s.id);
-                    return (
-                      <label
-                        key={s.id}
-                        className={`inline-flex items-center gap-2 text-sm cursor-pointer rounded-full px-3 py-1.5 border transition-colors ${
-                          on
-                            ? 'bg-primary/10 border-primary/30 text-primary font-medium'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                        } ${!isAdmin ? 'opacity-70 cursor-default' : ''}`}
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={!isAdmin}
-                          checked={on}
-                          onChange={() => {
-                            setSelected((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(s.id)) next.delete(s.id);
-                              else next.add(s.id);
-                              return next;
-                            });
-                          }}
-                          className="rounded border-slate-300 text-primary focus:ring-primary"
-                        />
-                        <span>{localizedLabel(s, lang)}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
           {isAdmin ? (
-            <button
-              type="button"
-              onClick={handleSaveOffers}
-              disabled={saving}
-              className={`px-5 py-2.5 rounded-xl font-medium text-sm inline-flex items-center disabled:opacity-50 shadow-sm ${
-                saved ? 'bg-green-500 text-white' : 'bg-primary text-white shadow-primary/25'
-              }`}
-            >
-              {saved ? <CheckCircle className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
-              {saved ? t('common.saved') : t('settings.saveSubjectOffers')}
-            </button>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={handleSaveOffers}
+                disabled={saving}
+                className={`px-6 py-2.5 rounded-xl font-bold text-sm inline-flex items-center shadow-md transition-all disabled:opacity-50 ${
+                  saved
+                    ? 'bg-emerald-600 text-white shadow-emerald-600/25'
+                    : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/25'
+                }`}
+              >
+                {saved ? <CheckCircle className="w-4 h-4 mr-2" /> : <Save className="w-4 h-4 mr-2" />}
+                {saved ? t('common.saved') : t('settings.saveSubjectOffers')}
+              </button>
+            </div>
           ) : null}
         </section>
       ) : null}
 
       {section === 'classes' ? (
-        <section className="space-y-4">
-          <h3 className="font-semibold text-gray-900">{t('settings.subjectsPerClassTitle')}</h3>
-          <p className="text-sm text-gray-500">{t('settings.multiTeachersHint')}</p>
-          <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
-            <div className="flex-1">
-              <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.class')}</label>
-              <select
-                value={classeId}
-                onChange={(e) => {
-                  setClasseId(e.target.value);
-                  loadClasse(e.target.value);
-                }}
-                className="block w-full px-3 py-2 border border-gray-300 rounded-lg sm:text-sm"
-              >
-                <option value="">{t('students.selectClass')}</option>
-                {classes.map((c) => (
-                  <option key={c.id} value={c.id}>{c.nom}</option>
-                ))}
-              </select>
+        <section className="space-y-5">
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+            <h3 className="text-base font-bold text-slate-900">{t('settings.subjectsPerClassTitle')}</h3>
+            <p className="text-xs text-slate-500 mt-0.5">{t('settings.multiTeachersHint')}</p>
+            <div className="flex flex-col sm:flex-row gap-3 sm:items-end mt-4">
+              <div className="flex-1">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">{t('common.class')}</label>
+                <Select
+                  value={classeId}
+                  onChange={(e) => {
+                    setClasseId(e.target.value);
+                    loadClasse(e.target.value);
+                  }}
+                  className="block w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-blue-500/20"
+                >
+                  <option value="">{t('students.selectClass')}</option>
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>{c.nom}</option>
+                  ))}
+                </Select>
+              </div>
+              {isAdmin && classeId && suggestions.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleApplySuggested}
+                  disabled={saving}
+                  className="inline-flex items-center px-4 py-2.5 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 text-xs sm:text-sm font-bold hover:bg-blue-100 transition-all disabled:opacity-50 shadow-2xs"
+                >
+                  <RefreshCw className="w-4 h-4 mr-2" />
+                  {t('settings.applySuggestedSubjects')}
+                </button>
+              ) : null}
             </div>
-            {isAdmin && classeId ? (
-              <button
-                type="button"
-                onClick={handleApplySuggested}
-                disabled={saving}
-                className="inline-flex items-center px-4 py-2 rounded-lg border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-              >
-                <RefreshCw className="w-4 h-4 mr-2" />
-                {t('settings.applySuggestedSubjects')}
-              </button>
+
+            {classeId && suggestions.length > 0 ? (
+              <p className="text-xs text-slate-500 mt-2.5 flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />
+                {t('settings.suggestionsCount', {
+                  count: suggestions.filter((s) => !s.already_assigned).length,
+                })}
+              </p>
             ) : null}
           </div>
 
-          {classeId && suggestions.length > 0 ? (
-            <p className="text-xs text-gray-500">
-              {t('settings.suggestionsCount', {
-                count: suggestions.filter((s) => !s.already_assigned).length,
-              })}
-            </p>
+          {/* Matières libres : l'école crée ses propres matières pour SES classes */}
+          {isAdmin && classeId ? (
+            <div className="rounded-2xl border border-dashed border-blue-300 bg-gradient-to-r from-blue-50/50 via-white to-blue-50/30 p-5 shadow-2xs">
+              <p className="text-xs font-bold uppercase tracking-wider text-blue-900 mb-2.5">{t('settings.customSubjectTitle')}</p>
+              <div className="flex flex-wrap items-end gap-2.5">
+                <input
+                  value={customNom}
+                  onChange={(e) => setCustomNom(e.target.value)}
+                  placeholder={t('settings.customSubjectNamePlaceholder')}
+                  className="flex-1 min-w-[200px] px-3.5 py-2 border border-slate-200 rounded-xl text-sm bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+                <label className="text-xs font-semibold text-slate-700">
+                  <span className="block mb-1">{t('settings.coefficient')}</span>
+                  <Select
+                    value={customCoef}
+                    onChange={(e) => setCustomCoef(Number(e.target.value))}
+                    className="px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                  >
+                    {COEF_OPTIONS.map((n) => (<option key={n} value={n}>{n}</option>))}
+                  </Select>
+                </label>
+                {modePaie === 'horaire' ? (
+                  <label className="text-xs font-semibold text-slate-700">
+                    <span className="block mb-1">{t('subjects.hourlyRate')}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="50"
+                      value={customTaux}
+                      onChange={(e) => setCustomTaux(e.target.value)}
+                      placeholder="FCFA"
+                      className="w-28 px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                    />
+                  </label>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={handleAddCustomSubject}
+                  disabled={saving || !customNom.trim()}
+                  className="inline-flex items-center px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-sm shadow-blue-600/25 transition-all disabled:opacity-50"
+                >
+                  {t('settings.customSubjectAdd')}
+                </button>
+              </div>
+              <p className="text-xs text-slate-500 mt-2">{t('settings.customSubjectHint')}</p>
+            </div>
           ) : null}
 
           {classeId ? (
             <div className="space-y-3">
               {classeSubjects.length === 0 ? (
-                <p className="text-sm text-gray-500">{t('settings.noSubjectsOnClass')}</p>
+                <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-400">
+                  {t('settings.noSubjectsOnClass')}
+                </div>
               ) : (
                 classeSubjects.map((m) => {
                   const assigned = new Set(
@@ -376,28 +492,31 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
                   if (m.enseignants) m.enseignants.forEach((id) => assigned.add(id));
                   const coefVal = Math.min(10, Math.max(1, Math.round(Number(m.coefficient) || 1)));
                   return (
-                    <div key={m.id} className="rounded-xl border border-gray-200 bg-white px-4 py-3">
-                      <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
-                        <p className="font-medium text-gray-900">
-                          {localizedMatiereName(m, lang)}
-                        </p>
-                        <div className="flex flex-wrap items-end gap-3">
-                          <label className="text-xs text-gray-600">
-                            <span className="block mb-1">{t('settings.coefficient')}</span>
-                            <select
+                    <div key={m.id} className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs hover:border-slate-300 transition-all">
+                      <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5 pb-2.5 border-b border-slate-100">
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-2 h-2 rounded-full bg-blue-600" />
+                          <p className="font-bold text-slate-900 text-base">
+                            {localizedMatiereName(m, lang)}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+                            <span>{t('settings.coefficient')}</span>
+                            <Select
                               disabled={!isAdmin}
                               value={coefVal}
                               onChange={(e) => patchMatiereField(m, { coefficient: Number(e.target.value) })}
-                              className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+                              className="px-2.5 py-1 border border-slate-200 rounded-lg text-xs font-bold bg-slate-50"
                             >
                               {COEF_OPTIONS.map((n) => (
                                 <option key={n} value={n}>{n}</option>
                               ))}
-                            </select>
+                            </Select>
                           </label>
                           {modePaie === 'horaire' ? (
-                            <label className="text-xs text-gray-600">
-                              <span className="block mb-1">{t('subjects.hourlyRate')}</span>
+                            <label className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+                              <span>{t('subjects.hourlyRate')}</span>
                               <input
                                 type="number"
                                 min="0"
@@ -410,29 +529,39 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
                                   if (v === (m.taux_horaire == null ? null : Number(m.taux_horaire))) return;
                                   patchMatiereField(m, { taux_horaire: v });
                                 }}
-                                className="w-28 px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+                                className="w-24 px-2 py-1 border border-slate-200 rounded-lg text-xs font-bold text-slate-800"
                                 placeholder="FCFA"
                               />
                             </label>
                           ) : null}
                         </div>
                       </div>
-                      <p className="text-xs text-gray-500 mb-2">{t('settings.teachersOnSubject')}</p>
-                      <div className="flex flex-wrap gap-x-4 gap-y-2">
-                        {teachers.map((u) => (
-                          <label key={u.id} className="inline-flex items-center gap-2 text-sm text-gray-700">
-                            <input
-                              type="checkbox"
-                              disabled={!isAdmin}
-                              checked={assigned.has(u.id)}
-                              onChange={() => toggleTeacherOnMatiere(m, u.id)}
-                              className="rounded border-gray-300 text-primary focus:ring-primary"
-                            />
-                            {teacherLabel(u)}
-                          </label>
-                        ))}
+                      <p className="text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wider">{t('settings.teachersOnSubject')}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {teachers.map((u) => {
+                          const isAssigned = assigned.has(u.id);
+                          return (
+                            <label
+                              key={u.id}
+                              className={`inline-flex items-center gap-2 text-xs rounded-xl px-3 py-1.5 border transition-all cursor-pointer ${
+                                isAssigned
+                                  ? 'bg-blue-50/90 border-blue-300 text-blue-700 font-bold shadow-2xs'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                              } ${!isAdmin ? 'opacity-70 cursor-default' : ''}`}
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={!isAdmin}
+                                checked={isAssigned}
+                                onChange={() => toggleTeacherOnMatiere(m, u.id)}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                              />
+                              {teacherLabel(u)}
+                            </label>
+                          );
+                        })}
                         {teachers.length === 0 ? (
-                          <span className="text-sm text-gray-400">{t('settings.noTeachers')}</span>
+                          <span className="text-xs text-slate-400">{t('settings.noTeachers')}</span>
                         ) : null}
                       </div>
                     </div>
@@ -450,7 +579,7 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
           <p className="text-sm text-gray-500">{t('settings.bulkAssignLede')}</p>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">{t('common.subject')}</label>
-            <select
+            <Select
               value={bulkSubjectId}
               onChange={(e) => setBulkSubjectId(e.target.value)}
               className="block w-full max-w-md px-3 py-2 border border-gray-300 rounded-lg sm:text-sm"
@@ -459,7 +588,7 @@ const SubjectStructureSettings = ({ isAdmin, initialSection = 'offers' }) => {
               {assignableSubjects.map((s) => (
                 <option key={s.id} value={s.id}>{localizedLabel(s, lang)}</option>
               ))}
-            </select>
+            </Select>
             {assignableSubjects.length === 0 ? (
               <p className="mt-1 text-xs text-amber-600">{t('settings.noSubjectsForAssign')}</p>
             ) : selected.size === 0 ? (

@@ -45,8 +45,12 @@ export const createTransaction = async (payload) => {
   return data;
 };
 
-export const cancelTransaction = async (id, reason = '') => {
-  const { data } = await api.post(`/finances/transactions/${id}/cancel/`, { reason });
+export const cancelTransaction = async (id, reason = '', adminPassword = '') => {
+  const { data } = await api.post(`/finances/transactions/${id}/cancel/`, {
+    reason,
+    admin_password: adminPassword,
+    password: adminPassword,
+  });
   return data;
 };
 

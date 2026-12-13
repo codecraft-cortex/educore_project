@@ -1,0 +1,149 @@
+# Portainer stack: educore
+# Deploy: docker compose -p educore -f deploy/docker-compose.portainer.yml --env-file .env.prod up -d --build
+#
+# Reverse proxy: join external network tctl_shop_tctl_network (shared nginx on :80/:443).
+# Public URL: https://educore.fouane.gsi2026.com
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-educore_db}
+      POSTGRES_USER: ${DB_USER:-educore_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - educore_postgres_data:/var/lib/postgresql/data
+    # No host ports — only reachable inside the stack network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-educore_user} -d ${DB_NAME:-educore_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - educore_internal
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    volumes:
+      - educore_redis_data:/data
+    networks:
+      - educore_internal
+
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: educore-api:latest
+    restart: unless-stopped
+    env_file:
+      - ../.env.prod
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      BACKUP_DIR: /var/backups/educore
+      EDUCORE_PRIVATE_KEY_PATH: /etc/educore/private_key.pem
+      EDUCORE_PUBLIC_KEY_PATH: /etc/educore/public_key.pem
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CACHES_URL: redis://redis:6379/1
+      # 3.7 GiB host shared with other stacks — keep API lean
+      GUNICORN_WORKERS: "2"
+      GUNICORN_TIMEOUT: "90"
+    volumes:
+      - educore_media:/app/media
+      - educore_static:/app/staticfiles
+      - educore_backups:/var/backups/educore
+      - educore_rsa:/etc/educore
+    expose:
+      - "8000"
+    mem_limit: 512m
+    cpus: "1.5"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - educore_internal
+
+  worker:
+    image: educore-api:latest
+    restart: unless-stopped
+    env_file:
+      - ../.env.prod
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CACHES_URL: redis://redis:6379/1
+      EDUCORE_PRIVATE_KEY_PATH: /etc/educore/private_key.pem
+      EDUCORE_PUBLIC_KEY_PATH: /etc/educore/public_key.pem
+      CELERY_TASK_ALWAYS_EAGER: "False"
+    volumes:
+      - educore_media:/app/media
+      - educore_rsa:/etc/educore
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      api:
+        condition: service_started
+    entrypoint:
+      - celery
+      - -A
+      - edupro
+      - worker
+      - -l
+      - info
+      - --concurrency
+      - "1"
+      - --max-tasks-per-child
+      - "50"
+    mem_limit: 256m
+    cpus: "0.75"
+    networks:
+      - educore_internal
+
+  web:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        VITE_SENTRY_ENVIRONMENT: ${VITE_SENTRY_ENVIRONMENT:-production}
+        VITE_SENTRY_RELEASE: ${VITE_SENTRY_RELEASE:-}
+    image: educore-web:latest
+    container_name: educore-web
+    restart: unless-stopped
+    ports:
+      # Localhost only — public HTTPS via tctl_shop_nginx
+      - "127.0.0.1:8091:80"
+    volumes:
+      - educore_media:/var/www/educore/media:ro
+      - educore_static:/var/www/educore/staticfiles:ro
+    depends_on:
+      - api
+    networks:
+      - educore_internal
+      - proxy
+
+volumes:
+  educore_postgres_data:
+  educore_redis_data:
+  educore_media:
+  educore_static:
+  educore_backups:
+  educore_rsa:
+
+networks:
+  educore_internal:
+    name: educore_internal
+  proxy:
+    external: true
+    name: tctl_shop_tctl_network

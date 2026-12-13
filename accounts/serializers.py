@@ -80,8 +80,15 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class SelectSchoolSerializer(serializers.Serializer):
+    """Sélection d'école / rôle. Support SA limité aux rôles staff (pas portail)."""
+
+    SA_IMPERSONATION_ROLES = frozenset({
+        'admin', 'accountant', 'teacher', 'surveillant', 'readonly',
+    })
+
     school_id = serializers.IntegerField()
     role = serializers.ChoiceField(choices=UserSchool.SCHOOL_ROLE_CHOICES)
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=255)
 
     def validate(self, data):
         user = self.context['request'].user
@@ -109,8 +116,18 @@ class SelectSchoolSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"school_id": "Cette école est désactivée."}
                 )
+            if role not in self.SA_IMPERSONATION_ROLES:
+                raise serializers.ValidationError(
+                    {"role": "Rôle d'impersonation non autorisé (portail exclus)."}
+                )
+            reason = (data.get('reason') or '').strip()
+            if not reason:
+                raise serializers.ValidationError(
+                    {"reason": "Motif requis pour l'impersonation support."}
+                )
             self.context['membership'] = None
             self.context['support_school_id'] = school_id
+            self.context['support_reason'] = reason
             return data
 
         # Affiliation existe mais école désactivée ?
@@ -214,9 +231,23 @@ class AdminSetPasswordSerializer(serializers.Serializer):
 
 
 class PasswordResetRequestSerializer(serializers.Serializer):
-    """Demande de reset MDP (ticket superadmin) — pas de changement immédiat."""
+    """Demande de reset MDP (ticket + lien e-mail si possible)."""
     email = serializers.CharField(max_length=254)
     reason = serializers.CharField(max_length=2000, required=False, allow_blank=True, default='')
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+    new_password = serializers.CharField(write_only=True, validators=[validate_password])
+    new_password2 = serializers.CharField(write_only=True)
+
+    def validate(self, data):
+        if data['new_password'] != data['new_password2']:
+            raise serializers.ValidationError(
+                {"new_password2": "Les mots de passe ne correspondent pas."}
+            )
+        return data
 
 
 class PasswordResetTicketSerializer(serializers.ModelSerializer):

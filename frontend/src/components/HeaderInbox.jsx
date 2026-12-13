@@ -2,8 +2,18 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Bell, AlertTriangle, Info, AlertCircle, CheckCheck } from 'lucide-react';
-import { fetchAlertes, markAllNotificationsRead, markNotificationRead } from '../services/dashboardService';
+import {
+  Bell, AlertTriangle, Info, AlertCircle, CheckCheck,
+  BookOpenCheck, ClipboardCheck, CreditCard, FileText,
+  RotateCcw,
+} from 'lucide-react';
+import {
+  subscribeAlertes, refreshAlertes, markNotificationReadLocally,
+  markNotificationUnreadLocally, markAllNotificationsReadLocally,
+} from '../services/alertesStore';
+import { markNotificationRead, markAllNotificationsRead } from '../services/dashboardService';
+import { Skeleton } from './Loading';
+import { translateAlert } from '../utils/alertDisplay';
 import './HeaderInbox.css';
 
 const ALERT_ICON = {
@@ -12,15 +22,29 @@ const ALERT_ICON = {
   info: Info,
 };
 
+const ACTIVITY_ICON = {
+  ACTIVITY_NOTES: BookOpenCheck,
+  ACTIVITY_ATTENDANCE: ClipboardCheck,
+  ACTIVITY_PAYMENT: CreditCard,
+  ACTIVITY_BULLETINS: FileText,
+};
+
+/** code → lien de l'action concernée (clic = aller à l'action). */
 const ALERT_HREF = {
   SUBSCRIPTION_EXPIRED: '/settings?tab=subscription',
   SUBSCRIPTION_GRACE: '/settings?tab=subscription',
   SUBSCRIPTION_EXPIRING: '/settings?tab=subscription',
   RENEWAL_REMINDER: '/settings?tab=subscription',
   UNPAID_STUDENTS: '/finances',
+  ACTIVITY_NOTES: '/academics/grades',
+  ACTIVITY_ATTENDANCE: '/academics/attendance',
+  ACTIVITY_PAYMENT: '/finances',
+  ACTIVITY_BULLETINS: '/academics/reports',
+  // Notification composée par l'école → espace de gestion des notifications
+  SCHOOL_NOTICE: '/settings/advanced',
 };
 
-const PANEL_WIDTH = 340;
+const PANEL_WIDTH = 360;
 const PANEL_GAP = 8;
 const VIEWPORT_PAD = 12;
 
@@ -44,54 +68,52 @@ function useClickOutside(btnRef, panelRef, open, onClose) {
   }, [open, onClose, btnRef, panelRef]);
 }
 
-function InboxPanel({ id, title, children, footer, style, panelRef }) {
-  return (
-    <div
-      className="hi-panel"
-      id={id}
-      role="dialog"
-      aria-label={title}
-      style={style}
-      ref={panelRef}
-    >
-      <div className="hi-panel-head">
-        <h2 className="hi-panel-title">{title}</h2>
-      </div>
-      <div className="hi-panel-body">{children}</div>
-      {footer ? <div className="hi-panel-foot">{footer}</div> : null}
-    </div>
-  );
-}
-
 export function NotificationBell({
   buttonClassName = 'ml-icon-btn',
-  items: itemsProp,
-  autoFetch = true,
-  pollInterval = 35000,
   iconSize = 18,
-  onItemsChange,
 }) {
   const { t } = useTranslation();
   const panelId = useId();
   const btnRef = useRef(null);
   const panelRef = useRef(null);
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [fetched, setFetched] = useState([]);
+  const [snap, setSnap] = useState({ alertes: [], notifications: [], loaded: false });
   const [coords, setCoords] = useState({ top: 0, left: 0, width: PANEL_WIDTH });
   const close = useCallback(() => setOpen(false), []);
+
+  // Un seul flux de données partagé (dashboard + cloche) — pas de doublon
+  useEffect(() => subscribeAlertes(setSnap), []);
+
   useClickOutside(btnRef, panelRef, open, close);
 
-  const controlled = itemsProp !== undefined;
-  const items = controlled ? (itemsProp || []) : fetched;
+  // Le panneau se FERME au scroll : pas de panneau flottant qui se
+  // superpose à la barre pendant le défilement.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onScroll = (e) => {
+      if (panelRef.current?.contains(e.target)) return;
+      close();
+    };
+    window.addEventListener('scroll', onScroll, true);
+    return () => window.removeEventListener('scroll', onScroll, true);
+  }, [open, close]);
 
-  const updateItems = useCallback((next) => {
-    if (controlled) {
-      onItemsChange?.(next);
-    } else {
-      setFetched(next);
-    }
-  }, [controlled, onItemsChange]);
+  const { alertes, notifications, loaded } = snap;
+
+  // Alerts calculées (abonnement, créances, activité) : pas d'état lu/non-lu
+  const systemAlerts = alertes;
+  // Notifications persistées : lues + non lues (tri : non lues d'abord)
+  const sortedNotifs = React.useMemo(() => {
+    const list = [...notifications];
+    list.sort((a, b) => {
+      if (!!a.is_read !== !!b.is_read) return a.is_read ? 1 : -1;
+      return (b.created_at || '').localeCompare(a.created_at || '');
+    });
+    return list.slice(0, 20);
+  }, [notifications]);
+
+  // Badge = non-lues sur TOUTE la liste (pas seulement les 20 affichées)
+  const unread = notifications.filter((n) => !n.is_read).length;
 
   const updatePosition = useCallback(() => {
     const el = btnRef.current;
@@ -102,94 +124,89 @@ export function NotificationBell({
       Math.max(VIEWPORT_PAD, rect.right - width),
       window.innerWidth - width - VIEWPORT_PAD,
     );
-    setCoords({
-      top: rect.bottom + PANEL_GAP,
-      left,
-      width,
-    });
+    setCoords({ top: rect.bottom + PANEL_GAP, left, width });
   }, []);
 
   useLayoutEffect(() => {
     if (!open) return undefined;
     updatePosition();
-    const onScrollOrResize = () => updatePosition();
-    window.addEventListener('resize', onScrollOrResize);
-    window.addEventListener('scroll', onScrollOrResize, true);
-    return () => {
-      window.removeEventListener('resize', onScrollOrResize);
-      window.removeEventListener('scroll', onScrollOrResize, true);
-    };
+    const onResize = () => updatePosition();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, [open, updatePosition]);
 
-  useEffect(() => {
-    if (!autoFetch && !(pollInterval > 0 && onItemsChange)) return undefined;
-    let cancelled = false;
-    let first = true;
-    const load = () => {
-      if (first && !controlled) setLoading(true);
-      fetchAlertes()
-        .then((data) => {
-          if (cancelled) return;
-          const next = data?.alertes || [];
-          if (controlled) {
-            onItemsChange?.(next);
-          } else {
-            setFetched(next);
-          }
-        })
-        .catch(() => {
-          if (!cancelled && !controlled) setFetched([]);
-        })
-        .finally(() => {
-          first = false;
-          if (!cancelled) setLoading(false);
-        });
-    };
-    load();
-    const intervalMs = pollInterval > 0 ? pollInterval : 0;
-    let timer = null;
-    if (intervalMs > 0) {
-      timer = setInterval(() => {
-        if (document.visibilityState === 'visible') load();
-      }, intervalMs);
-    }
-    const onVis = () => {
-      if (document.visibilityState === 'visible') load();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('focus', onVis);
-    return () => {
-      cancelled = true;
-      if (timer) clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('focus', onVis);
-    };
-  }, [autoFetch, controlled, onItemsChange, pollInterval]);
+  // Premier chargement immédiat à l'ouverture si le store est vide
+  useLayoutEffect(() => {
+    if (open && !loaded) void refreshAlertes();
+  }, [open, loaded]);
 
-  const handleMarkOne = async (al) => {
-    if (al.source !== 'notification' || !al.id) return;
-    try {
-      await markNotificationRead(al.id);
-      updateItems(items.filter((x) => x.id !== al.id));
-    } catch {
-      /* ignore */
-    }
+  const handleNavigate = async (n) => {
+    markNotificationReadLocally(n.id);
+    void markNotificationRead(n.id).catch(() => {
+      markNotificationUnreadLocally(n.id);
+    });
   };
 
-  const handleMarkAll = async () => {
-    const notifItems = items.filter((al) => al.source === 'notification' && al.id);
-    if (!notifItems.length) return;
-    try {
-      await markAllNotificationsRead();
-      const notifIds = new Set(notifItems.map((al) => al.id));
-      updateItems(items.filter((al) => !notifIds.has(al.id)));
-    } catch {
-      /* ignore */
-    }
+  const handleMarkUnread = (n) => {
+    markNotificationUnreadLocally(n.id);
+    void markNotificationRead(n.id, { is_read: false }).catch(() => {
+      markNotificationReadLocally(n.id);
+    });
   };
 
-  const hasNotifItems = items.some((al) => al.source === 'notification' && al.id);
-  const count = items.length;
+  const handleMarkAll = () => {
+    if (!unread) return;
+    markAllNotificationsReadLocally();
+    void markAllNotificationsRead().catch(() => void refreshAlertes());
+  };
+
+  const renderItem = (key, { icon, type, title, message, href, onClick, read, unreadAction }) => {
+    const Icon = icon || ALERT_ICON[type] || Info;
+    const body = (
+      <>
+        <span className={`hi-icon hi-icon--${type || 'info'}`}>
+          <Icon size={14} aria-hidden="true" />
+        </span>
+        <span className="hi-item-body">
+          <span className={`hi-item-title ${read ? 'is-read' : ''}`}>{title}</span>
+          <span className={`hi-item-sub ${read ? 'is-read' : ''}`}>{message}</span>
+        </span>
+        {read ? null : <span className="hi-dot" aria-hidden="true" />}
+      </>
+    );
+    const inner = href ? (
+      <Link to={href} className={`hi-item-link ${read ? 'is-read' : ''}`} onClick={onClick}>
+        {body}
+      </Link>
+    ) : onClick ? (
+      <button
+        type="button"
+        className="hi-item-link hi-item-btn"
+        onClick={onClick}
+      >
+        {body}
+      </button>
+    ) : (
+      // Ni lien ni action : simple affichage (pas de faux bouton cliquable)
+      <div className={`hi-item-link ${read ? 'is-read' : ''}`}>{body}</div>
+    );
+    return (
+      <li key={key} className="hi-item">
+        {inner}
+        {unreadAction ? (
+          <button
+            type="button"
+            className="hi-unread-btn"
+            aria-label={t('common.markUnread', 'Marquer comme non lu')}
+            title={t('common.markUnread', 'Marquer comme non lu')}
+            onClick={unreadAction}
+          >
+            <RotateCcw size={13} aria-hidden="true" />
+          </button>
+        ) : null}
+      </li>
+    );
+  };
 
   return (
     <div className="hi-root">
@@ -203,19 +220,20 @@ export function NotificationBell({
         onClick={() => setOpen((v) => !v)}
       >
         <Bell size={iconSize} aria-hidden="true" />
-        {count > 0 ? (
+        {unread > 0 ? (
           <span className="hi-badge" aria-hidden="true">
-            {count > 9 ? '9+' : count}
+            {unread > 9 ? '9+' : unread}
           </span>
         ) : null}
       </button>
 
       {open
         ? createPortal(
-          <InboxPanel
+          <div
+            className="hi-panel"
             id={panelId}
-            panelRef={panelRef}
-            title={t('common.notifications')}
+            role="dialog"
+            aria-label={t('common.notifications')}
             style={{
               position: 'fixed',
               top: coords.top,
@@ -223,71 +241,71 @@ export function NotificationBell({
               width: coords.width,
               right: 'auto',
             }}
-            footer={hasNotifItems ? (
-              <button
-                type="button"
-                className="hi-mark-all"
-                onClick={handleMarkAll}
-              >
-                <CheckCheck size={14} aria-hidden="true" />
-                {t('common.markAllRead')}
-              </button>
-            ) : null}
+            ref={panelRef}
           >
-            {loading ? (
-              <p className="hi-empty">{t('common.loading')}</p>
-            ) : items.length === 0 ? (
-              <p className="hi-empty">{t('common.noNotifications')}</p>
-            ) : (
-              <ul className="hi-list">
-                {items.map((al, i) => {
-                  const Icon = ALERT_ICON[al.type] || Info;
-                  const href = ALERT_HREF[al.code];
-                  const isNotif = al.source === 'notification' && al.id;
-                  const content = (
-                    <>
-                      <span className={`hi-icon hi-icon--${al.type || 'info'}`}>
-                        <Icon size={14} aria-hidden="true" />
-                      </span>
-                      <span className="hi-item-body">
-                        <span className="hi-item-title">{al.title}</span>
-                        <span className="hi-item-sub">{al.message}</span>
-                      </span>
-                    </>
-                  );
-                  return (
-                    <li key={al.id || al.code || i} className="hi-item">
-                      {href ? (
-                        <Link
-                          to={href}
-                          className="hi-item-link"
-                          onClick={() => {
-                            if (isNotif) void handleMarkOne(al);
-                            close();
-                          }}
-                        >
-                          {content}
-                        </Link>
-                      ) : (
-                        <button
-                          type="button"
-                          className="hi-item-link hi-item-btn"
-                          onClick={() => {
-                            if (isNotif) void handleMarkOne(al);
-                          }}
-                        >
-                          {content}
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </InboxPanel>,
+            <div className="hi-panel-head">
+              <h2 className="hi-panel-title">{t('common.notifications')}</h2>
+            </div>
+            <div className="hi-panel-body">
+              {!loaded ? (
+                <div className="hi-list">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="hi-item" style={{ padding: '6px 10px' }}>
+                      <Skeleton h={40} r={10} />
+                    </div>
+                  ))}
+                </div>
+              ) : systemAlerts.length === 0 && sortedNotifs.length === 0 ? (
+                <p className="hi-empty">{t('common.noNotifications')}</p>
+              ) : (
+                <ul className="hi-list">
+                  {systemAlerts.map((al, i) => {
+                    const loc = translateAlert(al, t);
+                    return renderItem(
+                      `al-${al.id || al.code || i}`,
+                      {
+                        type: al.type,
+                        icon: ACTIVITY_ICON[al.code],
+                        title: loc.title,
+                        message: loc.message,
+                        href: ALERT_HREF[al.code],
+                        onClick: close,
+                      },
+                    );
+                  })}
+                  {sortedNotifs.map((n) => renderItem(
+                    `n-${n.id}`,
+                    {
+                      type: n.type,
+                      title: n.title,
+                      message: n.message,
+                      href: ALERT_HREF[n.code],
+                      // Clic = naviguer vers l'action + marquer lu + fermer
+                      onClick: n.is_read
+                        ? (ALERT_HREF[n.code] ? close : undefined)
+                        : () => { handleNavigate(n); close(); },
+                      read: Boolean(n.is_read),
+                      unreadAction: n.is_read ? () => handleMarkUnread(n) : undefined,
+                    },
+                  ))}
+                </ul>
+              )}
+            </div>
+            {unread > 0 ? (
+              <div className="hi-panel-foot">
+                <button type="button" className="hi-mark-all" onClick={handleMarkAll}>
+                  <CheckCheck size={14} aria-hidden="true" />
+                  {t('common.markAllRead')}
+                </button>
+              </div>
+            ) : null}
+          </div>,
           document.body,
         )
         : null}
     </div>
   );
 }
+
+/** Export hérité (composant panel complet non utilisé actuellement). */
+export default NotificationBell;

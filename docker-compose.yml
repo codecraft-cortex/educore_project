@@ -7,8 +7,11 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:-change-me}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    # Bind to loopback only — never expose Postgres on the public VPS interface.
+    # 5433 côté hôte : correspond à DB_PORT du .env (5432 est occupé par
+    # d'autres projets locaux).
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-educore_user} -d ${DB_NAME:-educore_db}"]
       interval: 5s
@@ -25,6 +28,9 @@ services:
       BACKUP_DIR: /var/backups/educore
       EDUCORE_PRIVATE_KEY_PATH: /etc/educore/private_key.pem
       EDUCORE_PUBLIC_KEY_PATH: /etc/educore/public_key.pem
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CACHES_URL: redis://redis:6379/1
     volumes:
       - media_data:/app/media
       - static_data:/app/staticfiles
@@ -36,7 +42,39 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_started
     entrypoint: ["/app/deploy/entrypoint.sh"]
+
+  redis:
+    image: redis:7-alpine
+    # Bind to loopback only — never expose Redis on the public VPS interface.
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+
+  worker:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CACHES_URL: redis://redis:6379/1
+      EDUCORE_PRIVATE_KEY_PATH: /etc/educore/private_key.pem
+      EDUCORE_PUBLIC_KEY_PATH: /etc/educore/public_key.pem
+    volumes:
+      - media_data:/app/media
+      - rsa_keys:/etc/educore
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    entrypoint: ["celery", "-A", "edupro", "worker", "-l", "info"]
 
   web:
     build:
@@ -44,6 +82,9 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        VITE_SENTRY_ENVIRONMENT: ${VITE_SENTRY_ENVIRONMENT:-production}
+        VITE_SENTRY_RELEASE: ${VITE_SENTRY_RELEASE:-}
     ports:
       - "${WEB_PORT:-80}:80"
     volumes:
@@ -74,3 +115,4 @@ volumes:
   backup_data:
   rsa_keys:
   frontend_node_modules:
+  redis_data:

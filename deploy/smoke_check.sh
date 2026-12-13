@@ -22,6 +22,7 @@ check() {
 
 echo "Smoke → $BASE"
 check "/" "any"
+check "/api/health/" "200"
 check "/api/auth/login/" "any"
 check "/admin/login/" "any"
 check "/static/" "any"

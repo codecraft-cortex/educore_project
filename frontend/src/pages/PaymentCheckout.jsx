@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { Info } from 'lucide-react';
 import logo from '../assets/EduCore_Logo_Transparent.png';
 import LanguageSelector from '../components/LanguageSelector';
 import PhoneField from '../components/PhoneField';
@@ -57,6 +58,16 @@ export default function PaymentCheckout() {
   const [schoolName, setSchoolName] = useState('');
   const [adminUsername, setAdminUsername] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // Notification idempotence : checkout repris (l'inscription avait déjà
+  // créé une demande de paiement, on la reprend au lieu d'en créer une).
+  const [notice, setNotice] = useState(
+    navState.resumed
+      ? t(
+        'payment.checkoutResumed',
+        'Demande de paiement existante reprise : vous ne serez pas débité deux fois.',
+      )
+      : '',
+  );
   const pollStarted = useRef(0);
 
   // Préselection MTN / Orange selon le préfixe Cameroun
@@ -153,6 +164,7 @@ export default function PaymentCheckout() {
     if (!canSubmit) return;
     setSubmitting(true);
     setError('');
+    setNotice('');
     try {
       const data = await processNotchPayPayment({
         reference,
@@ -161,6 +173,16 @@ export default function PaymentCheckout() {
       });
       if (data?.reference && data.reference !== reference) {
         setReference(data.reference);
+      }
+      if (data?.resent === false) {
+        // Idempotence : la demande avait déjà été envoyée (retry réseau).
+        // Pas de nouveau prompt → pas de double confirmation possible.
+        setNotice(
+          data?.message
+          || t('payment.promptAlreadySent', {
+            default: 'Demande déjà envoyée : confirmez le paiement sur votre téléphone. Aucun nouveau débit n\'a été créé.',
+          }),
+        );
       }
       setPhase('waiting');
     } catch (err) {
@@ -265,6 +287,21 @@ export default function PaymentCheckout() {
             <>
               <h1 className="pc-title">{t('payment.waitingTitle')}</h1>
               <p className="pc-lede">{t('payment.waitingBody')}</p>
+              {notice ? (
+                <div
+                  role="status"
+                  className="pc-notice"
+                  style={{
+                    display: 'flex', alignItems: 'flex-start', gap: 8,
+                    background: '#EFF6FF', border: '1px solid #BFDBFE',
+                    color: '#1D4ED8', borderRadius: 12, padding: '10px 14px',
+                    fontSize: 14, textAlign: 'left', marginBottom: 10,
+                  }}
+                >
+                  <Info size={16} style={{ marginTop: 2, flexShrink: 0 }} />
+                  <span>{notice}</span>
+                </div>
+              ) : null}
               <div className="pc-pulse" aria-hidden="true" />
               <p className="pc-status">
                 {t('payment.statusLabel', { status: status || 'pending' })}

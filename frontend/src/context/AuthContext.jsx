@@ -1,5 +1,5 @@
 import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
-import api from '../services/api';
+import api, { clearApiCache } from '../services/api';
 import {
   clearAuthTokens,
   getAccessToken,
@@ -8,6 +8,7 @@ import {
   setAuthTokens,
   updateAuthTokens,
 } from '../services/authStorage';
+import { clearOfflineCache } from '../services/db';
 import { AUTH_SCHOOL_CHANGED_EVENT } from '../services/offlineSync';
 
 const AuthContext = createContext(null);
@@ -74,6 +75,8 @@ export const AuthProvider = ({ children }) => {
         return { success: false, message: 'Réponse de connexion invalide.' };
       }
 
+      clearApiCache();
+      void clearOfflineCache();
       setAuthTokens(tokens.access, tokens.refresh, Boolean(rememberMe));
       applyAuthPayload(data, setters);
 
@@ -113,6 +116,8 @@ export const AuthProvider = ({ children }) => {
       if (!data.tokens?.access) {
         return { success: false, message: 'Réponse de connexion invalide.' };
       }
+      clearApiCache();
+      void clearOfflineCache();
       setAuthTokens(data.tokens.access, data.tokens.refresh, Boolean(rememberMe));
       applyAuthPayload(data, setters);
       return { success: true, user: data.user };
@@ -132,6 +137,8 @@ export const AuthProvider = ({ children }) => {
       remember_me: isRememberMeEnabled(),
     });
     const data = response.data;
+    clearApiCache();
+    void clearOfflineCache();
     if (data.tokens?.access) {
       updateAuthTokens({
         access: data.tokens.access,
@@ -173,6 +180,8 @@ export const AuthProvider = ({ children }) => {
     } catch {
       // ignore
     } finally {
+      clearApiCache();
+      void clearOfflineCache();
       clearAuthTokens();
       setUser(null);
       setAffiliations([]);

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import {
   claimReferralBonus,
@@ -13,19 +13,27 @@ import {
 import { dateLocaleFromI18n } from '../utils/format';
 import { displayFirstName } from '../utils/userDisplay';
 import { getDaypartGreeting } from '../utils/greeting';
+import { translateAlert } from '../utils/alertDisplay';
 import GlobalSearch from '../components/GlobalSearch';
+import { Skeleton as Sk, InlineLoader } from '../components/Loading';
+import { subscribeAlertes } from '../services/alertesStore';
+import { CountUp, KineticWords } from './marketing/LandingMotion';
 import './Dashboard.css';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis,
-  CartesianGrid, Tooltip, Legend, PieChart, Pie, Cell,
+  CartesianGrid, Tooltip, PieChart, Pie, Cell,
 } from 'recharts';
 import {
   CHART, chartTooltipProps, axisTick,
 } from '../components/charts/chartTheme';
 import {
+  KpiTile, Panel, Segmented, Empty,
+} from '../components/dashboard/DashKit';
+import {
   Users, GraduationCap, Building2, Wallet, Clock,
   Plus, ChevronDown,
   AlertTriangle, RefreshCw, ChevronRight, Gift, Copy, Check, CalendarDays,
+  Activity, FileText, CreditCard, ClipboardCheck, BookOpenCheck, ShieldCheck,
 } from 'lucide-react';
 
 const TeacherDashboard = React.lazy(() => import('./TeacherDashboard'));
@@ -97,27 +105,37 @@ const avatarColors = [
 const avatarColor = (name = '') =>
   avatarColors[name.charCodeAt(0) % avatarColors.length];
 
-const Skeleton = ({ w = '100%', h = 20, r = 8 }) => (
-  <div className="skeleton" style={{ width: w, height: h, borderRadius: r }} />
-);
+const Skeleton = (props) => <Sk {...props} />; // kit partagé (index.css .skeleton)
 
-const KpiCard = ({ icon, iconBg, label, value, sub, subColor = '#10B981', loading, delay = 0 }) => (
-  <motion.div
-    className="kpi-card"
-    initial={{ opacity: 0, y: 20 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ duration: 0.45, ease: [0.23, 1, 0.32, 1], delay }}
-  >
-    <div className="kpi-icon" style={{ background: iconBg }}>{icon}</div>
-    <div className="kpi-body">
-      <span className="kpi-label">{label}</span>
-      {loading ? <Skeleton h={28} w="60%" /> : <span className="kpi-value">{value}</span>}
-      {loading ? <Skeleton h={14} w="80%" /> : (
-        <span className="kpi-sub" style={{ color: subColor }}>{sub}</span>
-      )}
-    </div>
-  </motion.div>
-);
+/* KPI — une seule tuile pour tous les tableaux de bord (dashkit).
+   Le dégradé d'icône d'origine sert à extraire la teinte tonale. */
+const KpiCard = ({ icon, iconBg, label, value, sub, subColor = '#10B981', loading, delay = 0 }) => {
+  const { i18n } = useTranslation();
+  const locale = dateLocaleFromI18n(i18n.language);
+  const tone = useMemo(() => {
+    const m = /#[0-9a-f]{6}/i.exec(iconBg || '');
+    return m ? m[0] : '#2563EB';
+  }, [iconBg]);
+  return (
+    <KpiTile
+      icon={icon}
+      tone={tone}
+      label={label}
+      loading={loading}
+      delay={delay}
+      sub={sub}
+      subTone={subColor}
+      value={
+        <CountUp
+          value={value}
+          locale={locale}
+          delay={delay + 0.1}
+          duration={1.1}
+        />
+      }
+    />
+  );
+};
 
 const EVENT_STYLES = {
   meeting: { bg: '#EEF2FF', color: '#4F46E5' },
@@ -141,6 +159,7 @@ const SchoolAdminDashboard = () => {
   const { t, i18n } = useTranslation();
   const { user, effectiveRole } = useAuth();
   const locale = dateLocaleFromI18n(i18n.language);
+  const reduced = useReducedMotion() ?? false;
   const isAccountant = effectiveRole === 'accountant';
   const canRecordPayment = effectiveRole === 'admin';
 
@@ -187,7 +206,6 @@ const SchoolAdminDashboard = () => {
   const [loadingDash, setLoadingDash] = useState(true);
   const [loadingCharts, setLoadingCharts] = useState(true);
   const [chartPeriod, setChartPeriod] = useState(6);
-  const [showPeriodMenu, setShowPeriodMenu] = useState(false);
   const [error, setError] = useState(null);
   const [claimBusy, setClaimBusy] = useState(false);
   const [claimMsg, setClaimMsg] = useState('');
@@ -257,34 +275,14 @@ const SchoolAdminDashboard = () => {
   const nbPaiementsAttente = dash?.creances?.eleves_sans_paiement ?? 0;
   const totalCreances = dash?.creances?.total_creances_estimees ?? 0;
   const [alertes, setAlertes] = useState([]);
+  // Flux partagé avec la cloche (store unique) : plus de poll local doublon
+  useEffect(() => subscribeAlertes((snap) => {
+    if (snap.loaded || snap.alertes.length) setAlertes(snap.alertes);
+  }), []);
   useEffect(() => {
-    setAlertes(dash?.alertes ?? []);
+    // Premier rendu : le store peut être vide → on garde les alertes du payload dashboard
+    setAlertes((prev) => (prev.length ? prev : (dash?.alertes ?? [])));
   }, [dash?.alertes]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadAlertes = async () => {
-      try {
-        const { fetchAlertes } = await import('../services/dashboardService');
-        const data = await fetchAlertes();
-        if (!cancelled) setAlertes(data?.alertes || []);
-      } catch {
-        /* keep current */
-      }
-    };
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') loadAlertes();
-    }, 35000);
-    const onVis = () => {
-      if (document.visibilityState === 'visible') loadAlertes();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, []);
   const referral = dash?.referral;
   const referralProgress = referral?.progress;
   const referralCount = referralProgress?.count ?? 0;
@@ -384,7 +382,13 @@ const SchoolAdminDashboard = () => {
           <h1>
             <WavingHandIcon className="db-greeting-icon" size={34} />
             <span>
-              {greetingText}, <strong>{firstName}</strong>
+              <KineticWords
+                text={`${greetingText},`}
+                delay={0.15}
+                stagger={0.06}
+                reduced={reduced}
+              />{' '}
+              <strong>{firstName}</strong>
             </span>
           </h1>
           <p>{t('dashboard.subtitle')}</p>
@@ -644,77 +648,80 @@ const SchoolAdminDashboard = () => {
 
       <div className="db-main-grid">
         <div className="db-left-col">
-          <div className="db-card">
-            <div className="db-card-header">
-              <h2 className="db-card-title">{t('dashboard.financeOverview')}</h2>
-              <div className="db-period-selector">
-                <button
-                  type="button"
-                  className="db-period-btn"
-                  onClick={() => setShowPeriodMenu((v) => !v)}
-                >
-                  {periodOptions.find((o) => o.value === chartPeriod)?.label}
-                  <ChevronDown size={14} />
-                </button>
-                {showPeriodMenu && (
-                  <div className="db-period-menu">
-                    {periodOptions.map((o) => (
-                      <button
-                        key={o.value}
-                        type="button"
-                        className={`db-period-option ${o.value === chartPeriod ? 'active' : ''}`}
-                        onClick={() => { setChartPeriod(o.value); setShowPeriodMenu(false); }}
-                      >
-                        {o.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="db-chart-body" style={{ height: 260 }}>
+          <Panel
+            tone={CHART.primary}
+            eyebrow={t('dashboard.financeOverview')}
+            title={t('dashboard.chartTitleFinance')}
+            subtitle={t('dashboard.chartLedeFinance')}
+            action={
+              <Segmented
+                label={t('dashboard.periodLabel')}
+                value={chartPeriod}
+                onChange={setChartPeriod}
+                options={periodOptions}
+              />
+            }
+          >
+            <div className="dp-chart" style={{ height: 260 }}>
               {loadingCharts ? (
                 <div className="db-chart-skeleton">
                   <Skeleton h="100%" w="100%" r={12} />
                 </div>
               ) : chartData.length === 0 ? (
-                <div className="db-empty-chart">{t('dashboard.noChartData')}</div>
+                <Empty
+                  tone={CHART.primary}
+                  title={t('dashboard.noChartData')}
+                  hint={t('dashboard.noChartDataHint')}
+                />
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+                  <AreaChart data={chartData} margin={{ top: 12, right: 16, left: 0, bottom: 6 }}>
                     <defs>
                       <linearGradient id="dbRevenueFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={CHART.primary} stopOpacity={0.35} />
-                        <stop offset="100%" stopColor={CHART.primary} stopOpacity={0.02} />
+                        <stop offset="0%" stopColor="#2563eb" stopOpacity={0.42} />
+                        <stop offset="50%" stopColor="#38bdf8" stopOpacity={0.18} />
+                        <stop offset="100%" stopColor="#2563eb" stopOpacity={0.01} />
                       </linearGradient>
+                      <filter id="dbGlow" x="-20%" y="-20%" width="140%" height="140%">
+                        <feDropShadow dx="0" dy="4" stdDeviation="6" floodColor="#2563eb" floodOpacity="0.28" />
+                      </filter>
                     </defs>
-                    <CartesianGrid strokeDasharray="0" stroke={CHART.grid} vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
                     <XAxis dataKey="name" axisLine={false} tickLine={false} tick={axisTick} dy={6} />
-                    <YAxis axisLine={false} tickLine={false} tick={axisTick} tickFormatter={(v) => fmt(v)} width={48} />
+                    <YAxis axisLine={false} tickLine={false} tick={axisTick} tickFormatter={(v) => fmt(v)} width={52} />
                     <Tooltip
                       {...chartTooltipProps((v, name) => [fmtCFA(v), name])}
                     />
-                    <Legend wrapperStyle={{ fontSize: 12, color: CHART.axis }} />
                     <Area
                       type="monotone"
                       dataKey={revenueLabel}
-                      stroke={CHART.primary}
-                      strokeWidth={CHART.strokeWidth}
+                      stroke="#2563eb"
+                      strokeWidth={3}
                       fill="url(#dbRevenueFill)"
-                      dot={{ r: 3.5, fill: CHART.primary, strokeWidth: 0 }}
-                      activeDot={{ r: 6, fill: CHART.primarySoft, stroke: CHART.primary, strokeWidth: 2 }}
+                      filter="url(#dbGlow)"
+                      dot={{ r: 4, fill: '#2563eb', stroke: '#ffffff', strokeWidth: 2 }}
+                      activeDot={{ r: 7, fill: '#38bdf8', stroke: '#2563eb', strokeWidth: 2.5 }}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
             </div>
-          </div>
+          </Panel>
 
           <div className="db-bottom-row">
-            <div className="db-card db-card-sm">
-              <h2 className="db-card-title" style={{ marginBottom: 16 }}>{t('dashboard.studentDistribution')}</h2>
+            <Panel
+              tone="#8B5CF6"
+              eyebrow={t('common.total')}
+              title={t('dashboard.studentDistribution')}
+              delay={0.06}
+            >
               {pieData.length === 0 ? (
-                <div className="db-empty-list">{t('dashboard.noStudents')}</div>
+                <Empty
+                  tone="#8B5CF6"
+                  icon={Users}
+                  title={t('dashboard.noStudents')}
+                  hint={t('dashboard.noStudentsHint')}
+                />
               ) : (
                 <div className="db-pie-wrap">
                   <div style={{ position: 'relative', width: 160, height: 160, flexShrink: 0 }}>
@@ -759,13 +766,15 @@ const SchoolAdminDashboard = () => {
                   </div>
                 </div>
               )}
-            </div>
+            </Panel>
 
-            <div className="db-card db-card-sm">
-              <div className="db-card-header" style={{ marginBottom: 12 }}>
-                <h2 className="db-card-title">{t('dashboard.recentPayments')}</h2>
-                <Link to="/finances" className="db-link-more">{t('common.viewAll')}</Link>
-              </div>
+            <Panel
+              tone={CHART.secondary}
+              eyebrow={t('dashboard.moneyIn')}
+              title={t('dashboard.recentPayments')}
+              delay={0.1}
+              action={<Link to="/finances" className="dp-link">{t('common.viewAll')}</Link>}
+            >
               {loadingDash ? (
                 <div className="db-payments-list">
                   {[1, 2, 3, 4].map((k) => (
@@ -780,7 +789,12 @@ const SchoolAdminDashboard = () => {
                   ))}
                 </div>
               ) : payments.length === 0 ? (
-                <div className="db-empty-list">{t('dashboard.noRecentPayments')}</div>
+                <Empty
+                  tone={CHART.secondary}
+                  icon={Wallet}
+                  title={t('dashboard.noRecentPayments')}
+                  hint={t('dashboard.noRecentPaymentsHint')}
+                />
               ) : (
                 <div className="db-payments-list">
                   {payments.map((p, i) => {
@@ -811,23 +825,30 @@ const SchoolAdminDashboard = () => {
                   })}
                 </div>
               )}
-            </div>
+            </Panel>
           </div>
         </div>
 
         <div className="db-right-col">
-          <div className="db-card">
-            <div className="db-card-header" style={{ marginBottom: 12 }}>
-              <h2 className="db-card-title">{t('dashboard.upcomingEvents')}</h2>
-              <Link to="/exams" className="db-link-more">{t('common.viewAll')}</Link>
-            </div>
+          <Panel
+            tone="#0EA5E9"
+            eyebrow={t('dashboard.calendar')}
+            title={t('dashboard.upcomingEvents')}
+            action={<Link to="/exams" className="dp-link">{t('common.viewAll')}</Link>}
+            delay={0.08}
+          >
             <div className="db-events-list">
               {loadingDash ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {[1, 2, 3].map((k) => <Skeleton key={k} h={56} r={10} />)}
                 </div>
               ) : upcomingEvents.length === 0 ? (
-                <div className="db-empty-list">{t('dashboard.noUpcomingExams')}</div>
+                <Empty
+                  tone="#0EA5E9"
+                  icon={CalendarDays}
+                  title={t('dashboard.noUpcomingExams')}
+                  hint={t('dashboard.noUpcomingExamsHint')}
+                />
               ) : (
                 upcomingEvents.map((ev, i) => (
                   <div key={i} className="db-event-row">
@@ -844,44 +865,67 @@ const SchoolAdminDashboard = () => {
                 ))
               )}
             </div>
-          </div>
+          </Panel>
 
-          <div className="db-card">
-            <div className="db-card-header" style={{ marginBottom: 12 }}>
-              <h2 className="db-card-title">{t('dashboard.alerts')}</h2>
-              <Link to="/finances" className="db-link-more">{t('common.viewAll')}</Link>
-            </div>
+          <Panel
+            tone="#F59E0B"
+            eyebrow={t('dashboard.watchlist')}
+            title={t('dashboard.alerts')}
+            delay={0.14}
+            action={<Link to="/finances" className="dp-link">{t('common.viewAll')}</Link>}
+          >
             {loadingDash ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {[1, 2, 3].map((k) => <Skeleton key={k} h={56} r={10} />)}
               </div>
             ) : alertes.length === 0 ? (
-              <div className="db-empty-list">{t('dashboard.noAlerts')}</div>
+              <Empty
+                tone="#10B981"
+                icon={ShieldCheck}
+                title={t('dashboard.noAlerts')}
+                hint={t('dashboard.noAlertsHint')}
+              />
             ) : (
               <div className="db-alerts-list">
-                {alertes.map((al, i) => (
-                  <div key={i} className={`db-alert-row ${al.type}`}>
-                    <div
-                      className="db-alert-icon"
-                      style={{
-                        background: al.type === 'danger' ? '#FEF2F2' : al.type === 'warning' ? '#FFF7ED' : '#EFF6FF',
-                      }}
-                    >
-                      <AlertTriangle
-                        size={16}
-                        color={al.type === 'danger' ? '#EF4444' : al.type === 'warning' ? '#F59E0B' : '#3B82F6'}
-                      />
+                {alertes.map((al, i) => {
+                  const ACTIVITY_ICON = {
+                    ACTIVITY_NOTES: BookOpenCheck,
+                    ACTIVITY_ATTENDANCE: ClipboardCheck,
+                    ACTIVITY_PAYMENT: CreditCard,
+                    ACTIVITY_BULLETINS: FileText,
+                  };
+                  const isActivity = al.source === 'activity';
+                  const AlIcon = isActivity ? (ACTIVITY_ICON[al.code] || Activity) : AlertTriangle;
+                  const alColor = al.type === 'danger'
+                    ? '#EF4444'
+                    : al.type === 'warning' ? '#F59E0B' : '#3B82F6';
+                  const localized = translateAlert(al, t);
+                  return (
+                    <div key={i} className={`db-alert-row ${al.type}`}>
+                      <div
+                        className="db-alert-icon"
+                        style={{
+                          background: isActivity
+                            ? '#F0FDF4'
+                            : al.type === 'danger' ? '#FEF2F2' : al.type === 'warning' ? '#FFF7ED' : '#EFF6FF',
+                        }}
+                      >
+                        <AlIcon
+                          size={16}
+                          color={isActivity ? '#16A34A' : alColor}
+                        />
+                      </div>
+                      <div className="db-alert-body">
+                        <span className="db-alert-title">{localized.title}</span>
+                        <span className="db-alert-sub">{localized.message}</span>
+                      </div>
+                      <ChevronRight size={16} color="#9CA3AF" />
                     </div>
-                    <div className="db-alert-body">
-                      <span className="db-alert-title">{al.title}</span>
-                      <span className="db-alert-sub">{al.message}</span>
-                    </div>
-                    <ChevronRight size={16} color="#9CA3AF" />
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
-          </div>
+          </Panel>
         </div>
       </div>
 
@@ -890,10 +934,11 @@ const SchoolAdminDashboard = () => {
 };
 
 export default function Dashboard() {
+  const { t } = useTranslation();
   const { effectiveRole } = useAuth();
   if (effectiveRole === 'teacher' || effectiveRole === 'surveillant') {
     return (
-      <React.Suspense fallback={<div className="flex items-center justify-center min-h-[40vh] text-slate-500 text-sm">Chargement…</div>}>
+      <React.Suspense fallback={<div className="flex items-center justify-center min-h-[40vh]"><InlineLoader label={t('common.loading')} size={20} /></div>}>
         <TeacherDashboard />
       </React.Suspense>
     );

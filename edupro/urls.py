@@ -13,6 +13,7 @@ from django.http import HttpResponse
 
 from core.media import PublicLogoMediaView
 from accounting.urls import platform_urlpatterns as accounting_platform_urlpatterns
+from core.audit_views import SchoolAuditLogListView
 
 
 def root(_request):
@@ -37,6 +38,8 @@ urlpatterns = [
     path('api/attendance/',include('attendance.urls')),
     path('api/verify/',    include('finances.urls_public')),
     path('api/health/',    include('core.urls')),
+    path('api/core/',      include('core.urls')),
+    path('api/audit-logs/', SchoolAuditLogListView.as_view(), name='school-audit-logs-root'),
     path('api/dashboard/', include('dashboard.urls')),
     path('api/superadmin/', include('superadmin.urls')),
     path('api/exams/', include('exams.urls')),

@@ -23,7 +23,6 @@ from django.utils import timezone
 
 from accounts.models import UserSchool
 from finances.models import FeeType
-from finances.services.pension import sync_fee_class_amounts
 from finances.services.transaction_service import TransactionService
 from hr.models import Contrat, Personnel
 from schools.models import AcademicYearCatalog, School, SchoolAcademicYear, Subscription
@@ -169,7 +168,8 @@ def build_offer_items(school, kind: str) -> list[dict]:
             else:
                 continue
 
-        groups = groups_for_level(level, form4_mode)
+        naming = getattr(school, 'class_group_naming', '') or 'mixed'
+        groups = groups_for_level(level, form4_mode, naming)
         needs_variant = level_needs_variant(level, form4_mode)
 
         if groups and needs_variant:
@@ -228,10 +228,20 @@ class Command(BaseCommand):
             action='store_true',
             help='Supprime les 4 écoles démo (et données liées) avant de recréer.',
         )
+        parser.add_argument(
+            '--only-subdomain',
+            type=str,
+            default='',
+            help=(
+                'Ne peupler que cette école (ex. lycee-tech-baf = abo 12 mois). '
+                'Les catalogues globaux sont toujours synchronisés.'
+            ),
+        )
 
     def handle(self, *args, **options):
         random.seed(63)
         students_per_class = max(1, int(options['students_per_class']))
+        only = (options.get('only_subdomain') or '').strip().lower()
 
         self.stdout.write('→ Catalogues plateforme (classes + matières)…')
         call_command('seed_class_catalog')
@@ -256,7 +266,19 @@ class Command(BaseCommand):
         used_student_keys: set[tuple[str, str]] = set()
         name_idx = 0
 
-        for si, spec in enumerate(SCHOOLS):
+        schools_to_seed = SCHOOLS
+        if only:
+            schools_to_seed = [s for s in SCHOOLS if s['subdomain'] == only]
+            if not schools_to_seed:
+                known = ', '.join(s['subdomain'] for s in SCHOOLS)
+                self.stderr.write(
+                    self.style.ERROR(
+                        f'Sous-domaine inconnu: {only!r}. Connus: {known}'
+                    )
+                )
+                return
+
+        for si, spec in enumerate(schools_to_seed):
             self.stdout.write(self.style.NOTICE(f'\n=== {spec["name"]} ==='))
             school = self._ensure_school(spec, year_cat)
             self._ensure_subscription(school, spec['subscription'])
@@ -301,7 +323,7 @@ class Command(BaseCommand):
             '\nTerminé. Mot de passe personnel école : module63\n'
             'Exemples de login admin : voir affiliations UserSchool (rôle admin).'
         ))
-        for spec in SCHOOLS:
+        for spec in schools_to_seed:
             school = School.objects.filter(subdomain=spec['subdomain']).first()
             if not school:
                 continue
@@ -461,6 +483,14 @@ class Command(BaseCommand):
         return staff
 
     def _seed_fees(self, school, classes: list[Classe]):
+        from finances.services.pension import (
+            classe_allows_class_fee_override,
+            sync_fee_class_amounts,
+            sync_fee_niveau_amounts,
+            sync_fee_serie_amounts,
+        )
+        from students.models import Niveau
+
         inscription, _ = FeeType.objects.update_or_create(
             school=school,
             name='Inscription',
@@ -479,21 +509,53 @@ class Command(BaseCommand):
             name='Pension',
             parent=None,
             defaults={
-                'amount': Decimal('250000'),
-                'description': 'Pension / scolarité annuelle (montant par classe)',
+                'amount': Decimal('0'),
+                'description': 'Pension / scolarité (montant par niveau / série / stream)',
                 'is_active': True,
                 'is_recurring': False,
                 'category': FeeType.CATEGORY_PENSION,
                 'sort_order': 2,
             },
         )
-        sync_fee_class_amounts(
-            pension,
-            [
-                {'classe_id': c.id, 'amount': str(pension_amount_for_classe(c))}
-                for c in classes
-            ],
-        )
+
+        # Montants par série / par niveau (pension définie par classe,
+        # sans montant global par défaut) + override legacy stream sans série
+        serie_amounts = {}
+        niveau_amounts = {}
+        class_amounts = []
+        for c in classes:
+            amount = str(pension_amount_for_classe(c))
+            if c.serie_id:
+                serie_amounts[c.serie_id] = amount
+            elif classe_allows_class_fee_override(c):
+                class_amounts.append({'classe_id': c.id, 'amount': amount})
+            elif c.niveau_id:
+                niveau_amounts[c.niveau_id] = amount
+
+        if serie_amounts:
+            serie_amounts_data = [
+                {'serie_id': sid, 'amount': amt}
+                for sid, amt in serie_amounts.items()
+            ]
+            sync_fee_serie_amounts(pension, serie_amounts_data)
+
+        if niveau_amounts:
+            # Assure que les Niveau existent bien pour cette école
+            valid = set(
+                Niveau.objects.for_school(school)
+                .filter(pk__in=niveau_amounts.keys())
+                .values_list('pk', flat=True)
+            )
+            sync_fee_niveau_amounts(
+                pension,
+                [
+                    {'niveau_id': nid, 'amount': amt}
+                    for nid, amt in niveau_amounts.items()
+                    if nid in valid
+                ],
+            )
+        if class_amounts:
+            sync_fee_class_amounts(pension, class_amounts)
         return inscription, pension
 
     def _seed_students(

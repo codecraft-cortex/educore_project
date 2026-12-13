@@ -1,3 +1,4 @@
+import Select from '../components/Select';
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -7,6 +8,7 @@ import logo from '../assets/EduCore_Logo_Transparent.png';
 import LanguageSelector from '../components/LanguageSelector';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import { homePathForRole } from '../utils/portal';
+import '../public-theme.css';
 import './Login.css';
 
 const SelectSchool = () => {
@@ -68,32 +70,36 @@ const SelectSchool = () => {
   const displayName = user?.first_name || user?.username;
 
   return (
-    <div className="login-root" style={{ justifyContent: 'center', alignItems: 'center' }}>
+    <div className="login-root pub-root login-root--centered">
       <div className="login-orb login-orb-1" aria-hidden="true" />
       <div className="login-orb login-orb-2" aria-hidden="true" />
-      <div className="login-form-container glass-card" style={{ maxWidth: 440, width: '100%', margin: 24 }}>
-        <div className="login-form-header">
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
-            <LanguageSelector
-              compact
-              value={languageCode}
-              onChange={setLanguage}
-              label={t('common.language')}
-            />
-          </div>
-          <Link to="/" aria-label={t('landing.brandHome')}>
-            <img src={logo} alt="EduCore" style={{ height: 40, marginBottom: 12 }} />
-          </Link>
-          <h2 className="login-form-title">{t('selectSchool.title')}</h2>
-          <p className="login-form-sub">
-            {t('selectSchool.greeting', { name: displayName })}
-          </p>
-          <p className="login-form-sub" style={{ marginTop: 8 }}>
-            {t('selectSchool.affiliationNote')}
-          </p>
-        </div>
 
-        {error && <div className="login-error">{error}</div>}
+      <div className="login-right login-right--centered">
+        <div className="login-form-container">
+          <div className="login-form-header">
+            <div className="login-form-head-row">
+              <Link to="/" className="login-forgot-brand" aria-label={t('landing.brandHome')}>
+                <img src={logo} alt="EduCore" className="login-forgot-logo" />
+              </Link>
+              <LanguageSelector
+                compact
+                value={languageCode}
+                onChange={setLanguage}
+                label={t('common.language')}
+              />
+            </div>
+            <h2 className="login-form-title login-form-title--tight">
+              {t('selectSchool.title')}
+            </h2>
+            <p className="login-form-sub">
+              {t('selectSchool.greeting', { name: displayName })}
+            </p>
+            <p className="login-form-sub login-form-sub--spaced">
+              {t('selectSchool.affiliationNote')}
+            </p>
+          </div>
+
+          {error && <div className="login-error" role="alert">{error}</div>}
 
         <form onSubmit={handleSubmit} className="login-form">
           <label className="login-label" htmlFor="sel-school">
@@ -101,7 +107,7 @@ const SelectSchool = () => {
           </label>
           <div className="login-input-wrap">
             <Building2 size={16} className="login-input-icon" aria-hidden="true" />
-            <select
+            <Select
               id="sel-school"
               className="login-input"
               value={schoolId}
@@ -112,13 +118,13 @@ const SelectSchool = () => {
               {schools.map((a) => (
                 <option key={a.school_id} value={a.school_id}>{a.name}</option>
               ))}
-            </select>
+            </Select>
           </div>
 
-          <label className="login-label" htmlFor="sel-role" style={{ marginTop: 12 }}>
+          <label className="login-label login-label--spaced" htmlFor="sel-role">
             {t('selectSchool.roleLabel')}
           </label>
-          <select
+          <Select
             id="sel-role"
             className="login-input"
             value={role}
@@ -132,17 +138,16 @@ const SelectSchool = () => {
                 {r.role_display || roleLabel(r.role)}
               </option>
             ))}
-          </select>
+          </Select>
 
           <button
             type="submit"
             className="login-submit"
             disabled={Boolean(loadingKey) || !schoolId || !role}
-            style={{ marginTop: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
           >
-            {loadingKey ? <span className="login-spinner" /> : null}
+            {loadingKey ? <span className="login-spinner" aria-hidden="true" /> : null}
             {t('selectSchool.continue')}
-            {!loadingKey && <ChevronRight size={18} />}
+            {!loadingKey && <ChevronRight size={18} aria-hidden="true" />}
           </button>
         </form>
 
@@ -150,12 +155,15 @@ const SelectSchool = () => {
           <p className="login-form-sub">{t('selectSchool.empty')}</p>
         )}
 
-        <button type="button" className="login-forgot" onClick={() => logout().then(() => navigate('/login'))}>
-          {t('common.logout')}
-        </button>
-        <p className="login-register" style={{ marginTop: 12 }}>
-          <Link to="/">{t('common.backToHome')}</Link>
-        </p>
+        <div className="login-card-foot">
+          <button type="button" className="login-forgot" onClick={() => logout().then(() => navigate('/login'))}>
+            {t('common.logout')}
+          </button>
+          <p className="login-register">
+            <Link to="/">{t('common.backToHome')}</Link>
+          </p>
+        </div>
+        </div>
       </div>
     </div>
   );

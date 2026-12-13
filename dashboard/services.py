@@ -41,26 +41,64 @@ def get_admin_dashboard(school):
     # ── Finances ──────────────────────────────
     tx_qs = Transaction.objects.for_school(school).confirmed_payments()
 
-    total_encaisse      = tx_qs.aggregate(t=Sum('amount'))['t'] or 0
-    encaisse_ce_mois    = tx_qs.filter(created_at__gte=this_month).aggregate(t=Sum('amount'))['t'] or 0
-    nb_transactions     = tx_qs.count()
-    nb_transactions_mois = tx_qs.filter(created_at__gte=this_month).count()
+    # Agrégats coûteux (12 mois, par type) → cache versionné (invalidé
+    # à chaque paiement via dashboard.cache_keys).
+    from dashboard.cache_keys import FIN_TTL_SECONDS, fin_cache_key
+    from django.core.cache import cache
 
-    # Encaissements par mois (12 derniers mois)
-    encaissements_mois = list(
-        tx_qs.filter(created_at__gte=now - timedelta(days=365))
-        .annotate(mois=TruncMonth('created_at'))
-        .values('mois')
-        .annotate(total=Sum('amount'), count=Count('id'))
-        .order_by('mois')
-    )
+    fin_key = fin_cache_key(school.pk, 'admin_fin')
+    fin = cache.get(fin_key)
+    if fin is None:
+        total_encaisse      = tx_qs.aggregate(t=Sum('amount'))['t'] or 0
+        encaisse_ce_mois    = tx_qs.filter(created_at__gte=this_month).aggregate(t=Sum('amount'))['t'] or 0
+        nb_transactions     = tx_qs.count()
+        nb_transactions_mois = tx_qs.filter(created_at__gte=this_month).count()
 
-    # Encaissements par type de frais
-    par_type_frais = list(
-        tx_qs.values('fee_type__name')
-        .annotate(total=Sum('amount'), count=Count('id'))
-        .order_by('-total')[:10]
-    )
+        # Encaissements par mois (12 derniers mois)
+        encaissements_mois = list(
+            tx_qs.filter(created_at__gte=now - timedelta(days=365))
+            .annotate(mois=TruncMonth('created_at'))
+            .values('mois')
+            .annotate(total=Sum('amount'), count=Count('id'))
+            .order_by('mois')
+        )
+
+        # Encaissements par type de frais
+        par_type_frais = list(
+            tx_qs.values('fee_type__name')
+            .annotate(total=Sum('amount'), count=Count('id'))
+            .order_by('-total')[:10]
+        )
+        fin = {
+            'total_encaisse': str(total_encaisse),
+            'encaisse_ce_mois': str(encaisse_ce_mois),
+            'nb_transactions': nb_transactions,
+            'nb_transactions_mois': nb_transactions_mois,
+            'encaissements_mois': [
+                {
+                    'mois': item['mois'].strftime('%Y-%m'),
+                    'total': str(item['total']),
+                    'count': item['count'],
+                }
+                for item in encaissements_mois
+            ],
+            'par_type_frais': [
+                {
+                    'type': item['fee_type__name'] or '',
+                    'total': str(item['total']),
+                    'count': item['count'],
+                }
+                for item in par_type_frais
+            ],
+        }
+        cache.set(fin_key, fin, FIN_TTL_SECONDS)
+
+    total_encaisse = float(fin['total_encaisse'])
+    encaisse_ce_mois = float(fin['encaisse_ce_mois'])
+    nb_transactions = fin['nb_transactions']
+    nb_transactions_mois = fin['nb_transactions_mois']
+    encaissements_mois_payload = fin['encaissements_mois']
+    par_type_frais_payload = fin['par_type_frais']
 
     # ── Présences du jour ─────────────────────
     try:
@@ -134,26 +172,12 @@ def get_admin_dashboard(school):
         },
 
         "finances": {
-            "total_encaisse":       float(total_encaisse),
-            "encaisse_ce_mois":     float(encaisse_ce_mois),
+            "total_encaisse":       total_encaisse,
+            "encaisse_ce_mois":     encaisse_ce_mois,
             "nb_transactions":      nb_transactions,
             "nb_transactions_mois": nb_transactions_mois,
-            "encaissements_par_mois": [
-                {
-                    "mois":  item['mois'].strftime('%Y-%m'),
-                    "total": float(item['total']),
-                    "count": item['count'],
-                }
-                for item in encaissements_mois
-            ],
-            "par_type_frais": [
-                {
-                    "type":  item['fee_type__name'],
-                    "total": float(item['total']),
-                    "count": item['count'],
-                }
-                for item in par_type_frais
-            ],
+            "encaissements_par_mois": encaissements_mois_payload,
+            "par_type_frais": par_type_frais_payload,
         },
 
         "presences": {
@@ -176,15 +200,18 @@ def get_admin_dashboard(school):
 def get_accountant_dashboard(school):
     """
     Indicateurs financiers détaillés pour le comptable.
+    Agrégats cachés (versionnés) ; transactions récentes TOUJOURS live.
     """
     now        = timezone.now()
     this_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
     from finances.models import Transaction, FeeType
+    from dashboard.cache_keys import FIN_TTL_SECONDS, fin_cache_key
+    from django.core.cache import cache
 
     tx_qs = Transaction.objects.for_school(school).confirmed_payments()
 
-    # Transactions récentes (paiements nets — hors REVERSAL)
+    # Transactions récentes (paiements nets — hors REVERSAL) — live
     recentes = list(
         tx_qs.select_related('student', 'fee_type', 'recorded_by')
         .order_by('-created_at')[:10]
@@ -196,57 +223,91 @@ def get_accountant_dashboard(school):
         )
     )
 
-    # Transactions annulées ce mois
-    annulees_mois = Transaction.objects.for_school(school).filter(
-        status='cancelled', created_at__gte=this_month
-    ).count()
+    key = fin_cache_key(school.pk, 'accountant')
+    cached = cache.get(key)
+    if cached is None:
+        annulees_mois = Transaction.objects.for_school(school).filter(
+            status='cancelled', created_at__gte=this_month
+        ).count()
 
-    # Encaissements par semaine (8 dernières semaines)
-    par_semaine = list(
-        tx_qs.filter(created_at__gte=now - timedelta(weeks=8))
-        .annotate(semaine=TruncWeek('created_at'))
-        .values('semaine')
-        .annotate(total=Sum('amount'), count=Count('id'))
-        .order_by('semaine')
-    )
-
-    # Types de frais actifs
-    types_actifs = list(
-        FeeType.objects.for_school(school)
-        .filter(is_active=True)
-        .values('id', 'name', 'amount')
-        .annotate(
-            nb_paiements=Count(
-                'transactions',
-                filter=Q(
-                    transactions__status='confirmed',
-                    transactions__tx_type=Transaction.TX_TYPE_PAYMENT,
-                ),
-            ),
-            total_encaisse=Sum(
-                'transactions__amount',
-                filter=Q(
-                    transactions__status='confirmed',
-                    transactions__tx_type=Transaction.TX_TYPE_PAYMENT,
-                ),
-            ),
+        # Encaissements par semaine (8 dernières semaines)
+        par_semaine = list(
+            tx_qs.filter(created_at__gte=now - timedelta(weeks=8))
+            .annotate(semaine=TruncWeek('created_at'))
+            .values('semaine')
+            .annotate(total=Sum('amount'), count=Count('id'))
+            .order_by('semaine')
         )
-        .order_by('-total_encaisse')
-    )
 
-    encaisse_mois  = tx_qs.filter(created_at__gte=this_month).aggregate(t=Sum('amount'))['t'] or 0
-    encaisse_total = tx_qs.aggregate(t=Sum('amount'))['t'] or 0
+        # Types de frais actifs
+        types_actifs = list(
+            FeeType.objects.for_school(school)
+            .filter(is_active=True)
+            .values('id', 'name', 'amount')
+            .annotate(
+                nb_paiements=Count(
+                    'transactions',
+                    filter=Q(
+                        transactions__status='confirmed',
+                        transactions__tx_type=Transaction.TX_TYPE_PAYMENT,
+                    ),
+                ),
+                total_encaisse=Sum(
+                    'transactions__amount',
+                    filter=Q(
+                        transactions__status='confirmed',
+                        transactions__tx_type=Transaction.TX_TYPE_PAYMENT,
+                    ),
+                ),
+            )
+            .order_by('-total_encaisse')
+        )
 
+        cached = {
+            'annulees_mois': annulees_mois,
+            'par_semaine': [
+                {
+                    'semaine': item['semaine'].strftime('%Y-%m-%d'),
+                    'total': str(item['total']),
+                    'count': item['count'],
+                }
+                for item in par_semaine
+            ],
+            'types_frais': [
+                {
+                    'id': item['id'],
+                    'name': item['name'],
+                    'montant_unitaire': str(item['amount']),
+                    'nb_paiements': item['nb_paiements'],
+                    'total_encaisse': str(item['total_encaisse'] or 0),
+                }
+                for item in types_actifs
+            ],
+            'resume': {
+                'total_encaisse': str(
+                    tx_qs.aggregate(t=Sum('amount'))['t'] or 0
+                ),
+                'encaisse_ce_mois': str(
+                    tx_qs.filter(created_at__gte=this_month)
+                    .aggregate(t=Sum('amount'))['t'] or 0
+                ),
+                'nb_transactions': tx_qs.count(),
+                'annulees_ce_mois': annulees_mois,
+            },
+        }
+        cache.set(key, cached, FIN_TTL_SECONDS)
+
+    resume = cached['resume']
     return {
         "role": "accountant",
         "school": school.name,
         "generated_at": now.isoformat(),
 
         "resume": {
-            "total_encaisse":    float(encaisse_total),
-            "encaisse_ce_mois":  float(encaisse_mois),
-            "nb_transactions":   tx_qs.count(),
-            "annulees_ce_mois":  annulees_mois,
+            "total_encaisse":    float(resume['total_encaisse']),
+            "encaisse_ce_mois":  float(resume['encaisse_ce_mois']),
+            "nb_transactions":   resume['nb_transactions'],
+            "annulees_ce_mois":  resume['annulees_ce_mois'] or cached['annulees_mois'],
         },
 
         "transactions_recentes": [
@@ -258,24 +319,17 @@ def get_accountant_dashboard(school):
             for item in recentes
         ],
 
-        "encaissements_par_semaine": [
-            {
-                "semaine": item['semaine'].strftime('%Y-%m-%d'),
-                "total":   float(item['total']),
-                "count":   item['count'],
-            }
-            for item in par_semaine
-        ],
+        "encaissements_par_semaine": cached['par_semaine'],
 
         "types_frais": [
             {
                 "id":            item['id'],
                 "name":          item['name'],
-                "montant_unitaire": float(item['amount']),
+                "montant_unitaire": float(item['montant_unitaire']),
                 "nb_paiements":  item['nb_paiements'],
-                "total_encaisse": float(item['total_encaisse'] or 0),
+                "total_encaisse": float(item['total_encaisse']),
             }
-            for item in types_actifs
+            for item in cached['types_frais']
         ],
     }
 
@@ -379,16 +433,21 @@ def get_teacher_dashboard(school, user):
 # Helpers privés
 # ─────────────────────────────────────────────
 def _get_creances(school, tx_qs_confirmed, total_students):
-    """Calcule les créances (élèves avec montant encore exigible : inscription + échéances)."""
+    """Calcule les créances (élèves avec montant encore exigible : inscription + échéances).
+
+    Le cœur (comptage + somme, coûteux : grille résolue par classe) est
+    caché sous une clé versionnée invalidée à chaque paiement / changement
+    de grille de frais (voir dashboard.cache_keys)."""
     from decimal import Decimal
 
     from students.models import Student
     from finances.models import FeeType
     from finances.services.pension import (
-        build_payments_map,
         core_payable_fees,
-        student_payment_snapshot,
+        student_payment_snapshots,
     )
+    from dashboard.cache_keys import FIN_TTL_SECONDS, fin_cache_key
+    from django.core.cache import cache
 
     frais_racines = list(
         FeeType.objects.for_school(school).filter(
@@ -402,31 +461,39 @@ def _get_creances(school, tx_qs_confirmed, total_students):
 
     eleves_ayant_paye = tx_qs_confirmed.values('student').distinct().count()
 
-    students = list(
-        Student.objects.for_school(school)
-        .filter(is_active=True)
-        .select_related('classe')
-    )
-    fees = core_payable_fees(school)
-    payments_map = build_payments_map(school, student_ids=[s.id for s in students])
-    eleves_creanciers = 0
-    total_creances = Decimal('0')
-    for student in students:
-        snap = student_payment_snapshot(
-            school, student, fees=fees, payments_map=payments_map,
-        )
-        if snap['is_debtor']:
-            eleves_creanciers += 1
-            total_creances += Decimal(str(snap['currently_due_remaining'] or 0))
-
-    eleves_sans_paiement = eleves_creanciers
-
     par_eleve = list(
         tx_qs_confirmed
         .values('student__nom', 'student__prenom', 'student__matricule')
         .annotate(total_paye=Sum('amount'))
         .order_by('total_paye')[:5]
     )
+
+    cache_key = fin_cache_key(school.pk, 'creances')
+    cached = cache.get(cache_key)
+    if cached is None:
+        students = list(
+            Student.objects.for_school(school)
+            .filter(is_active=True)
+            .select_related('classe')
+        )
+        fees = core_payable_fees(school)
+        snapshots = student_payment_snapshots(school, students, fees=fees)
+
+        eleves_creanciers = 0
+        total_creances = Decimal('0')
+        for student in students:
+            snap = snapshots[student.id]
+            if snap['is_debtor']:
+                eleves_creanciers += 1
+                total_creances += Decimal(str(snap['currently_due_remaining'] or 0))
+        cached = {
+            'eleves_sans_paiement': eleves_creanciers,
+            'total_creances_estimees': str(total_creances),
+        }
+        cache.set(cache_key, cached, FIN_TTL_SECONDS)
+
+    eleves_sans_paiement = cached['eleves_sans_paiement']
+    total_creances = Decimal(cached['total_creances_estimees'])
 
     return {
         "eleves_ayant_paye": eleves_ayant_paye,
@@ -473,6 +540,155 @@ def _get_subscription_alert(school):
         "urgent":          urgent,
         "renewal_price":   sub.get_available_plans(),
     }
+
+
+def _get_recent_activity(school, days=7, limit=12):
+    """
+    Journal des actions récentes de l'école : qui a fait quoi (saisie de
+    notes, pointage de présence, encaissements, génération de bulletins).
+    Retourne des items au format alerte (type info, source 'activity').
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+    from django.db.models import Q
+
+    from finances.models import Transaction
+    from students.models import Bulletin, Note
+
+    since = timezone.now() - timedelta(days=days)
+    items = []
+
+    def _user_name(d):
+        full = f"{d.get('first_name') or ''} {d.get('last_name') or ''}".strip()
+        return full or d.get('username') or '—'
+
+    def _add(code, title, message, sort_key):
+        items.append({
+            "type": "info",
+            "code": code,
+            "title": title,
+            "message": message,
+            "priority": 6,
+            "source": "activity",
+            "sort_key": sort_key,
+        })
+
+    # ── Notes saisies (groupées par utilisateur × période) ─────────
+    note_groups = {}
+    for row in (
+        Note.objects.for_school(school)
+        .filter(created_at__gte=since)
+        .select_related('saisie_par', 'periode')
+        .order_by('-created_at')
+    ):
+        key = (row.saisie_par_id, row.periode_id)
+        if key not in note_groups:
+            note_groups[key] = {
+                'user': _user_name({
+                    'first_name': row.saisie_par.first_name,
+                    'last_name': row.saisie_par.last_name,
+                    'username': row.saisie_par.username,
+                }),
+                'periode': row.periode.nom,
+                'count': 0,
+                'last': row.created_at,
+            }
+        note_groups[key]['count'] += 1
+    for g in list(note_groups.values())[:4]:
+        _add(
+            'ACTIVITY_NOTES',
+            f"Notes saisies par {g['user']}",
+            f"{g['count']} note(s) — {g['periode']}",
+            g['last'],
+        )
+
+    # ── Appels de présence (sessions) ──────────────────────────────
+    from attendance.models import AttendanceSession
+    att_groups = {}
+    for row in (
+        AttendanceSession.objects.for_school(school)
+        .filter(created_at__gte=since)
+        .select_related('recorded_by', 'classe')
+        .order_by('-created_at')
+    ):
+        key = row.recorded_by_id
+        if key not in att_groups:
+            att_groups[key] = {
+                'user': _user_name({
+                    'first_name': row.recorded_by.first_name,
+                    'last_name': row.recorded_by.last_name,
+                    'username': row.recorded_by.username,
+                }),
+                'classes': [],
+                'count': 0,
+                'last': row.created_at,
+            }
+        g = att_groups[key]
+        g['count'] += 1
+        if row.classe.nom not in g['classes'] and len(g['classes']) < 3:
+            g['classes'].append(row.classe.nom)
+    for g in list(att_groups.values())[:4]:
+        classes_txt = ' — '.join(g['classes']) if g['classes'] else ''
+        _add(
+            'ACTIVITY_ATTENDANCE',
+            f"Pointage de présence par {g['user']}",
+            f"{g['count']} appel(s){' — ' + classes_txt if classes_txt else ''}",
+            g['last'],
+        )
+
+    # ── Encaissements (transactions) ───────────────────────────────
+    tx_groups = {}
+    for row in (
+        Transaction.objects.for_school(school)
+        .filter(created_at__gte=since)
+        .select_related('recorded_by')
+        .order_by('-created_at')
+    ):
+        key = row.recorded_by_id
+        if key not in tx_groups:
+            tx_groups[key] = {
+                'user': _user_name({
+                    'first_name': row.recorded_by.first_name,
+                    'last_name': row.recorded_by.last_name,
+                    'username': row.recorded_by.username,
+                }),
+                'count': 0,
+                'total': 0,
+                'last': row.created_at,
+            }
+        g = tx_groups[key]
+        g['count'] += 1
+        g['total'] += float(row.amount or 0)
+    for g in list(tx_groups.values())[:4]:
+        _add(
+            'ACTIVITY_PAYMENT',
+            f"Encaissements par {g['user']}",
+            f"{g['count']} paiement(s) — {g['total']:,.0f} FCFA".replace(',', ' '),
+            g['last'],
+        )
+
+    # ── Bulletins générés (par période) ────────────────────────────
+    bulletins = (
+        Bulletin.objects.for_school(school)
+        .filter(created_at__gte=since)
+        .select_related('periode')
+    )
+    if bulletins.exists():
+        last_b = bulletins.order_by('-created_at').first()
+        per_names = []
+        for b in bulletins.order_by('periode__nom').values('periode__nom').distinct()[:2]:
+            per_names.append(b['periode__nom'])
+        _add(
+            'ACTIVITY_BULLETINS',
+            'Bulletins générés',
+            f"{bulletins.count()} bulletin(s) — {' & '.join(n for n in per_names if n)}",
+            last_b.created_at,
+        )
+
+    # Plus récents d'abord, plafonné
+    items.sort(key=lambda x: x.pop('sort_key'), reverse=True)
+    return items[:limit]
 
 
 def _get_alertes(school, sub_info, creances_data):
@@ -534,6 +750,10 @@ def _get_alertes(school, sub_info, creances_data):
             "id":       n.id,
             "source":   "notification",
         })
+
+    # Journal d'activité récente : qui a fait quoi (notes, présence,
+    # encaissements, bulletins) — visibles même sans être « à lire ».
+    alertes.extend(_get_recent_activity(school))
 
     return sorted(alertes, key=lambda x: x['priority'])
 

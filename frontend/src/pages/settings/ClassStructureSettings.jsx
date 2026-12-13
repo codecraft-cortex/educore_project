@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GraduationCap, Save, CheckCircle, AlertTriangle } from 'lucide-react';
@@ -9,6 +10,7 @@ import {
   offerKey,
 } from '../../services/catalogService';
 import { localizedLabel } from '../../utils/localizedLabel';
+import { InlineLoader } from '../../components/Loading';
 
 const TRACK_ORDER = ['general', 'technical_cap', 'technical_second'];
 
@@ -201,7 +203,7 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
   };
 
   if (loading) {
-    return <p className="p-6 text-sm text-gray-500">{t('common.loading')}</p>;
+    return <div className="p-6"><InlineLoader label={t('common.loading')} /></div>;
   }
 
   return (
@@ -239,7 +241,7 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
           <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
             {t('settings.educationSystem')}
           </label>
-          <select
+          <Select
             value={educationSystem}
             disabled={!isAdmin}
             onChange={(e) => setEducationSystem(e.target.value)}
@@ -249,14 +251,14 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
             <option value="fr">{t('settings.systemFr')}</option>
             <option value="en">{t('settings.systemEn')}</option>
             <option value="bilingual">{t('settings.systemBilingual')}</option>
-          </select>
+          </Select>
         </div>
         {(educationSystem === 'en' || educationSystem === 'bilingual') && (
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
               {t('settings.form4Mode')}
             </label>
-            <select
+            <Select
               value={form4Mode}
               disabled={!isAdmin}
               onChange={(e) => setForm4Mode(e.target.value)}
@@ -265,7 +267,7 @@ const ClassStructureSettings = ({ isAdmin, currentYear }) => {
               <option value="">{t('common.select')}</option>
               <option value="groups">{t('settings.form4Groups')}</option>
               <option value="stream">{t('settings.form4Stream')}</option>
-            </select>
+            </Select>
           </div>
         )}
         <div>

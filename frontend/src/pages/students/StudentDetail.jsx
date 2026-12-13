@@ -1,8 +1,10 @@
+import Select from '../../components/Select';
 import React, { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Edit, Phone, Calendar, CreditCard, AlertCircle } from 'lucide-react';
-import { fetchStudentDetail } from '../../services/studentService';
+import { ArrowLeft, Edit, Phone, Calendar, CreditCard, AlertCircle, ArrowRightLeft, Save, Loader2, X, CheckCircle } from 'lucide-react';
+import { fetchStudentDetail, updateStudent } from '../../services/studentService';
+import { fetchClassesList } from '../../services/classesService';
 import api from '../../services/api';
 import {
   fetchPortalLinkStatus,
@@ -39,6 +41,54 @@ const StudentDetail = () => {
   const [inviteResult, setInviteResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Quick class/stream switcher
+  const [isSwitchingClass, setIsSwitchingClass] = useState(false);
+  const [schoolClasses, setSchoolClasses] = useState([]);
+  const [targetClassId, setTargetClassId] = useState('');
+  const [savingClass, setSavingClass] = useState(false);
+  const [classSwitchMsg, setClassSwitchMsg] = useState('');
+  const [classSwitchErr, setClassSwitchErr] = useState('');
+
+  const openClassSwitcher = async () => {
+    setIsSwitchingClass((v) => !v);
+    setClassSwitchErr('');
+    if (schoolClasses.length === 0) {
+      try {
+        const data = await fetchClassesList({ active: true });
+        setSchoolClasses(Array.isArray(data) ? data : data?.results || []);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  const handleQuickClassSwitch = async () => {
+    if (!targetClassId || !student?.id) return;
+    setSavingClass(true);
+    setClassSwitchErr('');
+    setClassSwitchMsg('');
+    try {
+      const updated = await updateStudent(student.id, { classe: Number(targetClassId) });
+      const chosen = schoolClasses.find((c) => String(c.id) === String(targetClassId));
+      setStudent((prev) => ({
+        ...prev,
+        ...(updated || {}),
+        classe: Number(targetClassId),
+        classe_nom: updated?.classe_nom || chosen?.nom || prev.classe_nom,
+        niveau_nom: updated?.niveau_nom || chosen?.niveau_nom || prev.niveau_nom,
+        pending_orientation: null,
+      }));
+      setIsSwitchingClass(false);
+      setTargetClassId('');
+      setClassSwitchMsg(t('finances.classSwitchSuccess', 'Classe mise à jour avec succès'));
+      setTimeout(() => setClassSwitchMsg(''), 4000);
+    } catch (err) {
+      setClassSwitchErr(err.response?.data?.detail || err.message || t('errors.generic'));
+    } finally {
+      setSavingClass(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -249,9 +299,88 @@ const StudentDetail = () => {
                   {student.prenom} {student.nom}
                 </h2>
                 <p className="text-sm text-gray-500 mt-1">
-                  {student.classe_nom || t('common.withoutClass')}
-                  {student.niveau_nom ? ` · ${student.niveau_nom}` : ''}
+                  {student.pending_orientation ? (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                      ⏳ {t('finances.pendingOrientationBadge', {
+                        level: student.pending_orientation.target_level_label || '',
+                        defaultValue: `Admis en ${student.pending_orientation.target_level_label || 'classe sup.'} · Choix de classe requis`,
+                      })}
+                    </span>
+                  ) : (
+                    <>
+                      {student.classe_nom || t('common.withoutClass')}
+                      {student.niveau_nom ? ` · ${student.niveau_nom}` : ''}
+                    </>
+                  )}
                 </p>
+                {canManageStudents && (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={openClassSwitcher}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/5 border border-primary/20 text-primary text-xs font-semibold hover:bg-primary/10 transition-colors"
+                    >
+                      <ArrowRightLeft className="w-3.5 h-3.5" />
+                      {t('finances.changeClassStream', 'Changer de classe / filière')}
+                    </button>
+                  </div>
+                )}
+                {isSwitchingClass && (
+                  <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-left space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-700">
+                        {t('finances.quickSwitchClassTitle', 'Réaffecter l’élève vers une autre classe :')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsSwitchingClass(false)}
+                        className="text-slate-400 hover:text-slate-600"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <select
+                      value={targetClassId}
+                      onChange={(e) => setTargetClassId(e.target.value)}
+                      disabled={savingClass}
+                      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white text-slate-800 focus:ring-primary focus:border-primary"
+                    >
+                      <option value="">{t('finances.selectTargetClass', '-- Sélectionner une classe cible --')}</option>
+                      {schoolClasses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.nom} {c.code && c.code !== c.nom ? `(${c.code})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {classSwitchErr && (
+                      <p className="text-xs text-red-600">{classSwitchErr}</p>
+                    )}
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsSwitchingClass(false)}
+                        className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-600 bg-slate-200/70 hover:bg-slate-200"
+                      >
+                        {t('common.cancel', 'Annuler')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!targetClassId || savingClass}
+                        onClick={handleQuickClassSwitch}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-primary text-white hover:bg-primary-hover disabled:opacity-50"
+                      >
+                        {savingClass ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                        {t('common.save', 'Enregistrer')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {classSwitchMsg && (
+                  <div className="mt-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium inline-flex items-center gap-1.5">
+                    <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{classSwitchMsg}</span>
+                  </div>
+                )}
                 <span className="inline-block mt-3 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">
                   {getStatusLabel(student.status)}
                 </span>
@@ -385,7 +514,7 @@ const StudentDetail = () => {
                 <label className="block text-xs text-gray-600" htmlFor="portal-user">
                   {t('portal.selectUser')}
                 </label>
-                <select
+                <Select
                   id="portal-user"
                   value={linkUserId}
                   onChange={(e) => setLinkUserId(e.target.value)}
@@ -397,15 +526,15 @@ const StudentDetail = () => {
                       {u.username} ({u.first_name} {u.last_name})
                     </option>
                   ))}
-                </select>
-                <select
+                </Select>
+                <Select
                   value={linkRole}
                   onChange={(e) => setLinkRole(e.target.value)}
                   className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
                 >
                   <option value="student">{t('roles.student')}</option>
                   <option value="parent">{t('roles.parent')}</option>
-                </select>
+                </Select>
                 <button
                   type="submit"
                   disabled={portalBusy || !linkUserId}

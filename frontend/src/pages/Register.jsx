@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Eye, EyeOff } from 'lucide-react';
 import logo from '../assets/EduCore_Logo_Transparent.png';
-import registerBg from '../assets/SCHOOLE-MANAGEMENT-SYSTEM.png';
+import registerBg from '../assets/highschool-hero.jpg';
 import LanguageSelector from '../components/LanguageSelector';
 import MorphingIcon from '../components/MorphingIcon';
 import PhoneField from '../components/PhoneField';
@@ -13,11 +13,11 @@ import SwooshNavBar from '../components/SwooshNavBar';
 import { MarketingNavLinks } from '../components/MarketingShell';
 import { getClassicRow, SANDBOX_PRICE, SIGNUP_DURATIONS } from '../data/currencies';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
+import api from '../services/api';
 import { registerSchool } from '../services/authService';
+import '../public-theme.css';
 import './Register.css';
 import './marketing/MarketingPages.css';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
 
 function Register() {
   const { t } = useTranslation();
@@ -42,6 +42,7 @@ function Register() {
   const [sandboxAvailable, setSandboxAvailable] = useState(
     Boolean(import.meta.env.DEV) || wantSandbox,
   );
+  const [earlyAvailable, setEarlyAvailable] = useState(true);
   const [durationMonths, setDurationMonths] = useState(
     wantEarlyPromo ? 12 : initialMonths,
   );
@@ -61,12 +62,12 @@ function Register() {
   const [referrerName, setReferrerName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const [honeypot, setHoneypot] = useState('');
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_URL}/schools/pricing/`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((json) => {
+    api.get('/schools/pricing/')
+      .then(({ data: json }) => {
         if (cancelled) return;
         const enabled = Boolean(
           json?.sandbox?.signup_available
@@ -75,6 +76,13 @@ function Register() {
         setSandboxAvailable(enabled);
         if (!enabled) {
           setOffer((curr) => (curr === 'sandbox' ? 'classic' : curr));
+        }
+        const promoSlotsAvail = Boolean(
+          json?.early_adopter?.available && (json?.early_adopter?.remaining_slots ?? 0) > 0,
+        );
+        setEarlyAvailable(promoSlotsAvail);
+        if (!promoSlotsAvail) {
+          setEarlyPromo(false);
         }
       })
       .catch(() => {});
@@ -94,12 +102,11 @@ function Register() {
     setReferralStatus('checking');
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => {
-      fetch(
-        `${API_URL}/schools/referral/validate/?code=${encodeURIComponent(code)}`,
-        { signal: ctrl.signal },
-      )
-        .then((r) => (r.ok ? r.json() : Promise.reject()))
-        .then((json) => {
+      api.get('/schools/referral/validate/', {
+        params: { code },
+        signal: ctrl.signal,
+      })
+        .then(({ data: json }) => {
           if (json.valid) {
             setReferralStatus('ok');
             setReferrerName(json.referrer_name || '');
@@ -109,7 +116,7 @@ function Register() {
           }
         })
         .catch((err) => {
-          if (err?.name === 'AbortError') return;
+          if (err?.name === 'AbortError' || err?.name === 'CanceledError') return;
           setReferralStatus(null);
           setReferrerName('');
         });
@@ -123,10 +130,10 @@ function Register() {
 
   const isSandbox = offer === 'sandbox';
   const row = getClassicRow(durationMonths);
-  const payAmount = isSandbox
+    const payAmount = isSandbox
     ? SANDBOX_PRICE
-    : earlyPromo && durationMonths === 12
-      ? 100_000
+    : earlyAvailable && earlyPromo && durationMonths === 12
+      ? 70_000
       : row.price;
   const emailTrim = email.trim();
   const emailLooksValid =
@@ -144,7 +151,7 @@ function Register() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || honeypot) return;
     setSubmitting(true);
     setFormError('');
     try {
@@ -161,9 +168,10 @@ function Register() {
         referral_code: referralCode.trim().toUpperCase(),
         password,
         password2,
-        early_promo: !isSandbox && earlyPromo && durationMonths === 12,
+        security_trap_hp: honeypot,
+        early_promo: !isSandbox && earlyAvailable && earlyPromo && durationMonths === 12,
         plan_id:
-          !isSandbox && earlyPromo && durationMonths === 12
+          !isSandbox && earlyAvailable && earlyPromo && durationMonths === 12
             ? 'classic_12_promo'
             : undefined,
       });
@@ -176,6 +184,8 @@ function Register() {
             phone: phone.trim(),
             plan: data.plan,
             duration_months: data.duration_months,
+            // True = checkout existant repris (même e-mail, retry réseau)
+            resumed: Boolean(data.resumed),
           },
         });
         return;
@@ -205,52 +215,68 @@ function Register() {
 
   return (
     <div
-      className="rg"
+      className="rg pub-root"
       style={{ '--rg-bg-image': `url(${registerBg})` }}
     >
       <div className="rg-orb rg-orb-1" aria-hidden="true" />
       <div className="rg-orb rg-orb-2" aria-hidden="true" />
 
-      <SwooshNavBar className="rg-top">
-        <Link to="/" className="rg-brand">
-          <img src={logo} alt="EduCore" width={196} height={56} />
-        </Link>
-        <MarketingNavLinks />
-        <div className="rg-top-actions">
-          <LanguageSelector
-            compact
-            value={languageCode}
-            onChange={setLanguage}
-            label={t('common.language')}
-          />
-          <Link to="/login" className="rg-login">
-            {t('common.login')}
+      {/* ── Bandeau encre : navigation + accroche ── */}
+      <div className="rg-band">
+        <SwooshNavBar className="rg-top">
+          <Link to="/" className="rg-brand">
+            <img src={logo} alt="EduCore" width={196} height={56} />
           </Link>
-        </div>
-      </SwooshNavBar>
+          <MarketingNavLinks />
+          <div className="rg-top-actions">
+            <LanguageSelector
+              compact
+              value={languageCode}
+              onChange={setLanguage}
+              label={t('common.language')}
+            />
+            <Link to="/login" className="rg-login">
+              {t('common.login')}
+            </Link>
+          </div>
+        </SwooshNavBar>
 
-      <main className="rg-main">
         <motion.div
           className="rg-intro"
           initial={reduced ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4 }}
         >
-          <h1 className="rg-title">{t('register.title')}</h1>
+          <p className="rg-kicker">{t('register.kicker')}</p>
+          <h1 className="rg-title">
+            {t('register.title')}
+            <span className="rg-title-slab" aria-hidden="true" />
+          </h1>
           <p className="rg-lede">{t('register.lede')}</p>
         </motion.div>
+      </div>
 
+      <main className="rg-main">
         <PricingSelector
           className="rg-pricing"
           selectedMonths={durationMonths}
           onSelectMonths={(months) => {
             setDurationMonths(months);
-            if (months !== 12) setEarlyPromo(false);
+            if (months === 12 && wantEarlyPromo && earlyAvailable) setEarlyPromo(true);
+            else if (months !== 12) setEarlyPromo(false);
           }}
           offer={offer}
           onOfferChange={setOffer}
           showSandbox={sandboxAvailable}
           isFirstSubscription={!isSandbox}
+          annualPromoPrice={earlyAvailable && earlyPromo && durationMonths === 12 ? 70_000 : null}
+          promoLabel={
+            earlyAvailable && earlyPromo && durationMonths === 12
+              ? t('register.earlyBirdPromoLabel', {
+                  defaultValue: 'Offre spéciale 20 premières écoles — 70 000 FCFA pour 12 mois',
+                })
+              : null
+          }
         />
 
         <form className="rg-form" onSubmit={handleSubmit}>
@@ -444,12 +470,35 @@ function Register() {
             </span>
           </label>
 
+          {/* Honeypot anti-spam invisible aux humains */}
+          <div style={{ position: 'absolute', opacity: 0, zIndex: -1, pointerEvents: 'none', height: 0, overflow: 'hidden' }} aria-hidden="true">
+            <input
+              type="text"
+              name="security_trap_hp"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+              tabIndex={-1}
+              autoComplete="off"
+            />
+          </div>
+
           <button type="submit" className="rg-submit" disabled={!canSubmit}>
             {submitting
               ? t('register.submitting')
               : t('register.payAmount', { amount: formatFcfa(payAmount) })}
             <MorphingIcon name="arrow" size={20} color="currentColor" />
           </button>
+
+          <p className="rg-terms-notice" style={{ fontSize: '0.8125rem', color: '#64748b', textAlign: 'center', margin: '0.75rem 0' }}>
+            En créant votre établissement, vous acceptez nos{' '}
+            <Link to="/terms" target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>
+              Conditions Générales (CGU)
+            </Link>{' '}
+            et notre{' '}
+            <Link to="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>
+              Politique de Confidentialité
+            </Link>.
+          </p>
 
           <p className="rg-alt">
             {t('register.orEmail')}{' '}

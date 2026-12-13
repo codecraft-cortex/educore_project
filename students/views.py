@@ -2,10 +2,13 @@
 EduCore – Vues Students complètes
 """
 import logging
+from decimal import Decimal, InvalidOperation
+from django.db import IntegrityError
 from django.http import FileResponse, HttpResponse
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework.views import APIView
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework import status
@@ -16,7 +19,7 @@ from core.permissions import (
     AdminWriteTeacherReadMixin, AdminWriteAttendanceReadMixin, IsAdminOrTeacher,
     IsSameSchool, IsStaffReader,
 )
-from core.security import capped_search
+from core.security import capped_search, safe_int
 from core.serializers import ImportExcelFileSerializer
 from schools.academic_year import resolve_current_year
 from .models import (
@@ -61,6 +64,14 @@ class NiveauListCreateView(AdminWriteTeacherReadMixin, APIView):
     def post(self, request):
         s = NiveauSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
+        nom = (s.validated_data.get('nom') or '').strip()
+        if Niveau.objects.for_school(request.school).filter(
+                nom__iexact=nom,
+        ).exists():
+            return Response(
+                {"error": f"Un niveau « {nom} » existe déjà pour votre école."},
+                status=400,
+            )
         s.save(school=request.school)
         return Response(s.data, status=201)
 
@@ -109,6 +120,16 @@ class SerieListCreateView(AdminWriteTeacherReadMixin, APIView):
     def post(self, request):
         s = SerieSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
+        nom = (s.validated_data.get('nom') or '').strip()
+        niveau = s.validated_data.get('niveau')
+        exists = Serie.objects.for_school(request.school).filter(nom__iexact=nom)
+        if niveau:
+            exists = exists.filter(niveau=niveau)
+        if exists.exists():
+            return Response(
+                {"error": f"Une série « {nom} » existe déjà pour cette catégorie."},
+                status=400,
+            )
         s.save(school=request.school)
         return Response(s.data, status=201)
 
@@ -160,6 +181,7 @@ class ClassCatalogView(APIView):
         return Response({
             'education_system': request.school.education_system or '',
             'form4_mode': request.school.form4_mode or '',
+            'class_group_naming': request.school.class_group_naming or 'mixed',
             'current_year': request.school.current_year,
             'levels': serialize_catalog(request.school),
         })
@@ -181,6 +203,7 @@ class SchoolClassOffersView(APIView):
             'annee_scolaire': year,
             'education_system': request.school.education_system or '',
             'form4_mode': request.school.form4_mode or '',
+            'class_group_naming': request.school.class_group_naming or 'mixed',
             'offers': list_offers(request.school, year),
         })
 
@@ -231,7 +254,27 @@ class ClasseListCreateView(AdminWriteAttendanceReadMixin, APIView):
     def post(self, request):
         s = ClasseSerializer(data=request.data, context={'request': request})
         if not s.is_valid(): return Response(s.errors, status=400)
-        s.save(school=request.school)
+        nom = (s.validated_data.get('nom') or '').strip()
+        if Classe.objects.for_school(request.school).filter(
+                nom__iexact=nom,
+        ).exists():
+            return Response(
+                {"error": (
+                    f"Une classe « {nom} » existe déjà dans votre école. "
+                    "Un nom de classe doit être unique (ex. « 6ème A », « 6ème B »)."
+                )},
+                status=400,
+            )
+        try:
+            s.save(school=request.school)
+        except IntegrityError:
+            return Response(
+                {"error": (
+                    "Une classe portant ce nom existe déjà dans votre école. "
+                    "Choisissez un autre nom."
+                )},
+                status=400,
+            )
         return Response(s.data, status=201)
 
 
@@ -353,6 +396,55 @@ class ClasseSubjectsView(APIView):
         classe = self._classe(pk, request.school)
         if not classe:
             return Response({"error": "Classe introuvable."}, status=404)
+
+        # ── Matières « libres » : l'école crée ses propres matières ──
+        # Scope strictement tenant : Matiere(school, classe, nom). Le catalogue
+        # n'est nécessaire que pour les suggestions officielles, jamais pour
+        # créer : une école a le plein pouvoir sur SES classes.
+        custom_subjects = request.data.get('custom_subjects')
+        if isinstance(custom_subjects, list) and custom_subjects:
+            created_ids = []
+            errors = []
+            for item in custom_subjects:
+                nom = (item.get('nom') or '').strip()
+                if not nom:
+                    errors.append("Le nom de la matière est requis.")
+                    continue
+                if Matiere.objects.for_school(request.school).filter(
+                        classe=classe, nom__iexact=nom, is_active=True,
+                ).exists():
+                    errors.append(f"La matière « {nom} » existe déjà pour cette classe.")
+                    continue
+                try:
+                    coefficient = Decimal(str(item.get('coefficient') or '1.00'))
+                except (InvalidOperation, TypeError, ValueError):
+                    coefficient = Decimal('1.00')
+                try:
+                    taux = Decimal(str(item['taux_horaire']))
+                except (KeyError, InvalidOperation, TypeError, ValueError):
+                    taux = None
+                matiere = Matiere.objects.create(
+                    school=request.school, classe=classe, nom=nom,
+                    coefficient=coefficient, taux_horaire=taux, is_active=True,
+                )
+                created_ids.append(matiere.id)
+            matieres = Matiere.objects.for_school(request.school).filter(
+                classe=classe, is_active=True,
+            ).select_related('enseignant', 'catalog_subject', 'classe').prefetch_related('enseignants')
+            payload = {
+                'created_ids': created_ids,
+                'matieres': MatiereSerializer(
+                    matieres, many=True, context={'request': request}
+                ).data,
+                'suggestions': suggested_subjects_for_classe(request.school, classe),
+            }
+            if errors:
+                payload['warnings'] = errors
+            status = 201 if created_ids else 400
+            if errors and not created_ids:
+                payload = {'error': ' '.join(errors), **payload}
+            return Response(payload, status=status)
+
         apply_suggested = bool(request.data.get('apply_suggested'))
         subject_ids = request.data.get('subject_ids')
         try:
@@ -504,18 +596,20 @@ class StudentListCreateView(AdminWriteAttendanceReadMixin, APIView):
     permission_classes = [IsAuthenticated, IsAttendanceStaff]
 
     def get(self, request):
-        from datetime import date
-
         from finances.services.pension import (
             build_payments_map,
             core_payable_fees,
             filter_student_ids_by_payment,
-            student_payment_snapshot,
+            student_payment_snapshots,
         )
 
         qs = Student.objects.for_school(request.school).select_related('classe', 'classe__niveau')
-        if request.query_params.get('classe'):
-            qs = qs.filter(classe_id=request.query_params['classe'])
+        classe_param = request.query_params.get('classe')
+        pending_param = (request.query_params.get('pending_orientation') or '').strip().lower()
+        if pending_param in ('1', 'true', 'yes') or classe_param == '__pending__':
+            qs = qs.filter(classe__isnull=True)
+        elif classe_param:
+            qs = qs.filter(classe_id=classe_param)
         if request.query_params.get('niveau'):
             qs = qs.filter(classe__niveau_id=request.query_params['niveau'])
         if request.query_params.get('status'):
@@ -524,7 +618,29 @@ class StudentListCreateView(AdminWriteAttendanceReadMixin, APIView):
         qs = qs.filter(is_active=is_active.lower() == 'true')
         s = capped_search(request.query_params.get('search'))
         if s:
-            qs = qs.filter(Q(nom__icontains=s) | Q(prenom__icontains=s) | Q(matricule__icontains=s))
+            from django.db.models import CharField, Value
+            from django.db.models.functions import Concat
+            words = s.strip().split()
+            qs = qs.annotate(
+                _fn_np=Concat('nom', Value(' '), 'prenom', output_field=CharField()),
+                _fn_pn=Concat('prenom', Value(' '), 'nom', output_field=CharField()),
+            )
+            try:
+                qs.filter(nom__unaccent__icontains='test').exists()
+                lookup = '__unaccent__icontains'
+            except Exception:
+                lookup = '__icontains'
+
+            q_search = Q()
+            for w in words:
+                q_search &= (
+                    Q(**{f'nom{lookup}': w})
+                    | Q(**{f'prenom{lookup}': w})
+                    | Q(matricule__icontains=w)
+                    | Q(**{f'_fn_np{lookup}': w})
+                    | Q(**{f'_fn_pn{lookup}': w})
+                )
+            qs = qs.filter(q_search)
 
         payment_filter = (
             request.query_params.get('payment_filter')
@@ -535,8 +651,8 @@ class StudentListCreateView(AdminWriteAttendanceReadMixin, APIView):
             matched_ids = filter_student_ids_by_payment(request.school, qs, payment_filter)
             qs = qs.filter(id__in=matched_ids or [])
 
-        page = int(request.query_params.get('page', 1))
-        page_size = int(request.query_params.get('page_size', 25))
+        page = safe_int(request.query_params.get('page', 1), default=1, min_val=1, max_val=10000)
+        page_size = safe_int(request.query_params.get('page_size', 25), default=25, min_val=1, max_val=500)
         total = qs.count()
         start = (page - 1) * page_size
         page_qs = list(qs[start:start + page_size])
@@ -546,13 +662,9 @@ class StudentListCreateView(AdminWriteAttendanceReadMixin, APIView):
             request.school,
             student_ids=[st.id for st in page_qs],
         )
-        today = date.today()
-        snapshots = {
-            st.id: student_payment_snapshot(
-                request.school, st, fees=fees, payments_map=payments_map, today=today,
-            )
-            for st in page_qs
-        }
+        snapshots = student_payment_snapshots(
+            request.school, page_qs, fees=fees, payments_map=payments_map,
+        )
 
         return Response({
             'count': total, 'page': page,
@@ -895,11 +1007,10 @@ class ExportStudentsView(APIView):
             qs = qs.filter(id__in=matched_ids or [])
 
         # Annoter le statut paiement pour la colonne export
-        from datetime import date
         from finances.services.pension import (
             build_payments_map,
             core_payable_fees,
-            student_payment_snapshot,
+            student_payment_snapshots,
         )
         students_list = list(qs)
         fees = core_payable_fees(request.school)
@@ -907,13 +1018,9 @@ class ExportStudentsView(APIView):
             request.school,
             student_ids=[st.id for st in students_list],
         )
-        today = date.today()
-        payment_snapshots = {
-            st.id: student_payment_snapshot(
-                request.school, st, fees=fees, payments_map=payments_map, today=today,
-            )
-            for st in students_list
-        }
+        payment_snapshots = student_payment_snapshots(
+            request.school, students_list, fees=fees, payments_map=payments_map,
+        )
         for st in students_list:
             st._export_payment_status = payment_snapshots[st.id]['status']
             st._export_is_debtor = payment_snapshots[st.id]['is_debtor']
@@ -955,10 +1062,10 @@ class ExportStudentsView(APIView):
                 payload = exporter(students_list, school=request.school, request=request)
             else:
                 payload = exporter(students_list)
-        except Exception as exc:
+        except Exception:
             logger.exception('Export élèves échoué (%s)', fmt)
             return Response(
-                {"error": f"Erreur lors de l'exportation : {exc}"},
+                {"error": "Erreur lors de la génération de l'export."},
                 status=500,
             )
         response = HttpResponse(payload, content_type=content_type)
@@ -1120,6 +1227,13 @@ class BulkNoteView(APIView):
         if periode.is_closed:
             return Response({"error": "Cette période est clôturée."}, status=400)
 
+        from students.archives import assert_periode_writable
+
+        try:
+            assert_periode_writable(request.school, periode)
+        except PermissionDenied as exc:
+            return Response({"error": exc.detail if hasattr(exc, 'detail') else str(exc)}, status=403)
+
         saved, errors = [], []
         for item in s.validated_data['notes']:
             try:
@@ -1209,11 +1323,21 @@ class BulletinListView(APIView):
 
 
 class GenerateBulletinView(APIView):
-    """Génère les bulletins pour toute une classe et une période."""
-    permission_classes = [IsAuthenticated, IsAdminOrTeacher]
+    """Génère les bulletins pour toute une classe et une période.
+
+    Réservé à l'admin de l'école (proviseur / censeur) ou au professeur
+    principal assigné à la classe.
+    """
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        from core.permissions import _role_allowed, user_belongs_to_request_school
         from students.period_structure import is_periode_emise
+
+        if not getattr(request, 'school', None):
+            return Response({"error": "École introuvable pour ce compte."}, status=400)
+        if not user_belongs_to_request_school(request.user, request):
+            return Response({"error": "Accès refusé : vous n'appartenez pas à cette école."}, status=403)
 
         classe_id  = request.data.get('classe_id')
         periode_id = request.data.get('periode_id')
@@ -1227,21 +1351,12 @@ class GenerateBulletinView(APIView):
         except (Classe.DoesNotExist, PeriodeEvaluation.DoesNotExist):
             return Response({"error": "Classe ou période introuvable."}, status=404)
 
-        # Enseignant : uniquement ses classes (titulaire ou matières assignées)
-        role = getattr(request, 'school_role', None) or getattr(request.user, 'role', None)
-        if role == 'teacher' and not request.user.is_superuser:
-            teaches = (
-                Matiere.objects.for_school(request.school)
-                .filter(classe=classe)
-                .filter(Q(enseignant=request.user) | Q(enseignants=request.user))
-                .exists()
-            )
-            is_titulaire = classe.titulaire_id == request.user.id
-            if not teaches and not is_titulaire:
-                return Response(
-                    {"error": "Vous ne pouvez générer les bulletins que pour vos classes."},
-                    status=403,
-                )
+        is_admin = _role_allowed(request, request.user, ('admin',))
+        is_titulaire = (classe.titulaire_id == request.user.id)
+        if not (is_admin or is_titulaire):
+            return Response({
+                "error": "Seul un administrateur ou le professeur principal assigné à cette classe peut générer les bulletins."
+            }, status=403)
 
         if not is_periode_emise(request.school, periode):
             mode_label = request.school.get_mode_bulletin_display()
@@ -1251,6 +1366,13 @@ class GenerateBulletinView(APIView):
                     f"« {mode_label} »."
                 ),
             }, status=400)
+
+        from students.archives import assert_periode_writable
+
+        try:
+            assert_periode_writable(request.school, periode)
+        except PermissionDenied as exc:
+            return Response({"error": exc.detail if hasattr(exc, 'detail') else str(exc)}, status=403)
 
         from students.services import sync_bulletin_absences
 
@@ -1300,10 +1422,12 @@ class DownloadBulletinView(APIView):
         except Bulletin.DoesNotExist:
             return Response({"error": "Bulletin introuvable."}, status=404)
 
-        pdf_bytes = generate_bulletin_pdf(bulletin)
+        lang = request.query_params.get('lang')
+        pdf_bytes = generate_bulletin_pdf(bulletin, lang=lang)
+        lang_suffix = f"_{lang.lower()}" if lang in ('fr', 'en') else ""
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = (
-            f'attachment; filename="bulletin_{bulletin.student.matricule}_{bulletin.periode.nom}.pdf"'
+            f'attachment; filename="bulletin_{bulletin.student.matricule}_{bulletin.periode.nom}{lang_suffix}.pdf"'
         )
         return response
 
@@ -1322,6 +1446,20 @@ class BulkDownloadBulletinsView(APIView):
                 {"error": "classe_id et periode_id sont requis."},
                 status=400,
             )
+
+        if str(request.query_params.get('async') or '') in ('1', 'true', 'True'):
+            try:
+                from edupro.tasks import bulk_bulletins_pdf_task
+                async_result = bulk_bulletins_pdf_task.delay(
+                    request.school.id, int(classe_id), int(periode_id),
+                )
+                return Response(
+                    {'task_id': async_result.id, 'status': 'queued'},
+                    status=202,
+                )
+            except Exception:
+                # Celery indisponible → génération synchrone
+                pass
 
         try:
             classe = Classe.objects.for_school(request.school).get(pk=classe_id)
@@ -1345,18 +1483,21 @@ class BulkDownloadBulletinsView(APIView):
                 status=404,
             )
 
-        chunks = [generate_bulletin_pdf(b) for b in bulletins]
+        lang = request.query_params.get('lang')
+        chunks = [generate_bulletin_pdf(b, lang=lang) for b in bulletins]
         try:
             pdf_bytes = merge_pdf_bytes(chunks)
         except Exception as exc:
+            logger.exception("Échec de la fusion PDF des bulletins: %s", exc)
             return Response(
-                {"error": f"Échec de la fusion PDF : {exc}"},
+                {"error": "Échec lors de la génération du fichier PDF groupé."},
                 status=500,
             )
 
         safe_classe = (classe.nom or 'classe').replace(' ', '_')
         safe_periode = (periode.nom or 'periode').replace(' ', '_')
-        filename = f"bulletins_{safe_classe}_{safe_periode}.pdf"
+        lang_suffix = f"_{lang.lower()}" if lang in ('fr', 'en') else ""
+        filename = f"bulletins_{safe_classe}_{safe_periode}{lang_suffix}.pdf"
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
@@ -1405,8 +1546,11 @@ class HonorRollEligibleView(APIView):
         classe_id = request.query_params.get('classe_id') or request.query_params.get('classe')
         periode_id = request.query_params.get('periode_id') or request.query_params.get('periode')
         criterion = request.query_params.get('criterion', HonorRollAward.CRITERION_TOP_N)
-        top_n = int(request.query_params.get('top_n', 5))
-        min_average = Decimal(str(request.query_params.get('min_average', '12')))
+        top_n = safe_int(request.query_params.get('top_n', 5), default=5, min_val=1, max_val=50)
+        try:
+            min_average = Decimal(str(request.query_params.get('min_average', '12')))
+        except (InvalidOperation, TypeError, ValueError):
+            return Response({"error": "min_average invalide."}, status=400)
 
         if not classe_id or not periode_id:
             return Response({"error": msgs['need_ids']}, status=400)
@@ -1465,11 +1609,17 @@ class HonorRollEligibleView(APIView):
 
 class HonorRollIssueView(APIView):
     """Émet les certificats de tableau d'honneur pour les élèves éligibles."""
-    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        from core.permissions import _role_allowed, user_belongs_to_request_school
         from students.honor_roll import issue_honor_roll_awards
         from schools.document_i18n import honor_roll_api_messages, is_document_english
+
+        if not getattr(request, 'school', None):
+            return Response({"error": "École introuvable pour ce compte."}, status=400)
+        if not user_belongs_to_request_school(request.user, request):
+            return Response({"error": "Accès refusé : vous n'appartenez pas à cette école."}, status=403)
 
         msgs = honor_roll_api_messages(is_document_english(request.school))
         serializer = HonorRollIssueSerializer(data=request.data)
@@ -1482,6 +1632,20 @@ class HonorRollIssueView(APIView):
             periode = PeriodeEvaluation.objects.for_school(request.school).get(pk=data['periode_id'])
         except (Classe.DoesNotExist, PeriodeEvaluation.DoesNotExist):
             return Response({"error": msgs['not_found']}, status=404)
+
+        is_admin = _role_allowed(request, request.user, ('admin',))
+        is_titulaire = (classe.titulaire_id == request.user.id)
+        if not (is_admin or is_titulaire):
+            return Response({
+                "error": "Seul un administrateur ou le professeur principal assigné à cette classe peut émettre les tableaux d'honneur."
+            }, status=403)
+
+        from students.archives import assert_periode_writable
+
+        try:
+            assert_periode_writable(request.school, periode)
+        except PermissionDenied as exc:
+            return Response({"error": exc.detail if hasattr(exc, 'detail') else str(exc)}, status=403)
 
         try:
             awards = issue_honor_roll_awards(
@@ -1525,13 +1689,27 @@ class HonorRollListView(APIView):
 
 class HonorRollDetailView(APIView):
     """DELETE : révoquer un certificat émis."""
-    permission_classes = [IsAuthenticated, IsSchoolAdmin]
+    permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
+        from core.permissions import _role_allowed, user_belongs_to_request_school
+        if not getattr(request, 'school', None):
+            return Response({"error": "École introuvable pour ce compte."}, status=400)
+        if not user_belongs_to_request_school(request.user, request):
+            return Response({"error": "Accès refusé : vous n'appartenez pas à cette école."}, status=403)
+
         try:
-            award = HonorRollAward.objects.for_school(request.school).get(pk=pk)
+            award = HonorRollAward.objects.for_school(request.school).select_related('classe').get(pk=pk)
         except HonorRollAward.DoesNotExist:
             return Response({"error": "Certificat introuvable."}, status=404)
+
+        is_admin = _role_allowed(request, request.user, ('admin',))
+        is_titulaire = (award.classe.titulaire_id == request.user.id)
+        if not (is_admin or is_titulaire):
+            return Response({
+                "error": "Seul un administrateur ou le professeur principal assigné à cette classe peut révoquer ce tableau d'honneur."
+            }, status=403)
+
         award.delete()
         return Response(status=204)
 
@@ -1612,3 +1790,65 @@ class BulkDownloadHonorRollView(APIView):
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
+
+
+# ─────────────────────────────────────────────
+# Passage d'année scolaire (promotion)
+# ─────────────────────────────────────────────
+class PromotionPreviewView(AdminWriteTeacherReadMixin, APIView):
+    """Aperçu des mouvements de fin d'année : promotions + diplômés."""
+
+    def get(self, request):
+        from students.models import Student
+        from students.promotion import build_promotion_plan
+
+        from_year = request.query_params.get('from_year')
+        plan = build_promotion_plan(request.school, from_year)
+        rows = []
+        for row in plan.rows:
+            count = row['student_count']
+            if count == 0:
+                continue
+            rows.append(row)
+        return Response({
+            'from_year': plan.from_year,
+            'to_year': plan.to_year,
+            'ready': plan.ready,
+            'promote_count': plan.promote_count,
+            'graduate_count': plan.graduate_count,
+            'hold_count': plan.hold_count,
+            'missing_targets': plan.missing_targets,
+            'rows': rows,
+            'unassigned_active_students': (
+                Student.objects.for_school(request.school)
+                .filter(is_active=True, status='active', classe__isnull=True)
+                .count()
+            ),
+        })
+
+
+class PromotionApplyView(AdminWriteAttendanceReadMixin, APIView):
+    """Applique la promotion fin d'année (admin)."""
+
+    def post(self, request):
+        from students.promotion import apply_promotion
+
+        exclude = request.data.get('exclude_student_ids') or []
+        if not isinstance(exclude, list):
+            return Response(
+                {"error": "exclude_student_ids doit être une liste d'IDs."},
+                status=400,
+            )
+        class_mappings = request.data.get('class_mappings') or {}
+        student_mappings = request.data.get('student_mappings') or {}
+        try:
+            result = apply_promotion(
+                request.school,
+                from_year=request.data.get('from_year') or None,
+                exclude_student_ids=exclude,
+                class_mappings=class_mappings,
+                student_mappings=student_mappings,
+            )
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=400)
+        return Response(result)

@@ -3,6 +3,7 @@ EduCore – Vues (Views) RH
 """
 from decimal import Decimal, InvalidOperation
 
+from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
@@ -211,12 +212,13 @@ class HeureEnseigneeViewSet(viewsets.ModelViewSet):
         if role == 'teacher':
             qs = qs.filter(enseignant=self.request.user)
         # Filtres mois/année optionnels
+        from core.security import safe_int
         mois = self.request.query_params.get('mois')
         annee = self.request.query_params.get('annee')
         if mois:
-            qs = qs.filter(date__month=int(mois))
+            qs = qs.filter(date__month=safe_int(mois, default=1, min_val=1, max_val=12))
         if annee:
-            qs = qs.filter(date__year=int(annee))
+            qs = qs.filter(date__year=safe_int(annee, default=2026, min_val=2000, max_val=2100))
         return qs
 
     def perform_create(self, serializer):
@@ -229,6 +231,19 @@ class HeureEnseigneeViewSet(viewsets.ModelViewSet):
             annee = int(request.data.get('annee'))
         except (TypeError, ValueError):
             return Response({'error': 'mois et annee sont requis.'}, status=400)
+        # Mois passé : l'EDT est archivé — régénération impossible, mais les
+        # heures déjà comptabilisées restent consultables / ajustables.
+        today = timezone.localdate()
+        if (annee, mois) < (today.year, today.month):
+            return Response(
+                {'error': (
+                    f"Le mois {mois:02d}/{annee} est archivé : la génération "
+                    "des heures depuis l'emploi du temps n'est possible que "
+                    "pour le mois en cours. Les heures déjà comptabilisées "
+                    "restent consultables et ajustables."
+                )},
+                status=400,
+            )
         try:
             result = generate_heures_from_edt(request.school, mois, annee)
         except ValueError as exc:

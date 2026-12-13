@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   LayoutDashboard,
   Users,
@@ -20,23 +20,34 @@ import {
   BookOpen,
   CalendarClock,
   Wallet,
+  Archive,
+  History,
+  Sparkles,
 } from 'lucide-react';
 import logo from '../assets/logo.png';
 import LanguageSelector from '../components/LanguageSelector';
 import { NotificationBell } from '../components/HeaderInbox';
+import SchoolRoleSwitcher from '../components/SchoolRoleSwitcher';
+import { InstallPwaButton } from '../components/InstallPwaButton';
 
 import AccessibilityScale from '../components/AccessibilityScale';
 import AppShellFooter from '../components/AppShellFooter';
 import SwooshNavBar from '../components/SwooshNavBar';
+import OnboardingModal from '../components/onboarding/OnboardingModal';
+import OnboardingBanner from '../components/onboarding/OnboardingBanner';
+import WhatsAppSupportButton from '../components/WhatsAppSupportButton';
+import { useOnboardingStore } from '../stores/useOnboardingStore';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import { displayFirstName } from '../utils/userDisplay';
 import { hydrateOfflineCache } from '../services/db';
+import { homePathForRole, isPortalRole } from '../utils/portal';
 import './MainLayout.css';
 
 /** Prefetch lazy route chunks on hover/focus (faster sidebar nav). */
 const ROUTE_PREFETCH = {
   '/': () => import('../pages/Dashboard'),
   '/students': () => import('../pages/students/StudentsList'),
+  '/archives': () => import('../pages/students/Archives'),
   '/finances': () => import('../pages/finances/FinanceDashboard'),
   '/academics': () => import('../pages/academics/AcademicsDashboard'),
   '/exams': () => import('../pages/exams/ExamsDashboard'),
@@ -53,6 +64,15 @@ function prefetchRoute(path) {
   if (loader) void loader();
 }
 
+/**
+ * Menu morphant hamburger ⇄ croix.
+ *
+ * On anime UNIQUEMENT transform/opacity (règle de perf du projet) sur des
+ * groupes SVG : animer les attributs x1/y1/x2/y2 faisait erreur framer-motion
+ * (« Expected length, undefined ») au démarrage de l'animation.
+ * Chaque trait est déplacé vers le centre puis pivoté — transform-box:
+ * fill-box + origin centre = pivot autour de son propre barycentre.
+ */
 const MorphMenu = ({ isOpen, onClick, openLabel, closeLabel }) => (
   <button
     onClick={onClick}
@@ -60,30 +80,32 @@ const MorphMenu = ({ isOpen, onClick, openLabel, closeLabel }) => (
     aria-label={isOpen ? closeLabel : openLabel}
   >
     <svg width="18" height="18" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      <motion.line
-        x1="2" y1="3.5" x2="12" y2="3.5"
-        stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"
-        animate={isOpen
-          ? { x1: 2, y1: 7, x2: 12, y2: 7, rotate: 45, originX: '50%', originY: '50%' }
-          : { x1: 2, y1: 3.5, x2: 12, y2: 3.5 }
-        }
+      <motion.g
+        style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
+        animate={{
+          y: isOpen ? 3.5 : 0,
+          rotate: isOpen ? 45 : 0,
+        }}
         transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
-      />
-      <motion.line
-        x1="2" y1="7" x2="12" y2="7"
-        stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"
+      >
+        <line x1="2" y1="3.5" x2="12" y2="3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </motion.g>
+      <motion.g
         animate={{ opacity: isOpen ? 0 : 1, scaleX: isOpen ? 0 : 1 }}
         transition={{ duration: 0.2 }}
-      />
-      <motion.line
-        x1="2" y1="10.5" x2="12" y2="10.5"
-        stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"
-        animate={isOpen
-          ? { x1: 2, y1: 7, x2: 12, y2: 7, rotate: -45, originX: '50%', originY: '50%' }
-          : { x1: 2, y1: 10.5, x2: 12, y2: 10.5 }
-        }
+      >
+        <line x1="2" y1="7" x2="12" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </motion.g>
+      <motion.g
+        style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
+        animate={{
+          y: isOpen ? -3.5 : 0,
+          rotate: isOpen ? -45 : 0,
+        }}
         transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
-      />
+      >
+        <line x1="2" y1="10.5" x2="12" y2="10.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </motion.g>
     </svg>
   </button>
 );
@@ -109,6 +131,7 @@ const NavItem = ({ item, isActive, onClick }) => {
       onClick={onClick}
       onMouseEnter={() => prefetchRoute(item.path)}
       onFocus={() => prefetchRoute(item.path)}
+      onTouchStart={() => prefetchRoute(item.path)}
       className={`ml-nav-item ${isActive ? 'active' : ''}`}
       aria-current={isActive ? 'page' : undefined}
     >
@@ -134,6 +157,7 @@ const MainLayout = () => {
   const [scrolled, setScrolled] = useState(false);
   const [switching, setSwitching] = useState(false);
   const location = useLocation();
+  const reduced = useReducedMotion() ?? false;
 
   useEffect(() => {
     if (!activeSchool?.id || !navigator.onLine) return undefined;
@@ -167,6 +191,7 @@ const MainLayout = () => {
   const navItems = [
     { name: t('nav.dashboard'), path: '/dashboard', icon: LayoutDashboard, roles: null },
     { name: t('nav.students'), path: '/students', icon: Users, roles: ['admin', 'teacher', 'surveillant', 'readonly'] },
+    { name: t('nav.archives'), path: '/archives', icon: Archive, roles: ['admin', 'teacher', 'surveillant', 'readonly'] },
     { name: t('nav.classes'), path: '/classes', icon: Building2, roles: ['admin', 'teacher', 'surveillant'] },
     { name: t('nav.attendance'), path: '/academics/attendance', icon: ClipboardCheck, roles: ['admin', 'teacher', 'surveillant'] },
     { name: t('nav.academics'), path: '/academics', icon: GraduationCap, roles: ['admin', 'teacher', 'readonly'] },
@@ -183,6 +208,7 @@ const MainLayout = () => {
   const settingsItems = [
     { name: t('nav.settingsGeneral'), path: '/settings', icon: Settings, roles: ['admin'] },
     { name: t('nav.settingsAdvanced'), path: '/settings/advanced', icon: ShieldCheck, roles: ['admin'] },
+    { name: t('nav.auditLogs', 'Audit & Connexions'), path: '/settings/audit', icon: History, roles: ['admin'] },
   ];
 
   const canSee = (item) => roleMatches(item.roles);
@@ -198,16 +224,21 @@ const MainLayout = () => {
       ? [{ role: activeRole }]
       : [];
 
-  const handleSwitchSchool = async (e) => {
-    const schoolId = Number(e.target.value);
-    if (!schoolId || schoolId === activeSchool?.id) return;
-    const aff = affiliations.find((a) => a.school_id === schoolId);
+  const handleSwitchSchool = async (schoolId) => {
+    const id = Number(schoolId);
+    if (!id || id === activeSchool?.id) return;
+    const aff = affiliations.find((a) => a.school_id === id);
     const nextRole = aff?.roles?.[0]?.role || aff?.role;
     if (!nextRole) return;
     setSwitching(true);
     try {
-      await switchSchool(schoolId, nextRole);
-      window.location.reload();
+      await switchSchool(id, nextRole);
+      const target = homePathForRole(nextRole);
+      if (isPortalRole(nextRole)) {
+        window.location.href = target;
+      } else {
+        window.location.reload();
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -215,13 +246,17 @@ const MainLayout = () => {
     }
   };
 
-  const handleSwitchRole = async (e) => {
-    const next = e.target.value;
+  const handleSwitchRole = async (next) => {
     if (!next || next === activeRole) return;
     setSwitching(true);
     try {
       await switchRole(next);
-      window.location.reload();
+      const target = homePathForRole(next);
+      if (isPortalRole(next)) {
+        window.location.href = target;
+      } else {
+        window.location.reload();
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -239,6 +274,10 @@ const MainLayout = () => {
 
   useEffect(() => {
     setIsSidebarOpen(false);
+    // Reset de lecture : sans ça, on navigue depuis une page scrollée et on
+    // arrive au milieu de la suivante.
+    const main = document.getElementById('ml-main-content');
+    if (main) main.scrollTo({ top: 0, behavior: 'auto' });
   }, [location.pathname]);
 
   useEffect(() => {
@@ -342,6 +381,16 @@ const MainLayout = () => {
             </div>
           </div>
           <div className="ml-sidebar-actions">
+            <button
+              type="button"
+              onClick={() => useOnboardingStore.getState().setIsOpen(true)}
+              className="ml-guide-btn"
+              title={t('common.onboardingGuide', { defaultValue: 'Guide de prise en main' })}
+              aria-label={t('common.onboardingGuide', { defaultValue: 'Guide de prise en main' })}
+            >
+              <Sparkles size={16} aria-hidden="true" />
+              <span>{t('common.guide', { defaultValue: 'Guide & Étapes' })}</span>
+            </button>
             <AccessibilityScale />
             <button onClick={logout} className="ml-logout-btn" aria-label={t('common.logout')}>
               <LogOut size={16} aria-hidden="true" />
@@ -365,6 +414,7 @@ const MainLayout = () => {
             </div>
 
             <div className="ml-header-right">
+              <InstallPwaButton />
               <LanguageSelector
                 compact
                 className="ml-lang"
@@ -372,38 +422,20 @@ const MainLayout = () => {
                 onChange={setLanguage}
                 label={t('common.language')}
               />
-              <NotificationBell autoFetch pollInterval={35000} />
-              {affiliations?.length > 0 && (
-                <label className="ml-school-switch">
-                  <Building2 size={16} aria-hidden="true" />
-                  <select
-                    aria-label={t('nav.switchSchool')}
-                    value={activeSchool?.id || ''}
-                    onChange={handleSwitchSchool}
-                    disabled={switching || affiliations.length < 2}
-                  >
-                    {affiliations.map((a) => (
-                      <option key={a.school_id} value={a.school_id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                  {rolesForActive.length > 1 && (
-                    <select
-                      aria-label={t('nav.switchRole')}
-                      value={activeRole || ''}
-                      onChange={handleSwitchRole}
-                      disabled={switching}
-                    >
-                      {rolesForActive.map((r) => (
-                        <option key={r.role} value={r.role}>
-                          {ROLE_LABELS[r.role] || r.role_display || r.role}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </label>
-              )}
+              <NotificationBell />
+              <SchoolRoleSwitcher
+                affiliations={affiliations || []}
+                activeSchool={activeSchool}
+                activeRole={activeRole}
+                rolesForActive={rolesForActive}
+                roleLabel={roleLabel}
+                roleLabels={ROLE_LABELS}
+                switchLabel={t('nav.switchSchool')}
+                switchRoleLabel={t('nav.switchRole')}
+                onSwitchSchool={handleSwitchSchool}
+                onSwitchRole={handleSwitchRole}
+                switching={switching}
+              />
 
               <div className="ml-header-user">
                 <div className="ml-header-avatar">{initials}</div>
@@ -417,12 +449,27 @@ const MainLayout = () => {
         </div>
 
         <main id="ml-main-content" className="ml-main">
+          <OnboardingBanner effectiveRole={effectiveRole} />
           <div className="ml-main-page">
-            <Outlet />
+            {/* Transition de route : entrée seule (pas d'exit) pour ne jamais
+                retarder la navigation — fade + montée courte, coupée par
+                prefers-reduced-motion. */}
+            <motion.div
+              key={location.pathname}
+              className="ml-page"
+              initial={reduced ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.32, ease: [0.23, 1, 0.32, 1] }}
+            >
+              <Outlet />
+            </motion.div>
           </div>
           <AppShellFooter />
         </main>
       </div>
+
+      <OnboardingModal effectiveRole={effectiveRole} />
+      <WhatsAppSupportButton />
     </div>
   );
 };

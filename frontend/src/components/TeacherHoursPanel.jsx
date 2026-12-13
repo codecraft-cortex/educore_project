@@ -1,3 +1,4 @@
+import Select from './Select';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -288,7 +289,7 @@ export default function TeacherHoursPanel({
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
             value={mois}
             onChange={(e) => setMois(Number(e.target.value))}
             className="px-2 py-1.5 border border-slate-200 rounded-lg text-sm"
@@ -296,7 +297,7 @@ export default function TeacherHoursPanel({
             {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
               <option key={m} value={m}>{m.toString().padStart(2, '0')}</option>
             ))}
-          </select>
+          </Select>
           <input
             type="number"
             value={annee}
@@ -505,7 +506,7 @@ export default function TeacherHoursPanel({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.teacher')}</label>
-              <select
+              <Select
                 required
                 value={addForm.enseignant}
                 onChange={(e) => setAddForm((f) => ({ ...f, enseignant: e.target.value }))}
@@ -519,11 +520,11 @@ export default function TeacherHoursPanel({
                       : u.username}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-500 mb-1">{t('hr.subject')}</label>
-              <select
+              <Select
                 required
                 value={addForm.matiere}
                 onChange={(e) => setAddForm((f) => ({ ...f, matiere: e.target.value }))}
@@ -533,7 +534,7 @@ export default function TeacherHoursPanel({
                 {matieres.map((m) => (
                   <option key={m.id} value={m.id}>{matiereLabel(m)}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-500 mb-1">{t('common.date')}</label>

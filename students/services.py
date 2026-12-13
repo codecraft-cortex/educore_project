@@ -465,19 +465,20 @@ def export_students_to_word(students_qs, school_name='', school=None, request=No
 # ─────────────────────────────────────────────
 # Génération Bulletin PDF
 # ─────────────────────────────────────────────
-def generate_bulletin_pdf(bulletin):
+def generate_bulletin_pdf(bulletin, lang=None):
     """Génère un bulletin scolaire PDF complet. Retourne les bytes du PDF."""
     from students.bulletin_pdf import generate_bulletin_pdf as _generate
-    return _generate(bulletin)
+    return _generate(bulletin, lang=lang)
 
 
 def sync_bulletin_absences(bulletin):
     """
-    Remplit les compteurs d'absences / retards depuis le module attendance
+    Remplit les compteurs d'heures d'absences / retards depuis le module attendance
     pour la fenêtre de la période (si dates renseignées).
+    Cumule les heures manquées toutes matières confondues (somme de `heures`).
     Pour trimestre / annuel : union des fenêtres des séquences enfants.
     """
-    from django.db.models import Count, Q
+    from django.db.models import Count, Q, Sum
     from attendance.models import Attendance
     from students.period_structure import all_sequences, sequences_for_trimestre
 
@@ -510,8 +511,8 @@ def sync_bulletin_absences(bulletin):
         qs = qs.filter(date__lte=date_fin)
 
     counts = qs.aggregate(
-        justifiees=Count('id', filter=Q(status='excused')),
-        injustifiees=Count('id', filter=Q(status='absent')),
+        justifiees=Sum('heures', filter=Q(status='excused')),
+        injustifiees=Sum('heures', filter=Q(status='absent')),
         retards=Count('id', filter=Q(status='late')),
     )
     bulletin.absences_justifiees = counts['justifiees'] or 0
