@@ -95,6 +95,9 @@ class MatiereSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
         'enseignant': lambda school: CustomUser.objects.filter(
             memberships__school=school, memberships__is_active=True,
         ).distinct(),
+        'enseignants': lambda school: CustomUser.objects.filter(
+            memberships__school=school, memberships__is_active=True,
+        ).distinct(),
     }
 
     class Meta:
@@ -198,6 +201,7 @@ class StudentListSerializer(serializers.ModelSerializer):
     classe_nom  = serializers.CharField(source='classe.nom', read_only=True)
     nom_complet = serializers.CharField(read_only=True)
     payment_status = serializers.SerializerMethodField()
+    pending_orientation = serializers.SerializerMethodField()
 
     class Meta:
         model  = Student
@@ -205,9 +209,17 @@ class StudentListSerializer(serializers.ModelSerializer):
             'id', 'matricule', 'nom', 'prenom', 'nom_complet',
             'sexe', 'classe', 'classe_nom', 'education_system', 'track',
             'is_redoublant', 'status', 'is_active', 'created_at',
-            'payment_status',
+            'payment_status', 'pending_orientation',
         ]
-        read_only_fields = ['id', 'created_at', 'payment_status']
+        read_only_fields = ['id', 'created_at', 'payment_status', 'pending_orientation']
+
+    def get_pending_orientation(self, obj):
+        if obj.classe_id:
+            return None
+        custom = obj.champs_custom
+        if isinstance(custom, dict):
+            return custom.get('pending_orientation') or None
+        return None
 
     def get_payment_status(self, obj):
         """
@@ -234,6 +246,7 @@ class StudentDetailSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
     solde         = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     photo         = serializers.ImageField(required=False, allow_null=True, write_only=False)
     photo_url     = serializers.SerializerMethodField()
+    pending_orientation = serializers.SerializerMethodField()
     tenant_scoped_fields = {
         'classe': lambda school: Classe.objects.for_school(school),
     }
@@ -246,13 +259,31 @@ class StudentDetailSerializer(TenantScopedFieldsMixin, serializers.ModelSerializ
             'photo', 'photo_url', 'education_system', 'track', 'is_redoublant',
             'classe', 'classe_nom', 'niveau_nom',
             'annee_scolaire', 'date_inscription', 'status', 'is_active',
-            'champs_custom', 'solde',
+            'champs_custom', 'pending_orientation', 'solde',
             'nom_parent', 'phone_parent', 'email_parent', 'profession_parent',
             'created_at', 'updated_at',
         ]
         read_only_fields = [
             'id', 'date_inscription', 'solde', 'created_at', 'updated_at', 'photo_url',
+            'pending_orientation',
         ]
+
+    def get_pending_orientation(self, obj):
+        if obj.classe_id:
+            return None
+        custom = obj.champs_custom
+        if isinstance(custom, dict):
+            return custom.get('pending_orientation') or None
+        return None
+
+    def update(self, instance, validated_data):
+        instance = super().update(instance, validated_data)
+        if instance.classe_id and isinstance(instance.champs_custom, dict) and 'pending_orientation' in instance.champs_custom:
+            custom = dict(instance.champs_custom)
+            custom.pop('pending_orientation', None)
+            instance.champs_custom = custom
+            instance.save(update_fields=['champs_custom', 'updated_at'])
+        return instance
 
 
     def validate_classe(self, value):

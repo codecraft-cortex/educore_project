@@ -2,12 +2,61 @@
 Catalogue secondaire Cameroun (francophone / anglophone / technique).
 Données de référence utilisées par seed_class_catalog.
 """
+import re
 
 # group_mode: none | m1_m5 | abc | form4
 # variant_mode: none | required
 
 GROUPS_M = ['M1', 'M2', 'M3', 'M4', 'M5']
 GROUPS_ABC = ['A', 'B', 'C']
+
+# ─────────────────────────────────────────────
+# Style de nommage des groupes parallèles (choisi par l'école)
+#   mixed   : chiffres préfixés M (6ème M1, 6ème M12…) — comportement par défaut
+#   letters : lettres uniquement   (6ème A, 6ème F…)
+#   numbers : chiffres uniquement  (6ème 1, 6ème 42… sans limite)
+# ─────────────────────────────────────────────
+GROUP_NAMING_MIXED = 'mixed'
+GROUP_NAMING_LETTERS = 'letters'
+GROUP_NAMING_NUMBERS = 'numbers'
+
+GROUP_NAMING_CHOICES = [
+    (GROUP_NAMING_MIXED, 'Lettres + chiffres (ex. 6ème M1)'),
+    (GROUP_NAMING_LETTERS, 'Lettres uniquement (ex. 6ème A)'),
+    (GROUP_NAMING_NUMBERS, 'Chiffres uniquement (ex. 6ème 1)'),
+]
+
+# Listes proposées dans l'interface (l'admin peut toujours ajouter des codes
+# personnalisés via l'API : chiffres sans limite, lettres A→Z, mixtes M1→M∞).
+GROUP_LETTERS_SUGGESTED = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+GROUP_NUMBERS_SUGGESTED = [str(i) for i in range(1, 10)]
+
+RE_GROUP_LETTERS = re.compile(r'^[A-Z]$')
+RE_GROUP_NUMBERS = re.compile(r'^[0-9]+$')
+RE_GROUP_MIXED = re.compile(r'^M[0-9]+$')
+
+
+def groups_for_naming(naming: str = GROUP_NAMING_MIXED) -> list[str]:
+    """Groupes proposés pour un style de nommage donné."""
+    naming = (naming or GROUP_NAMING_MIXED).strip().lower()
+    if naming == GROUP_NAMING_LETTERS:
+        return list(GROUP_LETTERS_SUGGESTED)
+    if naming == GROUP_NAMING_NUMBERS:
+        return list(GROUP_NUMBERS_SUGGESTED)
+    return list(GROUPS_M)
+
+
+def is_valid_group_for_naming(group: str, naming: str = GROUP_NAMING_MIXED) -> bool:
+    """Valide un code de groupe saisi selon le style de nommage de l'école."""
+    g = (group or '').strip().upper()
+    naming = (naming or GROUP_NAMING_MIXED).strip().lower()
+    if naming == GROUP_NAMING_LETTERS:
+        return bool(RE_GROUP_LETTERS.match(g))
+    if naming == GROUP_NAMING_NUMBERS:
+        return bool(RE_GROUP_NUMBERS.match(g)) and int(g) >= 1
+    if naming == GROUP_NAMING_MIXED:
+        return bool(RE_GROUP_MIXED.match(g)) and int(g[1:]) >= 1
+    return False
 
 LANG_VARIANTS = [
     ('ESP', 'Espagnol', 'language'),

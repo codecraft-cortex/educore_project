@@ -3,15 +3,26 @@ Synchronisation catalogue → offres école → classes concrètes.
 """
 from django.db import transaction
 
-from .catalog_data import GROUPS_ABC, GROUPS_M, build_display_name
+from .catalog_data import (
+    GROUPS_ABC,
+    GROUP_NAMING_MIXED,
+    build_display_name,
+    groups_for_naming,
+    is_valid_group_for_naming,
+)
 from .models import (
     CatalogLevel, CatalogVariant, Classe, Niveau, SchoolClassOffer, Serie,
 )
 
 
-def groups_for_level(level: CatalogLevel, form4_mode: str = '') -> list[str]:
+def school_group_naming(school) -> str:
+    """Style de nommage des groupes parallèles choisi par l'école."""
+    return (getattr(school, 'class_group_naming', '') or GROUP_NAMING_MIXED)
+
+
+def groups_for_level(level: CatalogLevel, form4_mode: str = '', naming: str = '') -> list[str]:
     if level.group_mode == 'm1_m5':
-        return GROUPS_M
+        return groups_for_naming(naming or GROUP_NAMING_MIXED)
     if level.group_mode == 'abc':
         return GROUPS_ABC
     if level.group_mode == 'form4':
@@ -168,6 +179,7 @@ def catalog_systems_for_school(school) -> list[str]:
 def serialize_catalog(school=None):
     systems = catalog_systems_for_school(school) if school else ['fr', 'en']
     form4_mode = getattr(school, 'form4_mode', '') if school else ''
+    naming = school_group_naming(school) if school else GROUP_NAMING_MIXED
     levels = CatalogLevel.objects.filter(is_active=True, system__in=systems).prefetch_related('variants')
     result = []
     for level in levels:
@@ -180,7 +192,7 @@ def serialize_catalog(school=None):
                 variants = []
             elif form4_mode != 'stream':
                 variants = []
-        groups = groups_for_level(level, form4_mode)
+        groups = groups_for_level(level, form4_mode, naming)
         result.append({
             'id': level.id,
             'code': level.code,
@@ -194,6 +206,7 @@ def serialize_catalog(school=None):
             'variant_mode': level.variant_mode,
             'requires_variant': level_needs_variant(level, form4_mode),
             'groups': groups,
+            'custom_groups_allowed': level.group_mode == 'm1_m5',
             'variants': variants,
         })
     return result
@@ -265,11 +278,29 @@ def _normalize_offer_item(item, school):
             if not variant or variant.code not in ('ARTS', 'SCIENCE'):
                 raise ValueError("Form 4 stream : choisissez Arts ou Science.")
     else:
-        allowed_groups = groups_for_level(level, form4_mode)
+        naming = school_group_naming(school)
+        allowed_groups = groups_for_level(level, form4_mode, naming)
         if allowed_groups:
             if not group:
-                raise ValueError(f"{level.label} nécessite un groupe ({', '.join(allowed_groups)}).")
-            if group not in allowed_groups:
+                raise ValueError(f"{level.label} nécessite un groupe ({', '.join(allowed_groups)}…).")
+            if level.group_mode == 'm1_m5':
+                # Style de nommage choisi par l'école (lettres / chiffres / mixte).
+                style_hint = {
+                    'letters': "une lettre de A à Z (ex. 6ème A)",
+                    'numbers': "un nombre entier ≥ 1, sans limite (ex. 6ème 3)",
+                    'mixed': "M + un nombre entier ≥ 1, sans limite (ex. 6ème M7)",
+                }.get(naming, "M1, M2, M3…")
+                # Un groupe déjà utilisé par l'école reste accepté après un
+                # changement de style, pour ne pas casser les classes existantes.
+                is_legacy_group = SchoolClassOffer.objects.for_school(school).filter(
+                    catalog_level=level, group_code=group,
+                ).exists()
+                if not is_valid_group_for_naming(group, naming) and not is_legacy_group:
+                    raise ValueError(
+                        f"Groupe '{group}' invalide pour {level.label}. "
+                        f"Cette école utilise un nommage : {style_hint}."
+                    )
+            elif group not in allowed_groups:
                 raise ValueError(f"Groupe '{group}' invalide pour {level.label}.")
         elif group:
             raise ValueError(f"{level.label} n'accepte pas de groupe parallèle.")

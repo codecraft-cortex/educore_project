@@ -13,6 +13,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django.db.models import Sum
+
 from accounts.models import CustomUser, UserSchool
 from attendance.models import Attendance
 from core.permissions import IsSameSchool, IsSchoolAdmin, IsStudentOrParent, active_role
@@ -20,7 +22,7 @@ from finances.models import Transaction
 from finances.serializers import TransactionListSerializer
 from portal.serializers import PortalLinkSerializer, PortalNoteSerializer, PortalStudentSerializer
 from portal.services import get_portal_students, resolve_portal_student
-from students.models import Bulletin, Note, ParentAccess, Student
+from students.models import Bulletin, HonorRollAward, Note, ParentAccess, Student
 from students.serializers import BulletinSerializer
 from students.services import generate_bulletin_pdf
 
@@ -167,12 +169,146 @@ class PortalBulletinDownloadView(APIView):
         except Bulletin.DoesNotExist:
             return Response({'error': 'Bulletin introuvable.'}, status=404)
 
-        pdf_bytes = generate_bulletin_pdf(bulletin)
+        lang = request.query_params.get('lang')
+        pdf_bytes = generate_bulletin_pdf(bulletin, lang=lang)
+        lang_suffix = f"_{lang.lower()}" if lang in ('fr', 'en') else ""
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = (
-            f'attachment; filename="bulletin_{bulletin.student.matricule}_{bulletin.periode.nom}.pdf"'
+            f'attachment; filename="bulletin_{bulletin.student.matricule}_{bulletin.periode.nom}{lang_suffix}.pdf"'
         )
         return response
+
+
+class PortalArchiveYearsView(APIView):
+    """Rubrique Archives pour élèves / parents : années archivées de l'école."""
+    permission_classes = [IsAuthenticated, IsSameSchool, IsStudentOrParent]
+
+    def get(self, request):
+        from students.archives import archived_years_list
+
+        return Response({'years': archived_years_list(request.school)})
+
+
+class PortalArchiveDossierView(APIView):
+    """
+    Dossier scolaire LÉCTURE des années passées pour un élève lié au compte
+    (parent : student_id parmi ses enfants). Bulletins consultables et
+    imprimables via /api/portal/bulletins/<pk>/download/ (déjà scannée).
+    """
+    permission_classes = [IsAuthenticated, IsSameSchool, IsStudentOrParent]
+
+    def get(self, request, year):
+        from students.archives import year_summary
+        from students.models import PeriodeEvaluation
+
+        student_ids = _student_ids_from_request(request)
+        if not student_ids:
+            return Response({'results': []})
+
+        summary = year_summary(request.school, year)
+        if summary is None:
+            return Response({"error": "Année introuvable pour cette école."}, status=404)
+
+        periodes = list(
+            PeriodeEvaluation.objects.for_school(request.school)
+            .filter(annee_scolaire=year)
+            .order_by('type_periode', 'numero')
+        )
+        periode_ids = [p.id for p in periodes]
+
+        results = []
+        for student in Student.objects.for_school(request.school).filter(
+                pk__in=student_ids):
+            bulletins = (
+                Bulletin.objects.for_school(request.school)
+                .filter(student=student, periode_id__in=periode_ids)
+                .select_related('periode')
+                .order_by('periode__type_periode', 'periode__numero')
+            )
+            awards = (
+                HonorRollAward.objects.for_school(request.school)
+                .filter(student=student, periode_id__in=periode_ids)
+                .select_related('periode')
+                .order_by('periode__numero')
+            )
+            paid = (
+                Transaction.objects.for_school(request.school)
+                .confirmed_payments()
+                .filter(student=student, academic_year=year)
+                .aggregate(total=Sum('amount'))
+            )
+            classe_nom = next(
+                (c['nom'] for c in summary['classes']
+                 if any(cn['id'] == student.id for cn in c['students'])),
+                '',
+            )
+            results.append({
+                'student': PortalStudentSerializer(student).data,
+                'classe_nom': classe_nom,
+                'bulletins': BulletinSerializer(bulletins, many=True).data,
+                'honor_awards': [
+                    {
+                        'id': a.id,
+                        'periode_nom': a.periode.nom,
+                        'reason': a.reason or '',
+                    }
+                    for a in awards
+                ],
+                'payments_total': float(paid['total'] or 0),
+            })
+        return Response({'year': year, 'results': results})
+
+
+class PortalArchiveHonorRollDownloadView(APIView):
+    """PDF du tableau d'honneur pour la rubrique archives (élève / parent)."""
+    permission_classes = [IsAuthenticated, IsSameSchool, IsStudentOrParent]
+
+    def get(self, request, pk):
+        from students.honor_roll import generate_honor_roll_pdf
+        from schools.document_i18n import honor_roll_api_messages, is_document_english
+
+        student_ids = list(get_portal_students(request).values_list('pk', flat=True))
+        try:
+            award = (
+                HonorRollAward.objects.for_school(request.school)
+                .select_related(
+                    'student', 'classe', 'periode', 'school', 'issued_by',
+                )
+                .get(pk=pk, student_id__in=student_ids)
+            )
+        except HonorRollAward.DoesNotExist:
+            msgs = honor_roll_api_messages(is_document_english(request.school))
+            return Response({'error': msgs['award_not_found']}, status=404)
+
+        pdf_bytes = generate_honor_roll_pdf(award)
+        filename = f"tableau_honneur_{award.student.matricule}_{award.periode.nom}.pdf".replace(' ', '_')
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
+class PortalArchiveStudentsView(APIView):
+    """Liste des élèves liés (encapsulée d'arbre d'archive, par année)."""
+    permission_classes = [IsAuthenticated, IsSameSchool, IsStudentOrParent]
+
+    def get(self, request, year):
+        from students.archives import year_summary
+
+        summary = year_summary(request.school, year)
+        if summary is None:
+            return Response({"error": "Année introuvable pour cette école."}, status=404)
+        student_ids = list(_student_ids_from_request(request))
+        students = [
+            {
+                **st,
+                'classe_id': c['id'],
+                'classe_nom': c['nom'],
+            }
+            for c in summary['classes']
+            for st in c['students']
+            if st['id'] in student_ids
+        ]
+        return Response({'year': year, 'results': students})
 
 
 class PortalLinkView(APIView):

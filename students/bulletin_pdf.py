@@ -23,7 +23,12 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from schools.document_branding import school_logo_image
-from schools.document_i18n import bulletin_labels, is_document_english, translate_mention
+from schools.document_i18n import (
+    bulletin_labels,
+    is_document_english,
+    localize_periode_nom,
+    translate_mention,
+)
 from students.models import Bulletin, Note, appreciation_for_moyenne
 
 INK = colors.HexColor('#0F172A')
@@ -33,6 +38,8 @@ HEADER_BG = colors.HexColor('#1E293B')
 ROW_ALT = colors.HexColor('#F1F5F9')
 TOTAL_BG = colors.HexColor('#E2E8F0')
 ACCENT_BG = colors.HexColor('#EEF2FF')
+# Ligne complète en rouge quand l'élève est en dessous de la moyenne (10/20)
+FAIL_ROW_BG = colors.HexColor('#FDE8E8')
 BOX = colors.HexColor('#CBD5E1')
 
 
@@ -122,16 +129,26 @@ def _totals(notes):
     return total_points, total_coef
 
 
-def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
-    """Génère le PDF du bulletin. Retourne les bytes."""
+def generate_bulletin_pdf(bulletin: Bulletin, lang: str | None = None) -> bytes:
+    """
+    Génère le PDF du bulletin. Retourne les bytes.
+    Le paramètre optionnel `lang` ('fr' ou 'en') permet de forcer le téléchargement
+    dans la langue souhaitée, quel que soit le système éducatif de l'établissement.
+    """
     school = bulletin.school
     student = bulletin.student
     periode = bulletin.periode
     classe = bulletin.classe
 
-    en = is_document_english(school, student, classe=classe)
+    if lang and str(lang).strip().lower() in ('en', 'english', 'anglais'):
+        en = True
+    elif lang and str(lang).strip().lower() in ('fr', 'french', 'francais', 'français'):
+        en = False
+    else:
+        en = is_document_english(school, student, classe=classe)
+
     L = bulletin_labels(en)
-    bilingual = (getattr(school, 'education_system', '') or '').lower() == 'bilingual'
+    bilingual = (getattr(school, 'education_system', '') or '').lower() == 'bilingual' and not lang
 
     styles = getSampleStyleSheet()
     tiny = ParagraphStyle(
@@ -174,6 +191,10 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
         'BTd', parent=styles['Normal'], fontName='Helvetica',
         fontSize=7.5, textColor=INK, alignment=TA_CENTER, leading=9,
     )
+    # Notes sous la moyenne (10/20) : rouge
+    FAIL_COLOR = colors.HexColor('#DC2626')
+    td_red = ParagraphStyle('BTdRed', parent=td_s, textColor=FAIL_COLOR)
+    td_red_bold = ParagraphStyle('BTdRedB', parent=td_red, fontName='Helvetica-Bold')
     td_l = ParagraphStyle('BTdL', parent=td_s, alignment=TA_LEFT)
     td_bold = ParagraphStyle('BTdB', parent=td_s, fontName='Helvetica-Bold')
     box_title = ParagraphStyle(
@@ -243,11 +264,12 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
     if contact_html:
         right_school.append(Paragraph(contact_html, tiny_r))
 
+    loc_periode_nom = localize_periode_nom(getattr(periode, 'nom', '') or '', en=en)
     if bilingual:
-        doc_title = L['title_bilingual'].format(periode=periode.nom.upper())
+        doc_title = L['title_bilingual'].format(periode=loc_periode_nom.upper())
         year_line = L['academic_year_bilingual'].format(year=periode.annee_scolaire)
     else:
-        doc_title = L['title'].format(periode=periode.nom.upper())
+        doc_title = L['title'].format(periode=loc_periode_nom.upper())
         year_line = L['academic_year'].format(year=periode.annee_scolaire)
 
     center_bits = []
@@ -335,6 +357,8 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
     total_points = 0
     total_coef = 0
     extra_before_summary = []
+    # Index de lignes (matières) sous la moyenne → fond rouge sur TOUTE la ligne
+    fail_rows: list[int] = []
 
     if type_periode == 'trimestre':
         detail = detail_trimestre(school, student, periode)
@@ -354,11 +378,13 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
         rows = [header]
         for row in detail['rows']:
             appr_disp = translate_mention(row['appreciation'], en=en)
+            if row['moyenne'] is not None and row['moyenne'] < 10:
+                fail_rows.append(len(rows))
             rows.append([
                 Paragraph(row['matiere_nom'], td_l),
-                Paragraph(_fmt_decimal(row['note_a']), td_s),
-                Paragraph(_fmt_decimal(row['note_b']), td_s),
-                Paragraph(_fmt_decimal(row['moyenne']), td_s),
+                Paragraph(_fmt_decimal(row['note_a']), td_red if row['note_a'] is not None and row['note_a'] < 10 else td_s),
+                Paragraph(_fmt_decimal(row['note_b']), td_red if row['note_b'] is not None and row['note_b'] < 10 else td_s),
+                Paragraph(_fmt_decimal(row['moyenne']), td_red if row['moyenne'] is not None and row['moyenne'] < 10 else td_s),
                 Paragraph(_fmt_coef(row['coefficient']), td_s),
                 Paragraph(_fmt_decimal(row['note_ponderee']), td_s),
                 Paragraph(appr_disp, td_s),
@@ -400,10 +426,19 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
         ])
         rows = [header]
         for row in detail['rows']:
+            if row['moyenne'] is not None and row['moyenne'] < 10:
+                fail_rows.append(len(rows))
             cells = [Paragraph(row['matiere_nom'], td_l)]
             for seq in sequences:
-                cells.append(Paragraph(_fmt_decimal(row['notes_seq'].get(seq.numero)), td_s))
-            cells.append(Paragraph(_fmt_decimal(row['moyenne']), td_s))
+                val = row['notes_seq'].get(seq.numero)
+                cells.append(Paragraph(
+                    _fmt_decimal(val),
+                    td_red if val is not None and val < 10 else td_s,
+                ))
+            cells.append(Paragraph(
+                _fmt_decimal(row['moyenne']),
+                td_red if row['moyenne'] is not None and row['moyenne'] < 10 else td_s,
+            ))
             cells.append(Paragraph(_fmt_coef(row['coefficient']), td_s))
             cells.append(Paragraph(translate_mention(row['appreciation'], en=en), td_s))
             rows.append(cells)
@@ -446,10 +481,12 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
             appr_disp = translate_mention(appr, en=en)
             teacher = _safe_name(n.matiere.enseignant) if n.matiere else ''
             rang_m = ranks.get(n.matiere_id)
+            if n.note_sur_20 < 10:
+                fail_rows.append(len(rows))
             rows.append([
                 Paragraph(n.matiere.nom, td_l),
                 Paragraph(_fmt_coef(n.matiere.coefficient), td_s),
-                Paragraph(_fmt_decimal(n.note_sur_20), td_s),
+                Paragraph(_fmt_decimal(n.note_sur_20), td_red if n.note_sur_20 < 10 else td_s),
                 Paragraph(_fmt_decimal(n.note_ponderee), td_s),
                 Paragraph(str(rang_m) if rang_m else '—', td_s),
                 Paragraph(appr_disp, td_s),
@@ -483,8 +520,11 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
         ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
     ]
     for i in range(1, len(rows) - 1):
-        if i % 2 == 0:
+        if i % 2 == 0 and i not in fail_rows:
             style_cmds.append(('BACKGROUND', (0, i), (-1, i), ROW_ALT))
+    # Lignes sous 10/20 : fond rouge sur toute la ligne (au-dessus de l'alternance)
+    for i in fail_rows:
+        style_cmds.append(('BACKGROUND', (0, i), (-1, i), FAIL_ROW_BG))
     notes_t.setStyle(TableStyle(style_cmds))
     content.append(notes_t)
     for extra in extra_before_summary:
@@ -508,7 +548,10 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
     summary = [
         [
             Paragraph(L['overall_average'], label_s),
-            Paragraph(f'{_fmt_decimal(moy)}/20' if moy is not None else '—', value_s),
+            Paragraph(
+                f'{_fmt_decimal(moy)}/20' if moy is not None else '—',
+                td_red_bold if (moy is not None and moy < 10) else value_s,
+            ),
             Paragraph(L['mention'], label_s),
             Paragraph(mention, value_s),
         ],
@@ -520,9 +563,9 @@ def generate_bulletin_pdf(bulletin: Bulletin) -> bytes:
         ],
         [
             Paragraph(L['absences_justified'], label_s),
-            Paragraph(str(abs_j), value_s),
+            Paragraph(f'{abs_j} h', value_s),
             Paragraph(L['absences_unjustified'], label_s),
-            Paragraph(str(abs_i), value_s),
+            Paragraph(f'{abs_i} h', value_s),
         ],
         [
             Paragraph(L['lates'], label_s),

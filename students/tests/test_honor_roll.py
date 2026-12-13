@@ -148,6 +148,59 @@ class HonorRollTests(TestCase):
         self.assertTrue(pdf.startswith(b'%PDF'))
         self.assertGreater(len(pdf), 1000)
 
+    def test_chart_helpers(self):
+        """Conversion hex → RGB + lisibilité des couleurs de charte."""
+        from students.honor_roll import _hex_rgb, _readable, _tint
+
+        self.assertEqual(_hex_rgb('#FF8000', (0, 0, 0)), (1.0, 128 / 255, 0.0))
+        self.assertEqual(_hex_rgb('#f00', (0, 0, 0)), (1.0, 0.0, 0.0))
+        self.assertEqual(_hex_rgb('nawak', (0.1, 0.2, 0.3)), (0.1, 0.2, 0.3))
+        self.assertEqual(_hex_rgb(None, (0.1, 0.2, 0.3)), (0.1, 0.2, 0.3))
+        # Une couleur très claire est assombrie pour rester lisible
+        pale = (0.95, 0.95, 0.95)
+        dark = _readable(pale, target=0.32)
+        self.assertLess(dark[0], pale[0])
+        # Une couleur déjà foncée est conservée telle quelle
+        navy = (0.07, 0.15, 0.30)
+        self.assertEqual(_readable(navy, target=0.32), navy)
+        # _tint mélange avec le blanc
+        self.assertEqual(_tint((0.0, 0.0, 0.0), 0.5), (0.5, 0.5, 0.5))
+
+    def test_pdf_with_custom_brand_and_motto(self):
+        """Charte personnalisée + devise : le certificat se génère sans erreur."""
+        self.school.theme_color = '#7C2D12'
+        self.school.theme_color_secondary = '#B45309'
+        self.school.motto = 'Travail · Discipline · Excellence'
+        self.school.save(update_fields=[
+            'theme_color', 'theme_color_secondary', 'motto',
+        ])
+        awards = issue_honor_roll_awards(
+            school=self.school,
+            classe=self.classe,
+            periode=self.periode,
+            criterion='top_n',
+            reason="Pour l'excellence scolaire.",
+            issued_by=self.admin,
+            top_n=1,
+        )
+        pdf = generate_honor_roll_pdf(awards[0])
+        self.assertTrue(pdf.startswith(b'%PDF'))
+        self.assertGreater(len(pdf), 1000)
+
+    def test_pdf_with_default_brand(self):
+        """Sans charte renseignée, le certificat garde les couleurs par défaut."""
+        awards = issue_honor_roll_awards(
+            school=self.school,
+            classe=self.classe,
+            periode=self.periode,
+            criterion='top_n',
+            reason="Pour l'excellence scolaire.",
+            issued_by=self.admin,
+            top_n=1,
+        )
+        pdf = generate_honor_roll_pdf(awards[0])
+        self.assertTrue(pdf.startswith(b'%PDF'))
+
     def test_resolve_stale_shared_reason(self):
         """PDF/API reason regenerates when stored text has another student's average."""
         from schools.document_i18n import resolve_honor_reason
@@ -238,3 +291,64 @@ class HonorRollTests(TestCase):
         pdf = generate_honor_rolls_pdf(awards)
         self.assertTrue(pdf.startswith(b'%PDF'))
         self.assertIn(b'/Type /Page', pdf)  # at least one page object
+
+    def test_four_templates_produce_distinct_pdfs(self):
+        """Les 4 modèles (prestige_royal, moderne_geometrique, academique_classique, excellence_or)
+        produisent 4 PDF valides et structurellement distincts."""
+        awards = issue_honor_roll_awards(
+            school=self.school,
+            classe=self.classe,
+            periode=self.periode,
+            criterion='top_n',
+            reason='Excellence académique',
+            issued_by=self.admin,
+            top_n=1,
+        )
+        award = awards[0]
+        templates = [
+            'prestige_royal',
+            'moderne_geometrique',
+            'academique_classique',
+            'excellence_or',
+        ]
+        pdfs = {}
+        for tpl in templates:
+            self.school.honor_roll_template = tpl
+            self.school.save(update_fields=['honor_roll_template'])
+            award.school = self.school
+            pdf = generate_honor_roll_pdf(award)
+            self.assertTrue(pdf.startswith(b'%PDF'), f"Invalid PDF for {tpl}")
+            pdfs[tpl] = pdf
+
+        # Vérifier que les tailles / contenus ne sont pas identiques
+        unique_sizes = {len(p) for p in pdfs.values()}
+        self.assertEqual(len(unique_sizes), 4, f"Expected 4 distinct PDF layouts, got sizes: { {k: len(v) for k, v in pdfs.items()} }")
+
+    def test_prepare_transparent_logo_strips_white_background(self):
+        """Un logo avec fond blanc uni voit son fond extérieur rendu transparent tout en gardant le blason central."""
+        import tempfile
+        from PIL import Image
+        from students.honor_roll import _prepare_transparent_logo
+
+        img = Image.new('RGB', (80, 80), (255, 255, 255))
+        # Dessiner un carré bleu foncé au centre (20..60)
+        for x in range(20, 60):
+            for y in range(20, 60):
+                img.putpixel((x, y), (15, 60, 140))
+        # Et un petit cercle blanc à l'intérieur du carré (doit rester opaque !)
+        for x in range(35, 45):
+            for y in range(35, 45):
+                img.putpixel((x, y), (255, 255, 255))
+
+        with tempfile.NamedTemporaryFile(suffix='.png') as tmp:
+            img.save(tmp.name, format='PNG')
+            buf = _prepare_transparent_logo(tmp.name)
+            self.assertIsNotNone(buf)
+            out = Image.open(buf).convert('RGBA')
+            # L'image recadrée fait ~44x44 (le carré central + 2px padding)
+            self.assertLess(out.size[0], 60)
+            # Coin extérieur = transparent (alpha == 0)
+            self.assertEqual(out.getpixel((0, 0))[3], 0)
+            # Centre blanc interne au blason = toujours opaque (alpha == 255)
+            mid_x, mid_y = out.size[0] // 2, out.size[1] // 2
+            self.assertEqual(out.getpixel((mid_x, mid_y))[3], 255)
