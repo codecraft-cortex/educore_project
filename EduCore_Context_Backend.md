@@ -222,7 +222,7 @@ Structure du projet (dossier : ~/Desktop/Projects/EduPro/) :
 ```
 DB_NAME=edupro_db
 DB_USER=edupro_user
-DB_PASSWORD=edupro2026
+DB_PASSWORD=<votre-mot-de-passe-db>
 DB_HOST=localhost
 DB_PORT=5433
 

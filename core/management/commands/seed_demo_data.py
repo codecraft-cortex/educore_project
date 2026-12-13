@@ -2,15 +2,17 @@
 Peuple la plateforme avec 4 écoles de démo (FR, EN, bilingue, technique).
 
 Usage :
-  python manage.py seed_demo_data
+  DEMO_USER_PASSWORD=<mot_de_passe> python manage.py seed_demo_data
   python manage.py seed_demo_data --students-per-class 8
 
-Mot de passe personnel école : module63
+Mot de passe personnel école : lu depuis DEMO_USER_PASSWORD (ou généré aléatoirement).
 Conserve le superadmin existant (ex. isaac_fouane).
 """
 from __future__ import annotations
 
+import os
 import random
+import secrets
 import unicodedata
 from datetime import date, timedelta
 from decimal import Decimal
@@ -34,7 +36,7 @@ from students.subject_catalog_service import sync_classe_subjects, sync_subject_
 
 CustomUser = get_user_model()
 
-PASSWORD = 'module63'
+PASSWORD = os.environ.get('DEMO_USER_PASSWORD') or secrets.token_urlsafe(12)
 YEAR = '2025-2026'
 INSCRIPTION_AMOUNT = Decimal('25000')
 
@@ -320,7 +322,7 @@ class Command(BaseCommand):
             )
 
         self.stdout.write(self.style.SUCCESS(
-            '\nTerminé. Mot de passe personnel école : module63\n'
+            f'\nTerminé. Mot de passe personnel école : {PASSWORD}\n'
             'Exemples de login admin : voir affiliations UserSchool (rôle admin).'
         ))
         for spec in schools_to_seed:

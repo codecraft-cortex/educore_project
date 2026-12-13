@@ -7,11 +7,13 @@ Répartition :
   2 EN purs (Form1→Upper Sixth)
   3 FR général (6ème M1→Tle, sans tech)
 
-Mot de passe test : module63 — usernames : nom_prenom
+Mot de passe test : lu depuis DEMO_USER_PASSWORD (ou généré aléatoirement) — usernames : nom_prenom
 """
 from __future__ import annotations
 
+import os
 import random
+import secrets
 import unicodedata
 from datetime import date, timedelta
 from decimal import Decimal
@@ -46,7 +48,7 @@ from students.models import (
 )
 from students.subject_catalog_data import BINDINGS
 
-PASSWORD = 'module63'
+PASSWORD = os.environ.get('DEMO_USER_PASSWORD') or secrets.token_urlsafe(12)
 YEAR = '2025-2026'
 ROOT = Path(__file__).resolve().parents[3] / 'excel_templates'
 STUDENTS_PER_CLASS = 20
