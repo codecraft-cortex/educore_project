@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fetchPortalGrades, fetchPortalMe } from '../../services/portalService';
@@ -70,7 +71,7 @@ const PortalGrades = () => {
           <label htmlFor="portal-grade-child" className="text-sm text-gray-600 block mb-1">
             {t('portal.selectChild')}
           </label>
-          <select
+          <Select
             id="portal-grade-child"
             value={studentId}
             onChange={(e) => setStudentId(e.target.value)}
@@ -79,7 +80,7 @@ const PortalGrades = () => {
             {children.map((c) => (
               <option key={c.id} value={c.id}>{c.prenom} {c.nom}</option>
             ))}
-          </select>
+          </Select>
         </div>
       ) : null}
 

@@ -1,6 +1,25 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import Select from '../../components/Select';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Download, Loader2, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Calendar,
+  CheckCircle2,
+  DollarSign,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Filter,
+  Layers,
+  Loader2,
+  Plus,
+  Tag,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
 import {
   createSaAccountingEntry,
   deleteSaAccountingEntry,
@@ -9,7 +28,7 @@ import {
   fetchSaAccountingSummary,
 } from '../../services/accountingService';
 import { downloadBlob, formatMoney, readApiError, toLocalDateString } from '../../utils/format';
-import { SaError, SaLoading, SaPageHeader } from './saShared';
+import { SaError, SaLoading } from './saShared';
 
 const SuperAdminAccounting = () => {
   const { t } = useTranslation();
@@ -18,7 +37,8 @@ const SuperAdminAccounting = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exportingFmt, setExportingFmt] = useState(null);
+  const [filterKind, setFilterKind] = useState('all'); // 'all' | 'income' | 'expense'
   const [form, setForm] = useState({
     kind: 'expense',
     label: '',
@@ -51,6 +71,7 @@ const SuperAdminAccounting = () => {
 
   const handleCreate = async (ev) => {
     ev.preventDefault();
+    if (!form.label.trim() || !form.amount) return;
     setBusy(true);
     setError('');
     try {
@@ -75,7 +96,7 @@ const SuperAdminAccounting = () => {
   };
 
   const handleExport = async (format) => {
-    setExporting(true);
+    setExportingFmt(format);
     setError('');
     try {
       const blob = await downloadSaAccountingExport(format);
@@ -84,128 +105,403 @@ const SuperAdminAccounting = () => {
     } catch (err) {
       setError(err?.message || await readApiError(err, t('errors.exportFailed')));
     } finally {
-      setExporting(false);
+      setExportingFmt(null);
     }
   };
+
+  const isProfitPositive = (summary?.profit ?? 0) >= 0;
+
+  const filteredEntries = useMemo(() => {
+    if (filterKind === 'all') return entries;
+    return entries.filter((e) => e.kind === filterKind);
+  }, [entries, filterKind]);
 
   if (loading) return <SaLoading />;
 
   return (
-    <div className="space-y-6">
-      <SaPageHeader
-        title={t('accounting.saTitle')}
-        subtitle={t('accounting.saLede')}
-        actions={(
-          <div className="flex flex-wrap gap-2">
-            {['excel', 'pdf', 'word'].map((fmt) => (
-              <button
-                key={fmt}
-                type="button"
-                disabled={exporting}
-                onClick={() => handleExport(fmt)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-sm disabled:opacity-60"
-              >
-                {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                {fmt.toUpperCase()}
-              </button>
-            ))}
+    <div className="space-y-7 max-w-7xl mx-auto pb-12">
+      {/* ── En-tête Pro SaaS SuperAdmin ───────────────────────────────── */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-2 border-b border-slate-200/80">
+        <div>
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200/60 text-xs font-semibold text-blue-700 tracking-wide mb-2 uppercase">
+            <Wallet className="w-3.5 h-3.5" />
+            Trésorerie & Comptabilité Globale Plateforme
           </div>
-        )}
-      />
-      <SaError message={error} />
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            {t('accounting.saTitle')}
+          </h1>
+          <p className="text-sm text-slate-500 mt-1 max-w-2xl">
+            {t('accounting.saLede')}
+          </p>
+        </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="glass-panel p-4">
-          <p className="text-xs text-slate-500">{t('accounting.income')}</p>
-          <p className="text-xl font-bold text-emerald-700">{formatMoney(summary?.income)}</p>
-        </div>
-        <div className="glass-panel p-4">
-          <p className="text-xs text-slate-500">{t('accounting.expense')}</p>
-          <p className="text-xl font-bold text-rose-700">{formatMoney(summary?.expense)}</p>
-        </div>
-        <div className="glass-panel p-4">
-          <p className="text-xs text-slate-500">{t('accounting.profit')}</p>
-          <p className="text-xl font-bold text-primary">{formatMoney(summary?.profit)}</p>
+        {/* Boutons d'export Pro */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={Boolean(exportingFmt)}
+            onClick={() => handleExport('excel')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-sm transition-all disabled:opacity-50"
+          >
+            {exportingFmt === 'excel' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            )}
+            Excel (.xlsx)
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(exportingFmt)}
+            onClick={() => handleExport('pdf')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-sm transition-all disabled:opacity-50"
+          >
+            {exportingFmt === 'pdf' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+            ) : (
+              <FileText className="w-3.5 h-3.5 text-rose-600" />
+            )}
+            PDF
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(exportingFmt)}
+            onClick={() => handleExport('word')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 shadow-sm transition-all disabled:opacity-50"
+          >
+            {exportingFmt === 'word' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            ) : (
+              <Download className="w-3.5 h-3.5 text-blue-600" />
+            )}
+            Word (.docx)
+          </button>
         </div>
       </div>
 
+      <SaError message={error} />
+
+      {/* ── 3 Grandes Cartes KPI SaaS ───────────────────────────────── */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+        {/* Recettes de la plateforme */}
+        <div className="relative overflow-hidden rounded-2xl bg-white border border-emerald-100 p-5 shadow-sm shadow-emerald-500/5 transition-all hover:shadow-md">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              {t('accounting.income')}
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <ArrowDownLeft className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-emerald-600 tracking-tight">
+            {formatMoney(summary?.income || 0)}
+          </div>
+          <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+            Abonnements des établissements et recettes manuelles
+          </p>
+        </div>
+
+        {/* Dépenses d'exploitation de la plateforme */}
+        <div className="relative overflow-hidden rounded-2xl bg-white border border-rose-100 p-5 shadow-sm shadow-rose-500/5 transition-all hover:shadow-md">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              {t('accounting.expense')}
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <ArrowUpRight className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-rose-600 tracking-tight">
+            {formatMoney(summary?.expense || 0)}
+          </div>
+          <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block" />
+            Infrastructures cloud, passerelles SMS et charges plateforme
+          </p>
+        </div>
+
+        {/* Résultat net d'exploitation SaaS */}
+        <div className={`relative overflow-hidden rounded-2xl bg-white border ${
+          isProfitPositive ? 'border-blue-100 shadow-blue-500/5' : 'border-amber-100 shadow-amber-500/5'
+        } p-5 shadow-sm transition-all hover:shadow-md`}>
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              {t('accounting.profit')}
+            </span>
+            <div className={`w-9 h-9 rounded-xl ${
+              isProfitPositive ? 'bg-blue-50 text-blue-600' : 'bg-amber-50 text-amber-600'
+            } flex items-center justify-center`}>
+              {isProfitPositive ? <TrendingUp className="w-5 h-5" /> : <TrendingDown className="w-5 h-5" />}
+            </div>
+          </div>
+          <div className={`text-2xl sm:text-3xl font-extrabold tracking-tight ${
+            isProfitPositive ? 'text-blue-600' : 'text-amber-600'
+          }`}>
+            {formatMoney(summary?.profit || 0)}
+          </div>
+          <p className="text-xs text-slate-400 mt-1 flex items-center gap-1">
+            <span className={`w-1.5 h-1.5 rounded-full ${
+              isProfitPositive ? 'bg-blue-500' : 'bg-amber-500'
+            } inline-block`} />
+            Marge opérationnelle nette de la plateforme
+          </p>
+        </div>
+      </div>
+
+      {/* ── Ventilation détaillée des flux plateforme ───────────────── */}
       {summary?.breakdown ? (
-        <div className="glass-panel p-4 text-sm text-slate-600 grid sm:grid-cols-3 gap-2">
-          <p>{t('accounting.subscriptions')}: {formatMoney(summary.breakdown.subscriptions)}</p>
-          <p>{t('accounting.manualIncome')}: {formatMoney(summary.breakdown.manual_income)}</p>
-          <p>{t('accounting.manualExpense')}: {formatMoney(summary.breakdown.manual_expense)}</p>
+        <div className="sa-cp-panel p-5">
+          <div className="flex items-center gap-2 mb-4">
+            <Layers className="w-4 h-4 text-amber-400" />
+            <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">
+              Ventilation des flux financiers globaux
+            </h3>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+            <div className="rounded-xl border border-slate-800 bg-[#080D18] p-4">
+              <p className="text-xs text-slate-400 font-medium">{t('accounting.subscriptions')}</p>
+              <p className="text-xl font-extrabold text-emerald-400 mt-1 tabular-nums">
+                {formatMoney(summary.breakdown.subscriptions || 0)}
+              </p>
+              <span className="text-[11px] text-slate-500 block mt-1">Souscriptions d&apos;écoles validées</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#080D18] p-4">
+              <p className="text-xs text-slate-400 font-medium">{t('accounting.manualIncome')}</p>
+              <p className="text-xl font-extrabold text-sky-400 mt-1 tabular-nums">
+                {formatMoney(summary.breakdown.manual_income || 0)}
+              </p>
+              <span className="text-[11px] text-slate-500 block mt-1">Prestations & commissions directes</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#080D18] p-4">
+              <p className="text-xs text-slate-400 font-medium">{t('accounting.manualExpense')}</p>
+              <p className="text-xl font-extrabold text-rose-400 mt-1 tabular-nums">
+                {formatMoney(summary.breakdown.manual_expense || 0)}
+              </p>
+              <span className="text-[11px] text-slate-500 block mt-1">Frais de serveurs, passerelles & prestataires</span>
+            </div>
+          </div>
         </div>
       ) : null}
 
-      <form onSubmit={handleCreate} className="glass-panel p-5 space-y-3">
-        <h2 className="font-semibold">{t('accounting.addEntry')}</h2>
-        <p className="text-xs text-slate-500">{t('accounting.saEntryHint')}</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <select
-            value={form.kind}
-            onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          >
-            <option value="income">{t('accounting.income')}</option>
-            <option value="expense">{t('accounting.expense')}</option>
-          </select>
-          <input
-            required
-            type="date"
-            value={form.entry_date}
-            onChange={(e) => setForm((f) => ({ ...f, entry_date: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          />
-          <input
-            required
-            placeholder={t('accounting.label')}
-            value={form.label}
-            onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          />
-          <input
-            required
-            type="number"
-            min="0"
-            step="1"
-            placeholder={t('accounting.amount')}
-            value={form.amount}
-            onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          />
-          <input
-            placeholder={t('accounting.category')}
-            value={form.category}
-            onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-sm sm:col-span-2"
-          />
-        </div>
-        <button type="submit" disabled={busy} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-sm font-medium disabled:opacity-60">
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-          {t('common.save')}
-        </button>
-      </form>
+      {/* ── Formulaire de saisie + Grand Livre des écritures ─────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Formulaire de saisie d'opération comptable */}
+        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm space-y-4">
+          <div className="pb-2 border-b border-slate-100">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Plus className="w-4 h-4 text-primary" />
+              {t('accounting.addEntry')}
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {t('accounting.saEntryHint')}
+            </p>
+          </div>
 
-      <div className="glass-panel overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-100 font-semibold">{t('accounting.manualEntries')}</div>
-        <ul className="divide-y divide-slate-100">
-          {entries.map((e) => (
-            <li key={e.id} className="px-4 py-3 flex items-center justify-between gap-3 text-sm">
-              <div>
-                <p className="font-medium">{e.label}</p>
-                <p className="text-slate-500">
-                  {e.entry_date} · {e.kind_display} · {formatMoney(e.amount)}
-                </p>
+          <form onSubmit={handleCreate} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
+                Type de flux
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, kind: 'income' }))}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    form.kind === 'income'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300 shadow-2xs'
+                      : 'border-slate-800 bg-[#080D18] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  + Recette (Entrée)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, kind: 'expense' }))}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    form.kind === 'expense'
+                      ? 'border-rose-500 bg-rose-500/15 text-rose-300 shadow-2xs'
+                      : 'border-slate-800 bg-[#080D18] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  - Dépense (Sortie)
+                </button>
               </div>
-              <button type="button" onClick={() => handleDelete(e.id)} className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg">
-                <Trash2 className="w-4 h-4" />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
+                  Date
+                </label>
+                <input
+                  required
+                  type="date"
+                  value={form.entry_date}
+                  onChange={(e) => setForm((f) => ({ ...f, entry_date: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
+                  {t('accounting.amount')}
+                </label>
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={form.amount}
+                  onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
+                {t('accounting.label')}
+              </label>
+              <input
+                required
+                placeholder="Ex: Facture serveur AWS / Hébergement OVH..."
+                value={form.label}
+                onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
+                {t('accounting.category')}
+              </label>
+              <input
+                placeholder="Ex: Infrastructure, Marketing, SMS, Support..."
+                value={form.category}
+                onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">
+                Notes ou référence
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Détails complémentaires optionnels..."
+                value={form.notes}
+                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full inline-flex justify-center items-center gap-2 px-4 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover shadow-sm shadow-primary/20 transition-all disabled:opacity-60"
+            >
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              {t('common.save')}
+            </button>
+          </form>
+        </div>
+
+        {/* Grand Livre des écritures manuelles */}
+        <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-2xl shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Layers size={16} className="text-primary" />
+              {t('accounting.manualEntries')}
+            </h2>
+
+            {/* Onglets de filtrage */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs">
+              <button
+                type="button"
+                onClick={() => setFilterKind('all')}
+                className={`px-3 py-1 rounded-lg font-semibold transition-all ${
+                  filterKind === 'all' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Tous ({entries.length})
               </button>
-            </li>
-          ))}
-          {!entries.length ? (
-            <li className="px-4 py-8 text-center text-slate-400 text-sm">{t('accounting.noEntries')}</li>
-          ) : null}
-        </ul>
+              <button
+                type="button"
+                onClick={() => setFilterKind('income')}
+                className={`px-3 py-1 rounded-lg font-semibold transition-all ${
+                  filterKind === 'income' ? 'bg-emerald-600 text-white shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Recettes
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterKind('expense')}
+                className={`px-3 py-1 rounded-lg font-semibold transition-all ${
+                  filterKind === 'expense' ? 'bg-rose-600 text-white shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Dépenses
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto custom-scrollbar">
+            {filteredEntries.map((e) => {
+              const isIncome = e.kind === 'income';
+              return (
+                <div
+                  key={e.id}
+                  className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/80 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                      isIncome ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'
+                    }`}>
+                      {isIncome ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
+                    </div>
+                    <div className="truncate">
+                      <p className="text-xs font-bold text-slate-900 truncate">{e.label}</p>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
+                        <span>{e.entry_date}</span>
+                        {e.category && (
+                          <>
+                            <span>•</span>
+                            <span className="bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded text-[10px]">
+                              {e.category}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className={`text-sm font-extrabold ${isIncome ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {isIncome ? '+' : '-'}{formatMoney(e.amount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(e.id)}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                      title={t('common.delete')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {!filteredEntries.length && (
+              <div className="px-5 py-16 text-center text-slate-400 text-xs">
+                {t('accounting.noEntries')}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

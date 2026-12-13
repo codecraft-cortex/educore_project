@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Loader2, Medal, RefreshCw, Trophy, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -91,7 +92,7 @@ const TeacherPerformance = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <label className="block text-sm">
           <span className="text-xs font-medium text-gray-600">{t('common.period')}</span>
-          <select
+          <Select
             value={periodeId}
             onChange={(e) => setPeriodeId(e.target.value)}
             className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2 bg-white text-sm"
@@ -103,11 +104,11 @@ const TeacherPerformance = () => {
                 {p.annee_scolaire ? ` (${p.annee_scolaire})` : ''}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="block text-sm">
           <span className="text-xs font-medium text-gray-600">{t('common.class')}</span>
-          <select
+          <Select
             value={classeId}
             onChange={(e) => setClasseId(e.target.value)}
             className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2 bg-white text-sm"
@@ -116,7 +117,7 @@ const TeacherPerformance = () => {
             {classes.map((c) => (
               <option key={c.id} value={c.id}>{c.nom}</option>
             ))}
-          </select>
+          </Select>
         </label>
         <div className="rounded-xl border border-gray-100 bg-white px-4 py-3">
           <p className="text-xs text-gray-500">{t('academics.teacherKpiThreshold')}</p>

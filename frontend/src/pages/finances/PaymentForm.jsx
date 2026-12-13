@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import Select from '../../components/Select';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Search, CheckCircle, CreditCard, FileText, Printer, Save, Loader2 } from 'lucide-react';
+import { ArrowLeft, Search, CheckCircle, CreditCard, FileText, Printer, Save, Loader2, X, ArrowRightLeft } from 'lucide-react';
 import {
   addOfflineAction,
   getFeeTypesOffline,
@@ -11,8 +12,8 @@ import {
   upsertStudentsCache,
 } from '../../services/db';
 import { createTransaction, downloadReceiptPdf, fetchFeeTypes, fetchStudentFeeBalances } from '../../services/financeService';
-import { fetchStudentsList } from '../../services/classesService';
-import { fetchStudentDetail } from '../../services/studentService';
+import { fetchStudentsList, fetchClassesList } from '../../services/classesService';
+import { fetchStudentDetail, updateStudent } from '../../services/studentService';
 import { useAuth } from '../../context/AuthContext';
 import { downloadBlob, formatMoney } from '../../utils/format';
 import { printOfflineReceipt } from '../../utils/offlineReceipt';
@@ -28,6 +29,8 @@ const PaymentForm = () => {
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState(null);
+  // Clé d'idempotence du paiement en cours (conservée entre les retries)
+  const idempotencyRef = useRef(null);
   const [feeTypes, setFeeTypes] = useState([]);
   const [balancesByFeeId, setBalancesByFeeId] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -35,6 +38,13 @@ const PaymentForm = () => {
   const [createdTx, setCreatedTx] = useState(null);
   const [queuedOffline, setQueuedOffline] = useState(false);
   const [offlineUuid, setOfflineUuid] = useState(null);
+
+  // Quick class switcher (pour les paliers d'orientation ou réassignations à la rentrée)
+  const [isSwitchingClass, setIsSwitchingClass] = useState(false);
+  const [schoolClasses, setSchoolClasses] = useState([]);
+  const [targetClassId, setTargetClassId] = useState('');
+  const [savingClass, setSavingClass] = useState(false);
+  const [classSwitchSuccess, setClassSwitchSuccess] = useState('');
 
   const paymentMethods = useMemo(
     () => [
@@ -95,10 +105,16 @@ const PaymentForm = () => {
           id: s.id,
           nom_complet: s.nom_complet || `${s.prenom || ''} ${s.nom || ''}`.trim(),
           matricule: s.matricule,
+          classe: s.classe,
           classe_nom: s.classe_nom || s.classe?.nom,
+          pending_orientation: s.pending_orientation || null,
           prenom: s.prenom,
           nom: s.nom,
         });
+        if (!s.classe && !s.classe_nom) {
+          setIsSwitchingClass(true);
+          loadSchoolClasses();
+        }
         setStep(2);
       } catch {
         /* ignore — l'admin peut chercher manuellement */
@@ -106,6 +122,52 @@ const PaymentForm = () => {
     })();
     return () => { cancelled = true; };
   }, [searchParams]);
+
+  // Recherche automatique / suggestions en direct avec debounce
+  useEffect(() => {
+    const q = studentSearch.trim();
+    if (!q) {
+      setSearchResults([]);
+      setSearching(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      setError('');
+      try {
+        if (!navigator.onLine) {
+          const offlineRes = await searchStudentsOffline(q);
+          if (!cancelled) setSearchResults(offlineRes);
+        } else {
+          const data = await fetchStudentsList({ search: q, page_size: 15, active: true });
+          if (!cancelled) {
+            const results = data?.results || (Array.isArray(data) ? data : []);
+            setSearchResults(results);
+            void upsertStudentsCache(results);
+          }
+        }
+      } catch {
+        try {
+          const offlineRes = await searchStudentsOffline(q);
+          if (!cancelled) setSearchResults(offlineRes);
+        } catch {
+          if (!cancelled) {
+            setError(t('errors.searchStudentsFailed'));
+            setSearchResults([]);
+          }
+        }
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [studentSearch, t]);
 
   const handleSearch = async () => {
     const q = studentSearch.trim();
@@ -116,8 +178,8 @@ const PaymentForm = () => {
       if (!navigator.onLine) {
         setSearchResults(await searchStudentsOffline(q));
       } else {
-        const data = await fetchStudentsList({ search: q, page_size: 20, active: true });
-        const results = data.results || [];
+        const data = await fetchStudentsList({ search: q, page_size: 25, active: true });
+        const results = data?.results || (Array.isArray(data) ? data : []);
         setSearchResults(results);
         void upsertStudentsCache(results);
       }
@@ -139,6 +201,13 @@ const PaymentForm = () => {
     setError('');
     setBalancesByFeeId({});
     setFormData((prev) => ({ ...prev, feeTypeId: '', amount: '' }));
+    if (!student?.classe && !student?.classe_nom) {
+      setIsSwitchingClass(true);
+      setTargetClassId('');
+      loadSchoolClasses();
+    } else {
+      setIsSwitchingClass(false);
+    }
   };
 
   useEffect(() => {
@@ -160,6 +229,60 @@ const PaymentForm = () => {
     return () => { cancelled = true; };
   }, [selectedStudent?.id]);
 
+  const loadSchoolClasses = async () => {
+    if (schoolClasses.length > 0) return;
+    try {
+      const data = await fetchClassesList({ active: true });
+      const list = Array.isArray(data) ? data : data?.results || [];
+      setSchoolClasses(list);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleQuickClassSwitch = async () => {
+    if (!targetClassId || !selectedStudent?.id) return;
+    setSavingClass(true);
+    setError('');
+    setClassSwitchSuccess('');
+    try {
+      await updateStudent(selectedStudent.id, { classe: Number(targetClassId) });
+      const chosen = schoolClasses.find((c) => String(c.id) === String(targetClassId));
+      setSelectedStudent((prev) => ({
+        ...prev,
+        classe: Number(targetClassId),
+        classe_id: Number(targetClassId),
+        classe_nom: chosen?.nom || prev.classe_nom,
+        pending_orientation: null,
+      }));
+      setIsSwitchingClass(false);
+      setTargetClassId('');
+      setClassSwitchSuccess(t('finances.classSwitchSuccess', 'Classe mise à jour avec succès'));
+      // Rafraîchir les soldes et types de frais pour la nouvelle classe
+      if (navigator.onLine) {
+        try {
+          const [fees, balData] = await Promise.all([
+            fetchFeeTypes({ active: true }),
+            fetchStudentFeeBalances(selectedStudent.id),
+          ]);
+          setFeeTypes(fees?.results || (Array.isArray(fees) ? fees : []));
+          const map = {};
+          for (const row of balData?.balances || []) {
+            map[String(row.fee_type_id)] = row;
+          }
+          setBalancesByFeeId(map);
+        } catch {
+          /* ignore */
+        }
+      }
+      setTimeout(() => setClassSwitchSuccess(''), 4000);
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || t('errors.generic'));
+    } finally {
+      setSavingClass(false);
+    }
+  };
+
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData((prev) => {
@@ -180,11 +303,31 @@ const PaymentForm = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    // Garde anti double-soumission (double-clic, touche Entrée…)
+    if (isSubmitting) return;
     if (!selectedStudent || !formData.feeTypeId) return;
     setIsSubmitting(true);
     setError('');
 
-    const uuid = crypto.randomUUID();
+    /**
+     * Idempotence : la clé (offline_uuid) est générée UNE fois par intention
+     * de paiement et RÉUTILISÉE entre les retries. Une perte de réseau
+     * suivie d'une relance renvoie la MÊME transaction côté serveur
+     * (dédup + contrainte unique DB) au lieu d'un second débit. La clé est
+     * régénérée seulement si le contenu du paiement change, et consommée
+     * après un succès.
+     */
+    const fingerprint = JSON.stringify([
+      selectedStudent.id,
+      formData.feeTypeId,
+      formData.amount,
+      formData.paymentMethod,
+      formData.notes || '',
+    ]);
+    if (!idempotencyRef.current || idempotencyRef.current.fingerprint !== fingerprint) {
+      idempotencyRef.current = { fingerprint, uuid: crypto.randomUUID() };
+    }
+    const uuid = idempotencyRef.current.uuid;
     const fee = feeTypes.find((f) => String(f.id) === String(formData.feeTypeId));
     const methodLabel = paymentMethods.find((m) => m.value === formData.paymentMethod)?.label;
     const receiptNumber = `OFF-${uuid.slice(0, 8).toUpperCase()}`;
@@ -224,6 +367,7 @@ const PaymentForm = () => {
         });
         setOfflineUuid(uuid);
         setQueuedOffline(true);
+        idempotencyRef.current = null; // intention consommée
         setCreatedTx({
           receipt_number: receiptNumber,
           amount: formData.amount,
@@ -236,6 +380,7 @@ const PaymentForm = () => {
         setCreatedTx(tx);
         setQueuedOffline(false);
         setOfflineUuid(null);
+        idempotencyRef.current = null; // intention consommée
       }
     } catch (err) {
       const msg =
@@ -429,12 +574,26 @@ const PaymentForm = () => {
                   </div>
                   <input
                     type="text"
-                    className="block w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary text-base shadow-sm"
+                    className="block w-full pl-10 pr-10 py-3 border border-gray-300 rounded-lg focus:ring-primary focus:border-primary text-base shadow-sm"
                     placeholder={t('finances.searchStudentPlaceholder')}
                     value={studentSearch}
                     onChange={(e) => setStudentSearch(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleSearch())}
+                    autoFocus
                   />
+                  {searching ? (
+                    <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
+                      <Loader2 className="h-5 w-5 text-primary animate-spin" />
+                    </div>
+                  ) : studentSearch ? (
+                    <button
+                      type="button"
+                      onClick={() => { setStudentSearch(''); setSearchResults([]); }}
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  ) : null}
                 </div>
                 <button
                   type="button"
@@ -446,56 +605,183 @@ const PaymentForm = () => {
                 </button>
               </div>
 
+              {/* Suggestions / Résultats en direct */}
               <div className="mt-2 space-y-2">
-                {searchResults.length === 0 && studentSearch && !searching && (
-                  <p className="text-sm text-gray-500">{t('finances.noStudentFound')}</p>
-                )}
-                {searchResults.map((student) => (
-                  <div
-                    key={student.id}
-                    className="flex items-center justify-between border border-gray-200 rounded-lg p-4 bg-gray-50"
-                  >
-                    <div className="flex items-center space-x-4">
-                      <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold">
-                        {(student.prenom?.[0] || '') + (student.nom?.[0] || '')}
-                      </div>
-                      <div>
-                        <p className="font-bold text-gray-900">{student.nom_complet}</p>
-                        <p className="text-sm text-gray-500">
-                          {student.matricule} • {student.classe_nom || t('common.withoutClass')}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => selectStudent(student)}
-                      className="text-primary font-medium text-sm hover:underline"
-                    >
-                      {t('finances.selectStudent')}
-                    </button>
+                {searchResults.length === 0 && studentSearch.trim() && !searching && (
+                  <div className="text-center py-6 text-gray-500 bg-gray-50 rounded-lg border border-dashed border-gray-200">
+                    <p className="text-sm">{t('finances.noStudentFound')}</p>
+                    <p className="text-xs text-gray-400 mt-1">Tapez simplement le nom ou le prénom de l'élève pour voir les suggestions</p>
                   </div>
-                ))}
+                )}
+                {searchResults.length > 0 && (
+                  <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                    {t('finances.studentSuggestions', {
+                      count: searchResults.length,
+                      defaultValue: `Suggestions d'élèves (${searchResults.length})`,
+                    })}
+                  </p>
+                )}
+                <div className="space-y-2 max-h-[440px] overflow-y-auto">
+                  {searchResults.map((student) => (
+                    <div
+                      key={student.id}
+                      onClick={() => selectStudent(student)}
+                      className="flex items-center justify-between border border-gray-200 hover:border-primary/50 hover:bg-primary/[0.03] rounded-xl p-3.5 bg-gray-50/60 cursor-pointer transition-all duration-150 group"
+                    >
+                      <div className="flex items-center space-x-3.5">
+                        <div className="w-10 h-10 rounded-full bg-primary/10 group-hover:bg-primary/20 flex items-center justify-center text-primary font-bold text-sm transition-colors">
+                          {(student.prenom?.[0] || '') + (student.nom?.[0] || '')}
+                        </div>
+                        <div>
+                          <p className="font-bold text-gray-900 group-hover:text-primary transition-colors">
+                            {student.nom_complet}
+                          </p>
+                          <p className="text-xs text-gray-500 flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono font-medium">{student.matricule}</span>
+                            <span>•</span>
+                            {student.pending_orientation ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                ⏳ {t('finances.pendingOrientationBadge', {
+                                  level: student.pending_orientation.target_level_label || '',
+                                  defaultValue: `Admis en ${student.pending_orientation.target_level_label || 'classe sup.'} · Choix de classe requis`,
+                                })}
+                              </span>
+                            ) : (
+                              <span>{student.classe_nom || t('common.withoutClass')}</span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); selectStudent(student); }}
+                        className="bg-primary/10 group-hover:bg-primary group-hover:text-white text-primary text-xs font-semibold px-3.5 py-1.5 rounded-lg transition-all"
+                      >
+                        {t('finances.selectStudent')}
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}
 
           {step === 2 && selectedStudent && (
             <form onSubmit={handleSubmit} className="space-y-6">
-              <div className="bg-primary/5 border border-primary/20 rounded-lg p-4 mb-6">
-                <p className="text-sm text-primary font-medium">{t('finances.selectedStudent')}</p>
-                <p className="font-bold text-gray-900 text-lg">{selectedStudent.nom_complet}</p>
-                <p className="text-sm text-gray-500">
-                  {selectedStudent.matricule} • {selectedStudent.classe_nom || t('common.withoutClass')}
-                </p>
-                <button type="button" className="text-sm text-gray-500 underline mt-1" onClick={() => setStep(1)}>
-                  {t('common.changeStudent')}
-                </button>
+              <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 mb-6 transition-all">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-primary uppercase tracking-wider">{t('finances.selectedStudent')}</p>
+                    <p className="font-bold text-gray-900 text-lg mt-0.5">{selectedStudent.nom_complet}</p>
+                    <div className="flex items-center gap-2 mt-1 text-sm text-gray-600 flex-wrap">
+                      <span className="font-mono font-medium">{selectedStudent.matricule}</span>
+                      <span>•</span>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary">
+                        {selectedStudent.classe_nom || t('common.withoutClass')}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsSwitchingClass((v) => !v);
+                        loadSchoolClasses();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-primary/30 text-primary hover:bg-primary/5 shadow-xs transition"
+                      title={t('finances.changeClassStreamHelp', 'Modifier la classe/filière de l’élève à l’inscription')}
+                    >
+                      <ArrowRightLeft className="w-3.5 h-3.5" />
+                      {t('finances.changeClassStream', 'Changer de classe / filière')}
+                    </button>
+                    <button
+                      type="button"
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg text-gray-600 bg-white border border-gray-200 hover:bg-gray-50 transition"
+                      onClick={() => setStep(1)}
+                    >
+                      {t('common.changeStudent')}
+                    </button>
+                  </div>
+                </div>
+
+                {!selectedStudent.classe_nom && !selectedStudent.classe && (
+                  <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1">
+                    <p className="font-bold">
+                      ⏳ {t('finances.orientationRequiredTitle', 'Choix de classe / filière requis avant encaissement')}
+                    </p>
+                    <p className="text-amber-800">
+                      {selectedStudent.pending_orientation?.target_level_label
+                        ? t('finances.orientationRequiredDesc', {
+                            level: selectedStudent.pending_orientation.target_level_label,
+                            defaultValue: `Cet élève a été promu en ${selectedStudent.pending_orientation.target_level_label} et n’a pas encore choisi sa série/filière. Sélectionnez sa classe ci-dessous pour charger ses frais exacts.`,
+                          })
+                        : t('finances.classRequiredDesc', 'Cet élève n’est affecté à aucune classe. Sélectionnez sa classe ci-dessous avant d’enregistrer le paiement.')}
+                    </p>
+                  </div>
+                )}
+
+                {isSwitchingClass && (
+                  <div className="mt-3.5 pt-3.5 border-t border-primary/15 bg-white/70 -mx-4 -mb-4 p-4 rounded-b-xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-gray-700">
+                        {t('finances.quickSwitchClassTitle', 'Réaffecter l’élève vers une autre classe :')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsSwitchingClass(false)}
+                        className="text-gray-400 hover:text-gray-600 text-xs"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <select
+                        value={targetClassId}
+                        onChange={(e) => setTargetClassId(e.target.value)}
+                        className="flex-1 text-xs border border-gray-300 rounded-lg px-3 py-2 bg-white text-gray-800 focus:ring-primary focus:border-primary shadow-xs"
+                        disabled={savingClass}
+                      >
+                        <option value="">{t('finances.selectTargetClass', '-- Sélectionner une classe cible --')}</option>
+                        {schoolClasses.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.nom} {c.code && c.code !== c.nom ? `(${c.code})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!targetClassId || savingClass}
+                          onClick={handleQuickClassSwitch}
+                          className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-primary text-white hover:bg-primary-hover disabled:opacity-50 transition shadow-xs flex items-center justify-center gap-1.5 min-w-[90px]"
+                        >
+                          {savingClass ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                          {t('common.save', 'Enregistrer')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsSwitchingClass(false)}
+                          className="px-3 py-2 text-xs font-medium rounded-lg text-gray-600 bg-gray-100 hover:bg-gray-200 transition"
+                        >
+                          {t('common.cancel', 'Annuler')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {classSwitchSuccess && (
+                  <div className="mt-3 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-1.5 animate-fadeIn">
+                    <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{classSwitchSuccess}</span>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">{t('finances.feeTypeLabel')}</label>
-                  <select
+                  <Select
                     name="feeTypeId"
                     value={formData.feeTypeId}
                     onChange={handleChange}
@@ -516,7 +802,7 @@ const PaymentForm = () => {
                         </option>
                       );
                     })}
-                  </select>
+                  </Select>
                   {formData.feeTypeId && balancesByFeeId[String(formData.feeTypeId)] ? (
                     <p className="mt-1 text-xs text-slate-600">
                       {t('finances.feeBalanceHint', {
@@ -552,7 +838,7 @@ const PaymentForm = () => {
 
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">{t('finances.paymentMethod')}</label>
-                  <select
+                  <Select
                     name="paymentMethod"
                     value={formData.paymentMethod}
                     onChange={handleChange}
@@ -564,7 +850,7 @@ const PaymentForm = () => {
                         {m.label}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </div>
 
@@ -580,11 +866,16 @@ const PaymentForm = () => {
                 />
               </div>
 
-              <div className="pt-4 flex justify-end">
+              <div className="pt-4 flex flex-col sm:flex-row items-end sm:items-center justify-end gap-3">
+                {!selectedStudent.classe_nom && !selectedStudent.classe && (
+                  <span className="text-xs font-semibold text-amber-800">
+                    {t('finances.assignClassBeforePay', 'Veuillez d’abord enregistrer la classe de l’élève ci-dessus.')}
+                  </span>
+                )}
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="bg-primary text-white px-6 py-2.5 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm flex items-center text-sm disabled:opacity-60"
+                  disabled={isSubmitting || (!selectedStudent.classe_nom && !selectedStudent.classe)}
+                  className="bg-primary text-white px-6 py-2.5 rounded-lg font-medium hover:bg-primary-hover transition-colors shadow-sm flex items-center text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
                   {isSubmitting ? t('common.saving') : t('finances.savePayment')}

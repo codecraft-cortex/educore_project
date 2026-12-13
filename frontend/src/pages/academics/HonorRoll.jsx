@@ -1,7 +1,9 @@
+import Select from '../../components/Select';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Award, Download, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useAuth } from '../../context/AuthContext';
 import { fetchClassesList } from '../../services/classesService';
 import {
   downloadHonorRollPdf,
@@ -16,14 +18,16 @@ import { downloadBlob } from '../../utils/format';
 
 const HonorRoll = () => {
   const { t } = useTranslation();
+  const { effectiveRole, user } = useAuth();
+  const isAdmin = effectiveRole === 'admin';
 
   const [classes, setClasses] = useState([]);
   const [periodes, setPeriodes] = useState([]);
   const [classeId, setClasseId] = useState('');
   const [periodeId, setPeriodeId] = useState('');
   const [criterion, setCriterion] = useState('top_n');
-  const [topN, setTopN] = useState(5);
-  const [minAverage, setMinAverage] = useState(12);
+  const [topN, setTopN] = useState('5');
+  const [minAverage, setMinAverage] = useState('12');
   const [reason, setReason] = useState('');
   const [eligible, setEligible] = useState([]);
   const [selected, setSelected] = useState([]);
@@ -34,6 +38,15 @@ const HonorRoll = () => {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
+
+  const selectedClass = classes.find((c) => String(c.id) === String(classeId));
+  const isTitulaire = Boolean(
+    selectedClass && (
+      selectedClass.titulaire === user?.id ||
+      selectedClass.titulaire?.id === user?.id
+    )
+  );
+  const canIssue = isAdmin || isTitulaire;
 
   useEffect(() => {
     Promise.all([fetchClassesList({ active: true }), fetchPeriodes()])
@@ -54,12 +67,14 @@ const HonorRoll = () => {
     setError('');
     setHint('');
     try {
+      const parsedTopN = parseInt(topN, 10) || 5;
+      const parsedMinAvg = isNaN(parseFloat(minAverage)) ? 12 : parseFloat(minAverage);
       const data = await fetchHonorRollEligible({
         classe_id: classeId,
         periode_id: periodeId,
         criterion,
-        top_n: topN,
-        min_average: minAverage,
+        top_n: parsedTopN,
+        min_average: parsedMinAvg,
       });
       const rows = data.eligible || [];
       setEligible(rows);
@@ -109,19 +124,21 @@ const HonorRoll = () => {
     setError('');
     try {
       const custom = reason.trim();
+      const parsedTopN = parseInt(topN, 10) || 5;
+      const parsedMinAvg = isNaN(parseFloat(minAverage)) ? 12 : parseFloat(minAverage);
       const result = await issueHonorRoll({
         classe_id: Number(classeId),
         periode_id: Number(periodeId),
         criterion,
-        top_n: Number(topN),
-        min_average: Number(minAverage),
+        top_n: parsedTopN,
+        min_average: parsedMinAvg,
         // Motif personnalisé par élève sauf texte libre partagé saisi
         reason: custom,
         shared_reason: Boolean(custom),
         student_ids: selected,
       });
       setMessage(result.message || t('academics.honorRollIssued', { count: result.issued }));
-      await loadAwards();
+      await Promise.all([loadAwards(), loadEligible()]);
     } catch (err) {
       setError(err.response?.data?.error || t('academics.honorRollIssueFailed'));
     } finally {
@@ -165,7 +182,7 @@ const HonorRoll = () => {
     try {
       await revokeHonorRoll(award.id);
       setMessage(t('academics.honorRollRevoked'));
-      await loadAwards();
+      await Promise.all([loadAwards(), loadEligible()]);
     } catch (err) {
       setError(err?.response?.data?.error || t('academics.honorRollRevokeFailed'));
     } finally {
@@ -175,21 +192,37 @@ const HonorRoll = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Link to="/academics" className="p-2 rounded-lg hover:bg-gray-100 text-gray-500">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">{t('academics.honorRollTitle')}</h1>
-          <p className="text-sm text-gray-500 mt-0.5">{t('academics.honorRollLede')}</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
+        <div className="flex items-center gap-3">
+          <Link to="/academics" className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 shadow-2xs">
+            <ArrowLeft className="w-5 h-5" />
+          </Link>
+          <div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200/60 text-[11px] font-semibold text-amber-700 tracking-wide uppercase mb-1">
+              <Award className="w-3 h-3" />
+              Certificats Officiels & Tableaux d&apos;Honneur
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">{t('academics.honorRollTitle')}</h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">{t('academics.honorRollLede')}</p>
+          </div>
         </div>
+
+        {isAdmin && (
+          <Link
+            to="/settings?tab=school"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100 text-xs font-semibold text-amber-900 shadow-2xs transition-colors"
+          >
+            <span className="w-2 h-2 rounded-full bg-amber-500" />
+            Personnaliser le modèle & les ornements
+          </Link>
+        )}
       </div>
 
       <div className="bg-white border border-gray-200 rounded-2xl p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <label className="block text-sm">
             <span className="text-gray-600 font-medium">{t('common.class')}</span>
-            <select
+            <Select
               className="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2"
               value={classeId}
               onChange={(e) => setClasseId(e.target.value)}
@@ -197,12 +230,12 @@ const HonorRoll = () => {
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>{c.nom}</option>
               ))}
-            </select>
+            </Select>
           </label>
 
           <label className="block text-sm">
             <span className="text-gray-600 font-medium">{t('common.period')}</span>
-            <select
+            <Select
               className="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2"
               value={periodeId}
               onChange={(e) => setPeriodeId(e.target.value)}
@@ -210,19 +243,19 @@ const HonorRoll = () => {
               {periodes.map((p) => (
                 <option key={p.id} value={p.id}>{p.nom_display || p.nom}</option>
               ))}
-            </select>
+            </Select>
           </label>
 
           <label className="block text-sm">
             <span className="text-gray-600 font-medium">{t('academics.honorRollCriterion')}</span>
-            <select
+            <Select
               className="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2"
               value={criterion}
               onChange={(e) => setCriterion(e.target.value)}
             >
               <option value="top_n">{t('academics.honorRollTopN')}</option>
               <option value="min_average">{t('academics.honorRollMinAvg')}</option>
-            </select>
+            </Select>
           </label>
 
           {criterion === 'top_n' ? (
@@ -234,7 +267,12 @@ const HonorRoll = () => {
                 max={50}
                 className="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2"
                 value={topN}
-                onChange={(e) => setTopN(Number(e.target.value) || 5)}
+                onChange={(e) => setTopN(e.target.value)}
+                onBlur={() => {
+                  const val = parseInt(topN, 10);
+                  if (!val || val < 1) setTopN('5');
+                  else if (val > 50) setTopN('50');
+                }}
               />
             </label>
           ) : (
@@ -247,7 +285,12 @@ const HonorRoll = () => {
                 step={0.5}
                 className="mt-1 w-full border border-gray-200 rounded-xl px-3 py-2"
                 value={minAverage}
-                onChange={(e) => setMinAverage(Number(e.target.value) || 12)}
+                onChange={(e) => setMinAverage(e.target.value)}
+                onBlur={() => {
+                  const val = parseFloat(minAverage);
+                  if (isNaN(val) || val < 0) setMinAverage('12');
+                  else if (val > 20) setMinAverage('20');
+                }}
               />
             </label>
           )}
@@ -273,15 +316,17 @@ const HonorRoll = () => {
             <RefreshCw className="w-4 h-4" />
             {t('common.refresh')}
           </button>
-          <button
-            type="button"
-            disabled={busy || !selected.length}
-            onClick={handleIssue}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-sm font-medium disabled:opacity-50"
-          >
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Award className="w-4 h-4" />}
-            {t('academics.honorRollIssue')}
-          </button>
+          {canIssue ? (
+            <button
+              type="button"
+              disabled={busy || !selected.length}
+              onClick={handleIssue}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-sm font-medium disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Award className="w-4 h-4" />}
+              {t('academics.honorRollIssue')}
+            </button>
+          ) : null}
         </div>
 
         {message ? <p className="text-sm text-green-700 bg-green-50 rounded-xl px-3 py-2">{message}</p> : null}
@@ -380,15 +425,17 @@ const HonorRoll = () => {
                         <Download className="w-4 h-4" />
                         PDF
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRevoke(a)}
-                        disabled={busy}
-                        className="inline-flex items-center gap-1 text-rose-600 hover:underline disabled:opacity-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                        {t('academics.honorRollRevoke')}
-                      </button>
+                      {canIssue ? (
+                        <button
+                          type="button"
+                          onClick={() => handleRevoke(a)}
+                          disabled={busy}
+                          className="inline-flex items-center gap-1 text-rose-600 hover:underline disabled:opacity-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          {t('academics.honorRollRevoke')}
+                        </button>
+                      ) : null}
                     </div>
                   </td>
                 </tr>

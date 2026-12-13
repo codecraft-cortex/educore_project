@@ -5,11 +5,12 @@ import { useAuth } from '../context/AuthContext';
 import { Eye, EyeOff, BookOpen, ShieldCheck, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import logo from '../assets/EduCore_Logo_Transparent.png';
-import managementBg from '../assets/management.png';
+import managementBg from '../assets/highschool-hero.jpg';
 import LanguageSelector from '../components/LanguageSelector';
 import CodeCraftCredit from '../components/CodeCraftCredit';
 import { useLanguagePreference } from '../hooks/useLanguagePreference';
 import { homePathForRole } from '../utils/portal';
+import '../public-theme.css';
 import './Login.css';
 
 const Login = () => {
@@ -65,7 +66,7 @@ const Login = () => {
   };
 
   return (
-    <div className="login-root">
+    <div className="login-root pub-root">
       <div className="login-orb login-orb-1" aria-hidden="true" />
       <div className="login-orb login-orb-2" aria-hidden="true" />
       <div className="login-orb login-orb-3" aria-hidden="true" />
@@ -134,8 +135,8 @@ const Login = () => {
           transition={{ duration: 0.6, ease: [0.23, 1, 0.32, 1], delay: 0.1 }}
         >
           <div className="login-form-header">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-              <div>
+            <div className="login-form-head-row">
+              <div className="login-form-head-text">
                 <h2 className="login-form-title">{t('login.title')}</h2>
                 <p className="login-form-sub">{t('login.subtitle')}</p>
               </div>
@@ -152,12 +153,12 @@ const Login = () => {
             <AnimatePresence>
               {info && !error && (
                 <motion.div
-                  className="login-error"
-                  style={{ background: '#ECFDF5', color: '#065F46', borderColor: '#A7F3D0' }}
+                  className="login-error is-ok"
                   initial={{ opacity: 0, height: 0, scale: 0.97 }}
                   animate={{ opacity: 1, height: 'auto', scale: 1 }}
                   exit={{ opacity: 0, height: 0 }}
                   transition={{ duration: 0.25 }}
+                  role="status"
                 >
                   {info}
                 </motion.div>
@@ -172,6 +173,7 @@ const Login = () => {
                   animate={{ opacity: 1, height: 'auto', scale: 1 }}
                   exit={{ opacity: 0, height: 0 }}
                   transition={{ duration: 0.25 }}
+                  role="alert"
                 >
                   {error}
                 </motion.div>

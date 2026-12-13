@@ -113,7 +113,7 @@ const SuperAdminPasswordResets = () => {
                     <KeyRound size={18} aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <p className="font-semibold text-slate-800 truncate">
+                    <p className="font-semibold text-slate-800 break-words">
                       {ticket.identifier}
                       {ticket.user_username ? (
                         <span className="ml-2 text-sm font-normal text-slate-500">

@@ -1,3 +1,4 @@
+import Select from '../../components/Select';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import api from '../../services/api';
@@ -54,13 +55,15 @@ const PortalBulletins = () => {
     return () => { cancelled = true; };
   }, [loading, isParent, studentId]);
 
-  const handleDownload = async (id, label) => {
-    setDownloading(id);
+  const handleDownload = async (id, label, lang = 'fr') => {
+    const key = `${id}-${lang}`;
+    setDownloading(key);
     try {
       const { data } = await api.get(`/portal/bulletins/${id}/download/`, {
+        params: { lang },
         responseType: 'blob',
       });
-      downloadBlob(data, `${label || 'bulletin'}.pdf`);
+      downloadBlob(data, `${label || 'bulletin'}_${lang.toUpperCase()}.pdf`);
     } catch {
       /* ignore */
     } finally {
@@ -80,7 +83,7 @@ const PortalBulletins = () => {
           <label htmlFor="portal-bul-child" className="text-sm text-gray-600 block mb-1">
             {t('portal.selectChild')}
           </label>
-          <select
+          <Select
             id="portal-bul-child"
             value={studentId}
             onChange={(e) => setStudentId(e.target.value)}
@@ -89,7 +92,7 @@ const PortalBulletins = () => {
             {children.map((c) => (
               <option key={c.id} value={c.id}>{c.prenom} {c.nom}</option>
             ))}
-          </select>
+          </Select>
         </div>
       ) : null}
 
@@ -118,15 +121,27 @@ const PortalBulletins = () => {
                       ? `${b.rang}/${b.effectif_classe}`
                       : '—'}
                   </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="text-primary text-sm font-medium hover:underline"
-                      disabled={downloading === b.id}
-                      onClick={() => handleDownload(b.id, `bulletin_${b.periode_nom}`)}
-                    >
-                      {downloading === b.id ? t('common.loading') : t('portal.download')}
-                    </button>
+                  <td className="text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="px-2.5 py-1 rounded-md text-xs font-semibold bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 transition-colors"
+                        disabled={downloading === `${b.id}-fr`}
+                        onClick={() => handleDownload(b.id, `bulletin_${b.periode_nom}`, 'fr')}
+                        title="Télécharger le bulletin en Français"
+                      >
+                        {downloading === `${b.id}-fr` ? '...' : 'PDF (FR)'}
+                      </button>
+                      <button
+                        type="button"
+                        className="px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 transition-colors"
+                        disabled={downloading === `${b.id}-en`}
+                        onClick={() => handleDownload(b.id, `bulletin_${b.periode_nom}`, 'en')}
+                        title="Download report card in English"
+                      >
+                        {downloading === `${b.id}-en` ? '...' : 'PDF (EN)'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}

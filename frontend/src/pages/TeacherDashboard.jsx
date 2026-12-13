@@ -11,6 +11,7 @@ import { fetchDashboard, fetchSchoolProfile } from '../services/dashboardService
 import { displayFirstName } from '../utils/userDisplay';
 import { getDaypartGreeting } from '../utils/greeting';
 import TeacherHoursPanel from '../components/TeacherHoursPanel';
+import { KpiTile } from '../components/dashboard/DashKit';
 import './Dashboard.css';
 
 function WavingHandIcon({ size = 34, className = '' }) {
@@ -56,25 +57,20 @@ function WavingHandIcon({ size = 34, className = '' }) {
   );
 }
 
-const KpiCard = ({ icon, iconBg, label, value, sub, loading, delay = 0 }) => (
-  <motion.div
-    className="kpi-card"
-    initial={{ opacity: 0, y: 20 }}
-    animate={{ opacity: 1, y: 0 }}
-    transition={{ duration: 0.45, ease: [0.23, 1, 0.32, 1], delay }}
-  >
-    <div className="kpi-icon" style={{ background: iconBg }}>{icon}</div>
-    <div className="kpi-body">
-      <span className="kpi-label">{label}</span>
-      {loading ? (
-        <div className="skeleton" style={{ width: '60%', height: 28, borderRadius: 8 }} />
-      ) : (
-        <span className="kpi-value">{value}</span>
-      )}
-      {sub ? <span className="kpi-sub">{sub}</span> : null}
-    </div>
-  </motion.div>
-);
+const KpiCard = ({ icon, iconBg, label, value, sub, loading, delay = 0 }) => {
+  const tone = /#[0-9a-f]{6}/i.exec(iconBg || '')?.[0] || '#2563EB';
+  return (
+    <KpiTile
+      icon={icon}
+      tone={tone}
+      label={label}
+      value={value}
+      sub={sub}
+      loading={loading}
+      delay={delay}
+    />
+  );
+};
 
 export default function TeacherDashboard() {
   const { t } = useTranslation();
